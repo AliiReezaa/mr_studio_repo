@@ -11,7 +11,8 @@ options(mrgui.engine_dir = args_dir)
 source(file.path(args_dir, "opengwas_core.R"))
 ogw_ca_setup(force = TRUE)
 cat("usable certificate files, in the order they are tried:\n"); print(.ogw_ca_state$list)
-cert_like <- function(d) grepl("certificate|SSL|CA file|CAfile|self.signed|unable to get local issuer|verify", d, ignore.case = TRUE)
+# ogw_ping ends every detail with "[certificates: <file>]"; that note is removed first, or every timeout would look like a certificate error (build-62)
+cert_like <- function(d) grepl("certificate|SSL|CA file|CAfile|self.signed|unable to get local issuer|verify", sub("\\s*\\[certificates:[^]]*\\]\\s*$", "", d), ignore.case = TRUE)
 r <- NULL
 for (i in 1:4) {
   r <- ogw_ping(); cat(sprintf("ping %d: %s - %s\n", i, r$ok, r$detail))

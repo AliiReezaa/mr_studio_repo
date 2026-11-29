@@ -3135,4 +3135,9 @@ expect("Round 110b: VERIFY_IN_R.R names the GitHub repository of every commit-pi
   v <- VERIFY_SCRIPT_TEXT; ok <- tryCatch({ parse(text = v); TRUE }, error = function(e) FALSE)
   ok && all(vapply(c('gsmr2 = "JianYang-Lab/gsmr2"', 'mrclust = "cnfoley/mrclust"', 'GRAPPLE = "jingshuw/GRAPPLE"', 'cause = "jean997/cause"', 'MRAPSS = "YangLabHKUST/MR-APSS"'), grepl, TRUE, v, fixed = TRUE)) &&
     grepl("is CRAN's current version: a ready-made build", v, fixed = TRUE) && grepl('install_version(\\"haploR\\", version = \\"4.0.7\\")', v, fixed = TRUE) })
+expect("Round 110c: the build's https check treats an OpenGWAS timeout as a network problem (it tries CRAN) and still fails on a real certificate error; the certificate-file note on every ping no longer counts as one", {
+  src <- readLines(file.path(args_dir, "..", "ci", "https_check.R"), warn = FALSE)
+  eval(parse(text = grep("^cert_like <-", src, value = TRUE)))
+  !cert_like("Timeout was reached [api.opengwas.io]: Operation timed out after 20001 milliseconds with 0 bytes received [certificates: /r/ssl/cacert.pem]") &&
+    cert_like("SSL certificate problem: unable to get local issuer certificate [certificates: /r/ssl/cacert.pem]") && cert_like("schannel: CertGetCertificateChain trust error") })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
