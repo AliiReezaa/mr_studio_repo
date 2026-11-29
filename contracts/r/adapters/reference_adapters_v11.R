@@ -1760,7 +1760,7 @@ ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
 # Multivariable: the same body on K exposures (multi_iv input, columns beta_x_k / se_x_k as the other MVMR adapters).
 ADAPTER_MVGRAPPLE_V11 <- NULL
 ADAPTER_MVGRAPPLE_V11 <- mrgui_adapter(
-  id = "mvgrapple", adapter_version = "1.1.0", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
+  id = "mvgrapple", adapter_version = "1.1.1", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .mv_cor_params),
@@ -1795,6 +1795,7 @@ ADAPTER_MVGRAPPLE_V11 <- mrgui_adapter(
 # standardised scale is beta_y = alpha k beta_x when k is the same for every variant (it is, up to sampling, as se sqrt(n) is about
 # SD(trait) / SD(genotype)). k is saved as the diagnostic ppmr_scale; gamma stays on the standardised scale (it is not a slope).
 # Requires reference_adapters_v11.R sourced first.
+# Round 110b: adapter_version 1.1.1 (the estimate is on the pair's scale since Round 110a), so results saved by 1.1.0 are recomputed, not reused.
 PIN_PPMR <- "1.0.1"
 .ppmr_params <- c(
   .num_p("ppmr_max_iter", "integer", 1000L, 50L, 100000L, "Maximum iterations", "Maximum number of EM iterations of each fit.", "max_iterin", "PPMR paper and the original PPMR package (max_iterin = 1000)."),
@@ -1824,7 +1825,7 @@ PIN_PPMR <- "1.0.1"
 }
 ADAPTER_PPMR_V11 <- NULL
 ADAPTER_PPMR_V11 <- mrgui_adapter(
-  id = "ppmr", adapter_version = "1.1.0", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
+  id = "ppmr", adapter_version = "1.1.1", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "ld_matrix", needs_eaf = FALSE, needs_n = TRUE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(PPMR = PIN_PPMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .ppmr_params, .minf_param_v11),

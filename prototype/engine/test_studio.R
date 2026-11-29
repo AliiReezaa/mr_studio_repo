@@ -3117,4 +3117,22 @@ expect("Round 110a: a multivariable pair gets each variant's contribution to Coc
   td <- tempfile("mvq-"); dir.create(file.path(td, "figures"), recursive = TRUE); x <- mv_extra_figures(cx, td, "P1", 140); k <- vapply(x, `[[`, "", "key")
   "mvmr_q" %in% k && isTRUE(all.equal(q$total, rv$q_total)) && identical(q$rows$variant_id[1:5], rv$rows$variant_id[1:5]) && isTRUE(all.equal(q$cut, stats::qchisq(1 - 0.05 / q$n, 1))) &&
     grepl("Bonferroni cut-off", x[[which(k == "mvmr_q")]]$caption, fixed = TRUE) && (requireNamespace("RMVMR", quietly = TRUE) == all(c("mvmr_radial", "mvmr_radial_corrected") %in% k)) })
+expect("Round 110b: PPMR and MVMR GRAPPLE, whose calculation changed in Round 110a, have a new adapter version, so results saved by the old one are recomputed, not reused", {
+  identical(ADAPTER_PPMR_V11$adapter_version, "1.1.1") && identical(ADAPTER_MVGRAPPLE_V11$adapter_version, "1.1.1") &&
+    !identical(task_fingerprint("method", list(a = "x"), list(), ADAPTER_PPMR_V11), task_fingerprint("method", list(a = "x"), list(), modifyList(ADAPTER_PPMR_V11, list(adapter_version = "1.1.0")))) })
+expect("Round 110b: every method with a report colour has the same colour on the screen (GSMR, GRAPPLE and PPMR had none, so their scatter lines were invisible)", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); m <- regmatches(js, regexpr("const MCOL = \\{[^}]*\\}", js))
+  jk <- regmatches(m, gregexpr("[a-z_]+(?=: ')", m, perl = TRUE))[[1]]; jv <- regmatches(m, gregexpr("#[0-9a-fA-F]{6}", m))[[1]]
+  rk <- setdiff(names(.MCOL), "ivw_mre"); ok <- all(rk %in% jk)
+  ok && all(vapply(intersect(c("gsmr", "grapple", "ppmr"), rk), function(k) grepl(sprintf("%s: '%s'", k, .MCOL[[k]]), m, fixed = TRUE), TRUE)) })
+expect("Round 110b: the report's summary table shows a dash for a method without an interval (PPMR showed NA NA) and the Methods text says how PPMR was converted from the standardised scale", {
+  rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  grepl('`Lower confidence limit` = ifelse(is.finite(ce$ci_lower), .fnum(ce$ci_lower), "\\u2013")', rc, fixed = TRUE) && grepl("its estimate was converted to the scale of the other methods", rc, fixed = TRUE) && grepl("diagnostic ppmr_scale", rc, fixed = TRUE) })
+expect("Round 110b: the radial MVMR captions name the software (RMVMR version, authors, repository)", {
+  rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  grepl('sw <- sprintf("RMVMR %s; Spiller, Bowden, Sanderson and Palmer; github.com/WSpiller/RMVMR"', rc, fixed = TRUE) && lengths(regmatches(rc, gregexpr("(plot_rmvmr of %s)", rc, fixed = TRUE))) == 2L })
+expect("Round 110b: VERIFY_IN_R.R names the GitHub repository of every commit-pinned package, suggests the ready-made CRAN build when the pin is CRAN's current version, and haploR before GRAPPLE", {
+  v <- VERIFY_SCRIPT_TEXT; ok <- tryCatch({ parse(text = v); TRUE }, error = function(e) FALSE)
+  ok && all(vapply(c('gsmr2 = "JianYang-Lab/gsmr2"', 'mrclust = "cnfoley/mrclust"', 'GRAPPLE = "jingshuw/GRAPPLE"', 'cause = "jean997/cause"', 'MRAPSS = "YangLabHKUST/MR-APSS"'), grepl, TRUE, v, fixed = TRUE)) &&
+    grepl("is CRAN's current version: a ready-made build", v, fixed = TRUE) && grepl('install_version(\\"haploR\\", version = \\"4.0.7\\")', v, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

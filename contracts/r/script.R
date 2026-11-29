@@ -157,14 +157,22 @@ local({
       if (length(m) == 4) { pins[[m[2]]] <- m[4]; if (m[3] == "version") cran[[m[2]]] <- m[4] }
     }
   }
-  repo <- c(BWMR = "jiazhao97/BWMR", MRMix = "gqi/MRMix", TwoSampleMR = "MRCIEU/TwoSampleMR", MRPRESSO = "rondolab/MR-PRESSO", RadialMR = "WSpiller/RadialMR", mr.raps = "qingyuanzhao/mr.raps")
+  repo <- c(BWMR = "jiazhao97/BWMR", MRMix = "gqi/MRMix", TwoSampleMR = "MRCIEU/TwoSampleMR", MRPRESSO = "rondolab/MR-PRESSO", RadialMR = "WSpiller/RadialMR", mr.raps = "qingyuanzhao/mr.raps",
+            gsmr2 = "JianYang-Lab/gsmr2", mrclust = "cnfoley/mrclust", GRAPPLE = "jingshuw/GRAPPLE", GenomicSEM = "GenomicSEM/GenomicSEM", MRcML = "xue-hr/MRcML", MRCD = "xue-hr/MRCD",
+            BiDirectCausal = "xue-hr/BiDirectCausal", lhcMR = "LizaDarrous/lhcMR", MRlap = "n-mounier/MRlap", MRAPSS = "YangLabHKUST/MR-APSS", cause = "jean997/cause")
   absent <- names(pins)[!vapply(names(pins), requireNamespace, logical(1), quietly = TRUE)]
   if (length(absent)) {
     say("These R packages are not installed in your R yet: ", paste(absent, collapse = ", "))
     say("Install them once by running these lines in the Console, then click Source again:")
     say("  install.packages(\"remotes\")")
-    for (p in absent) if (p %in% names(cran)) say("  remotes::install_version(\"", p, "\", version = \"", cran[[p]], "\")") else
+    cur <- tryCatch(utils::available.packages(repos = "https://cloud.r-project.org")[, "Version"], error = function(e) character())   # CRAN's current versions
+    for (p in absent) if (p %in% names(cran)) {
+      if (identical(unname(cur[p]), cran[[p]])) say("  install.packages(\"", p, "\")   # ", cran[[p]], " is CRAN's current version: a ready-made build, no compiler needed")
+      else say("  remotes::install_version(\"", p, "\", version = \"", cran[[p]], "\")")
+    } else {
+      if (p == "GRAPPLE") say("  remotes::install_version(\"haploR\", version = \"4.0.7\")   # GRAPPLE needs haploR, which CRAN has archived")
       say("  remotes::install_github(\"", if (p %in% names(repo)) repo[[p]] else p, "@", pins[[p]], "\")")
+    }
     stop("Missing packages. See the lines above.", call. = FALSE)
   }
 
