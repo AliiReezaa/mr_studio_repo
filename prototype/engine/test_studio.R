@@ -2904,7 +2904,7 @@ expect("Round 109: the instrument review reruns every estimating method of the s
     all(c("m_cml", "m_cml_lo", "m_cml_hi") %in% names(outlier_stats(list(), c("ivw_mre", "cml")))) })
 expect("Round 109: an outcome lookup says per variant why there was no proxy (or that the panel is needed to tell)", {
   b <- list(info = function(jwt, id = NULL) data.frame(id = "x-1", trait = "T", population = "European", sample_size = 1000, stringsAsFactors = FALSE))
-  r <- proxy_reasons(c("rs1", "rs2"), dir = file.path(tempdir(), "no_panel")); is.null(r) && grepl("Why no proxy: ", paste(deparse(ogw_get_outcome), collapse = " "), fixed = TRUE) })
+  r <- proxy_reasons(c("rs1", "rs2"), dir = file.path(tempdir(), "no_panel")); is.null(r) && grepl("Why no proxy: ", paste(deparse(.ogw_outcome_build), collapse = " "), fixed = TRUE) })
 pnl <- file.path(Sys.getenv("HOME"), "Library", "Application Support", "org.R-project.R", "R", "MRStudio.before-clean-test", "ld_ref", "1kg.v3")
 if (!file.exists(file.path(pnl, "EUR.bed"))) pnl <- ld_panel_dir()
 real_pnl <- file.exists(file.path(pnl, "EUR.bed")) && file.info(file.path(pnl, "EUR.bed"))$size > 1e8   # the full 1000 Genomes panel, not the small test fixture
@@ -3140,4 +3140,42 @@ expect("Round 110c: the build's https check treats an OpenGWAS timeout as a netw
   eval(parse(text = grep("^cert_like <-", src, value = TRUE)))
   !cert_like("Timeout was reached [api.opengwas.io]: Operation timed out after 20001 milliseconds with 0 bytes received [certificates: /r/ssl/cacert.pem]") &&
     cert_like("SSL certificate problem: unable to get local issuer certificate [certificates: /r/ssl/cacert.pem]") && cert_like("schannel: CertGetCertificateChain trust error") })
+# ---- Round 111: Check instruments before downloading from OpenGWAS (simulated OpenGWAS, its own Data library) ----
+m111 <- new.env(); m111$calls <- character()
+cat111 <- data.frame(id = c("r111-exp", "r111-out", "r111-bin"), trait = c("R111 exposure", "R111 outcome", "R111 binary exposure"), population = "European", sex = "Males and Females", build = "HG19/GRCh37", author = "Sim", consortium = "",
+  category = "Risk factor", subcategory = "Other", unit = "SD", note = "", pmid = "1", ncase = c(NA, 30000, 20000), ncontrol = c(NA, 200000, 180000), sample_size = c(300000, 230000, 200000), nsnp = 1e7, year = 2020, mr = 1, stringsAsFactors = FALSE)
+BE111 <- list(info = function(jwt, id = NULL) cat111[cat111$id %in% id, , drop = FALSE],
+  tophits = function(id, p, r2, kb, pop, jwt, clump = 1, force = FALSE) { m111$calls <- c(m111$calls, paste("tophits", p)); if (p < 1e-20) ex_raw[1, , drop = FALSE] else ex_raw },
+  outcome = function(snps, id, proxies, rsq, maf, jwt) { m111$calls <- c(m111$calls, "outcome"); d <- mk_out(setdiff(1:15, c(4, 11, 15))); if (isTRUE(proxies)) d <- rbind(d, mk_out(c(4, 11), TRUE)); d })
+root111 <- tempfile("r111_"); dir.create(root111)
+c111 <- ogw_check_exposure("r111-exp", tok_ok, backend = BE111, where = "server_live")
+expect("Round 111: Check instruments counts the instruments the settings give (15 of the 18 rows), with their strength, and saves nothing", c111$kept == 15L && c111$rows == 18L && is.finite(c111$f_mean) && c111$f_min <= c111$f_mean &&
+  identical(m111$calls, "tophits 5e-08") && !length(list.files(library_dir(root111))))
+expect("Round 111: a check with clumping on the server leaves out the local clumping counts, so the screen gets no empty fields", !any(c("candidates", "clumped", "not_in_panel") %in% names(c111)) && !any(vapply(c111, is.null, TRUE)))
+d111 <- ogw_get_exposure("r111-exp", tok_ok, backend = BE111, where = "server_live", root = root111)
+expect("Round 111: the download after a check saves exactly the checked instruments and sends no second request", d111$rows_kept == c111$kept && length(m111$calls) == 1L)
+invisible(ogw_check_exposure("r111-exp", tok_ok, p = 5e-6, backend = BE111, where = "server_live"))
+d111b <- ogw_get_exposure("r111-exp", tok_ok, p = 5e-7, backend = BE111, where = "server_live", name = "R111 other threshold", root = root111)
+expect("Round 111: settings other than the checked ones are asked again, never served from an earlier check", identical(m111$calls, c("tophits 5e-08", "tophits 5e-06", "tophits 5e-07")) && d111b$source$params$pval == 5e-7)
+expect("Round 111: too few instruments is reported by the check, with what to change", grepl("Fewer than 2 usable instruments", err_of(ogw_check_exposure("r111-exp", tok_ok, p = 1e-25, backend = BE111, where = "server_live"))))
+nc111 <- length(m111$calls); d111c <- ogw_get_exposure("r111-exp", tok_ok, p = 5e-6, backend = BE111, where = "server_live", name = "R111 earlier check", root = root111)
+expect("Round 111: going back to an earlier check (the window's history) downloads it without a new request", length(m111$calls) == nc111 && d111c$source$params$pval == 5e-6 && d111c$rows_kept == 15L)
+expect("Round 111: the check gives the variance explained (sum of 2 beta^2 EAF (1 - EAF)) and the overall F, as Check and the report compute them", {
+  x <- library_dataset(d111$trait, root111)$data; R2 <- sum(2 * x$beta^2 * x$eaf * (1 - x$eaf)); k <- nrow(x); N <- stats::median(x$n)
+  abs(c111$r2_total - R2) < 1e-12 && abs(c111$f_all - R2 * (N - k - 1) / (k * (1 - R2))) < 1e-9 && c111$f_n == N && identical(c111$r2_from, "EAF") && is.null(c111$f_why) })
+cb111 <- ogw_check_exposure("r111-bin", tok_ok, backend = BE111, where = "server_live")
+expect("Round 111: for a binary exposure the check says why there is no variance explained, instead of a number", grepl("binary", cb111$f_why) && !any(c("r2_total", "f_all") %in% names(cb111)))
+m111$calls <- character(); for (q in 1:7) invisible(ogw_check_exposure("r111-exp", tok_ok, p = q * 1e-9, backend = BE111, where = "server_live"))
+invisible(ogw_check_exposure("r111-exp", tok_ok, p = 7e-9, backend = BE111, where = "server_live")); invisible(ogw_check_exposure("r111-exp", tok_ok, p = 2e-9, backend = BE111, where = "server_live"))
+n7 <- length(m111$calls); invisible(ogw_check_exposure("r111-exp", tok_ok, p = 1e-9, backend = BE111, where = "server_live"))
+expect("Round 111: the last 6 checks are kept; the oldest is dropped and asked again", n7 == 7L && length(m111$calls) == 8L)
+co111 <- ogw_check_outcome("r111-out", d111$trait, tok_ok, root = root111, backend = BE111)
+do111 <- ogw_get_outcome("r111-out", d111$trait, tok_ok, root = root111, backend = BE111)
+expect("Round 111: the outcome check gives found, direct, proxy and missing counts, and its download reuses the lookup", co111$found == 14L && co111$direct == 12L && co111$by_proxy == 2L && co111$missing == 1L && co111$requested == 15L &&
+  sum(m111$calls == "outcome") == 1L && do111$lookup$found == 14L && do111$lookup$by_proxy == 2L)
+expect("Round 111: the window checks first and offers the download only for the settings that were checked", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  all(vapply(c("'ogw_check_exposure', 'ogw_check_outcome',", "ogw_check_exposure: 'ogw', ogw_check_outcome: 'ogw'", "if (ogwFresh(P) && P.check.ok) {", "if (m.sig === ogwSig(P)) { P.check =", ": 'Check instruments')", "case 'ogw_checked':", "case 'ogw_hist':", ".slice(-6); } } }", "ogwCheckBox(P) + ogwHist(P)", "overall F '"), grepl, TRUE, js, fixed = TRUE)) &&
+    grepl("ogw_check_exposure = {", ap, fixed = TRUE) && grepl("ogw_check_outcome = {", ap, fixed = TRUE) })
+unlink(root111, recursive = TRUE)
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

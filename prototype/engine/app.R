@@ -572,6 +572,15 @@ mr_server <- function(engine_dir) {
           res <- ogw_search(cat, a$q %||% "", a$pop %||% "", as.numeric(a$min_n %||% 0), !identical(a$mr_only, FALSE), a$kind %||% "any")
           pl <- ogw_search_payload(res); ev("ogw_results", q = a$q, total = pl$total, rows = pl$rows, nocat = FALSE)
         },
+        # Round 111: Check instruments, before anything is saved; the download that follows uses the same result
+        ogw_check_exposure = {
+          r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server"), error = function(e) e)
+          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
+        },
+        ogw_check_outcome = {
+          r <- tryCatch(ogw_check_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), isTRUE(settings_read()$offline)), error = function(e) e)
+          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
+        },
         ogw_dl_exposure = {
           r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server", replace = as.character(a$replace %||% "")), error = function(e) e)
           if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }

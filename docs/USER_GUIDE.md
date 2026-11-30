@@ -62,6 +62,16 @@ Choose **Find more on OpenGWAS**, search by trait name or dataset ID, and pick a
     panel. You then see every candidate variant and why it was kept or removed.
 - **Use as outcome** looks up the instruments of one exposure in the outcome GWAS. You choose that exposure. If an instrument is
   missing from the outcome, a proxy (a variant in strong linkage with it, r² at least 0.8 by default) is used instead.
+- **Check instruments before downloading.** The window first shows **Check instruments**. It asks OpenGWAS with your settings and
+  shows the result before anything is saved: for an exposure, how many independent instruments the threshold, clumping r², window
+  and reference population give, their strength (F = (beta / SE)²), the variance in the exposure they explain (R²) and the overall
+  F (with clumping on this computer also how many variants passed the threshold and how many clumping removed); for an outcome, how
+  many of the exposure's instruments were found, directly or through a proxy. R² matters more for the power of the analysis than
+  the number of instruments; for a binary exposure it is not defined on the observed scale, and the window says so. If the result
+  is enough, press **Download these instruments**: the checked result is saved as it was shown, with no second request. If not,
+  change a setting and check again; the download button is offered only for the settings that were checked. Every check is listed
+  in the window, newest first, so you can compare them; **Use these settings** goes back to an earlier one without a new request
+  (the last 6 checks are kept for an hour). Each new check is one request to OpenGWAS and counts against your allowance.
 
 - **Complete GWAS** downloads every variant of the dataset (its GWAS-VCF file, usually 0.2 to 1.5 GB). Before it starts, MR Studio
   shows the file size, the space it needs (the download and the standard copy made from it), the free space on your disk and the

@@ -118,7 +118,7 @@ const $root = () => document.getElementById('root');
 const esc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Round 75d: the Check screen narrates the background work live. Each step the engine reports is typed out, with a one-sentence
 // explanation; a pulsing dot and two clocks (the whole check, and the current step) show that the app is still working.
-const LIVE_START = ['facts', 'mv_prepare', 'med_prepare', 'bidir_prepare', 'out_prepare', 'run_pair', 'run_all', 'build_package', 'ogw_dl_exposure', 'ogw_dl_outcome', 'run_sens', 'mediation', 'bidir_cml', 'run_outliers'];   // Round 75e: every wait
+const LIVE_START = ['facts', 'mv_prepare', 'med_prepare', 'bidir_prepare', 'out_prepare', 'run_pair', 'run_all', 'build_package', 'ogw_dl_exposure', 'ogw_dl_outcome', 'ogw_check_exposure', 'ogw_check_outcome', 'run_sens', 'mediation', 'bidir_cml', 'run_outliers'];   // Round 75e: every wait
 const send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } if (LIVE_START.indexOf(t) >= 0) { const g = LIVE_GROUP[t]; if (!(S.lives[g] && S.lives[g].open)) liveOpen(g); } Shiny.setInputValue('act', Object.assign({ t: t, nonce: Math.random() }, p || {}), { priority: 'event' }); };
 const C = () => THEMES[S.theme] || THEMES.paper;
 const svg = (d, s, sw) => '<svg width="' + (s || 18) + '" height="' + (s || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 1.8) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"></path></svg>';
@@ -277,13 +277,65 @@ function vOgwPanel() {
   return '<div class="modal-bg" data-a="ogw_close_bg"><div role="dialog" aria-modal="true" aria-label="Download from OpenGWAS" style="width:100%;max-width:560px;max-height:90vh;overflow:auto;box-sizing:border-box;padding:28px;border-radius:20px;background:var(--panel);border:1px solid var(--line);color:var(--text);display:flex;flex-direction:column;gap:18px">' +
     '<div><div class="mono" style="font-size:12px;color:var(--accent);margin-bottom:6px">DOWNLOAD AS ' + (ex ? 'EXPOSURE' : 'OUTCOME') + '</div><div style="font-size:20px;font-weight:600;letter-spacing:-0.02em">' + esc(r.trait) + '</div><div class="mono" style="font-size:11px;color:var(--mute);margin-top:4px;word-break:break-word">' + esc(facts) + '</div></div>' + body +
     ogF('Name in your Data library', 'Leave empty to use the trait name and its ID.', '<input id="og_name" value="' + esc(P.name) + '" style="' + INP + '">') +
+    (busy && !P.checking ? '' : ogwCheckBox(P) + ogwHist(P)) +
     (P.msg ? '<div role="alert" style="padding:12px 14px;border-radius:12px;border:1px solid var(--warn);white-space:pre-wrap">' + esc(P.msg) + '</div>' : '') +
-    (busy ? vLiveG('ogw', 'Talking to OpenGWAS. This can take a while (' + (ex && P.where === 'local' ? 'every variant below the threshold is downloaded, then clumped on this computer' : 'clumping and proxy searches run on their server') + ').', 'Keep this window open.', true) : '') +
+    (busy ? vLiveG('ogw', (P.checking ? 'Checking with OpenGWAS. ' : 'Talking to OpenGWAS. ') + 'This can take a while (' + (ex && P.where === 'local' ? 'every variant below the threshold is downloaded, then clumped on this computer' : 'clumping and proxy searches run on their server') + ').', 'Keep this window open.', true) : '') +
     '<div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" data-a="ogw_close" style="height:44px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550">Cancel</button>' +
-    '<button type="button" class="cta" data-a="ogw_dl" ' + (canGo ? '' : 'disabled') + ' style="height:44px;padding:0 24px;border-radius:12px;border:0;background:var(--accent);color:var(--accentInk);font-weight:600;' + (canGo ? '' : 'opacity:.6') + '">' + (busy ? 'Downloading…' : 'Download') + '</button></div></div></div>';
+    '<button type="button" class="cta" data-a="ogw_dl" ' + (canGo ? '' : 'disabled') + ' style="height:44px;padding:0 24px;border-radius:12px;border:0;background:var(--accent);color:var(--accentInk);font-weight:600;' + (canGo ? '' : 'opacity:.6') + '">' + esc(busy ? (P.checking ? 'Checking…' : 'Downloading…') : ogwFresh(P) && P.check.ok ? (ex ? 'Download these ' + P.check.res.kept + ' instruments' : 'Download (' + P.check.res.found + ' of ' + P.check.res.requested + ' found)') : 'Check instruments') + '</button></div></div></div>';
 }
 function ogwPanelSync() { const P = S.ogw.panel; if (!P) return; const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : null; };
-  ['p', 'r2', 'kb', 'name'].forEach((k) => { const v = g('og_' + k); if (v !== null) P[k] = v; }); const w = g('og_where'), pp = g('og_pop'); if (w) P.where = w; if (pp) P.pop = pp; render(); }
+  ['p', 'r2', 'kb', 'name', 'rsq', 'maf'].forEach((k) => { const v = g('og_' + k); if (v !== null) P[k] = v; }); const w = g('og_where'), pp = g('og_pop'), xe = g('og_exp'), pr = g('og_prox'); if (w) P.where = w; if (pp) P.pop = pp; if (xe !== null) P.exposure = xe; if (pr !== null) P.proxies = pr !== 'no'; render(); }
+// Round 111: the settings a check was made with. A count is offered for download only while the settings are still the same.
+function ogwSig(P) { return P.role === 'exposure' ? ['x', P.row.id, P.where, String(P.p).trim(), String(P.r2).trim(), String(P.kb).trim(), P.pop].join('|') : ['y', P.row.id, P.exposure, P.proxies ? 1 : 0, String(P.rsq).trim(), String(P.maf).trim()].join('|'); }
+function ogwFresh(P) { return !!(P && P.check && P.check.sig === ogwSig(P)); }
+function ogwCheckBox(P) {
+  const C = P.check, ex = P.role === 'exposure', box = (bd, txt) => '<div id="og_chk" role="status" style="padding:12px 14px;border-radius:12px;border:1px solid ' + bd + ';font-size:13px;line-height:1.5;white-space:pre-wrap">' + txt + '</div>';
+  if (!C) return '<div style="font-size:12px;color:var(--mute)">Check instruments first: OpenGWAS ' + (ex ? 'selects and clumps the instruments with these settings' : 'looks up the exposure\'s instruments in this outcome') + ' and MR Studio shows how many there are, before anything is saved. Each check is one request to OpenGWAS and counts toward your allowance; using the result sends no further request.</div>';
+  if (!ogwFresh(P)) return box('var(--line)', '<span style="color:var(--mute)">The settings changed since the last check' + (C.ok ? ' (' + esc(ex ? C.res.kept + ' instruments' : C.res.found + ' of ' + C.res.requested + ' found') + ')' : '') + '. Press Check instruments again.</span>');
+  if (!C.ok) return box('var(--warn)', esc(C.msg));
+  const R = C.res, few = ex ? Number(R.kept) < OGW_FEW : Number(R.found) < OGW_FEW;
+  let t;
+  if (ex) {
+    t = '<b>' + R.kept + ' independent instrument' + (R.kept === 1 ? '' : 's') + '</b> at P &lt; ' + esc(fmtThr(R.p)) + ', clumped at r² ' + esc(String(R.r2)) + ' within ' + Number(R.kb).toLocaleString() + ' kb (' + esc(R.pop) + ', ' + (R.where === 'local' ? 'on this computer' : R.stored ? 'stored clumps' : 'live on OpenGWAS') + ').';
+    if (R.candidates != null) t += '\n' + R.candidates + ' variants passed the threshold; ' + R.clumped + (R.clumped === 1 ? ' was' : ' were') + ' removed as correlated with a stronger one' + (R.not_in_panel ? ', ' + R.not_in_panel + (R.not_in_panel === 1 ? ' was' : ' were') + ' not in the reference panel' : '') + '.';
+    else if (R.rows !== R.kept) t += '\n' + (R.rows - R.kept) + ' of the ' + R.rows + ' rows OpenGWAS sent could not be used (see the warnings after download).';
+    t += '\nInstrument strength, F = (beta / SE)²: mean ' + Number(R.f_mean).toFixed(1) + ', minimum ' + Number(R.f_min).toFixed(1) + '.';
+    if (R.f_all != null) t += '\nVariance in the exposure explained by these instruments: R² ' + ogwPct(R.r2_total) + ' (from ' + esc(R.r2_from || 'beta, SE and N') + '); overall F ' + Number(R.f_all).toFixed(1) + ' (N ' + Number(R.f_n).toLocaleString() + '). The power of the analysis depends on R² more than on the number of instruments.';
+    else if (R.f_why) t += '\nVariance explained and overall F: not available, because ' + esc(R.f_why) + '.';
+  } else {
+    t = '<b>' + R.found + ' of ' + R.requested + ' instruments found</b> in this outcome (' + R.direct + ' directly, ' + R.by_proxy + ' through proxies' + (R.proxies ? ', r² at least ' + esc(String(R.rsq)) : '') + ')' + (R.missing ? '; ' + R.missing + ' not available' + (R.proxies ? '' : ' (proxies are off)') : '') + '.';
+  }
+  t += few ? '\nThis is fewer than ' + OGW_FEW + '; most MR methods need more. ' + (ex ? 'A less strict P-value threshold (for example 5e-6) or a looser clumping r² finds more, but weaker or less independent, instruments.' : 'Turning proxies on, or a lower proxy r², can find more.') :
+    (ex && R.kept < 10 ? '\nFewer than 10: MR-Egger, the median methods and the outlier detectors will be less informative.' : '');
+  t += '\nIf this is enough, download it. If not, change a setting and check again.';
+  return box(few ? 'var(--warn)' : 'var(--accent)', t);
+}
+function ogwPct(x) { const v = 100 * Number(x); return (v >= 10 ? v.toFixed(1) : v >= 0.1 ? v.toFixed(2) : v.toPrecision(2)) + '%'; }
+// Round 111: earlier checks in this window, newest first; the engine keeps the last 6 per role, so going back sends no new request
+function ogwHistLine(h, role) { const R = h.res, x = h.set;
+  return role === 'exposure' ? 'P < ' + fmtThr(x.p) + ', r² ' + x.r2 + ', ' + Number(x.kb).toLocaleString() + ' kb, ' + x.pop + ', ' + ({ local: 'this computer', server: 'stored clumps', server_live: 'live' }[x.where] || x.where) + ': ' + R.kept + ' instruments' + (R.f_all != null ? ', R² ' + ogwPct(R.r2_total) + ', overall F ' + Number(R.f_all).toFixed(0) : '') :
+    (x.proxies ? 'proxies r² ' + x.rsq + ', MAF ' + x.maf : 'no proxies') + ', for ' + x.exposure + ': ' + R.found + ' of ' + R.requested + ' found'; }
+function ogwHist(P) { const H = (P.hist || []); if (H.length < 2 && !(H.length === 1 && !ogwFresh(P))) return '';
+  const cur = P.check && P.check.sig;
+  return '<div style="display:flex;flex-direction:column;gap:6px"><div style="font-size:12px;color:var(--mute)">Checks in this window (newest first). Going back to one sends no new request.</div>' +
+    H.slice().reverse().map((h) => { const i = H.indexOf(h), on = h.sig === cur && ogwFresh(P);
+      return '<div style="display:flex;align-items:center;gap:10px;font-size:12px"><span class="mono" style="flex:1 1 auto;' + (on ? 'font-weight:600' : 'color:var(--mute)') + '">' + esc(ogwHistLine(h, P.role)) + '</span>' +
+        (on ? '<span style="font-size:12px;color:var(--accent)">shown above</span>' : '<button type="button" data-a="ogw_hist" data-v="' + i + '" style="height:28px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:var(--text);font-size:12px">Use these settings</button>') + '</div>'; }).join('') + '</div>'; }
+// Round 111: reads and checks the window's settings; returns the message to send, or null after showing what is wrong.
+function ogwArgs(P) { const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; }; P.name = g('og_name'); P.msg = '';
+  const bad = (m) => { P.msg = m; render(); return null; };
+  if (P.role === 'exposure') { P.p = g('og_p'); P.r2 = g('og_r2'); P.kb = g('og_kb'); P.pop = g('og_pop') || P.pop; P.where = ['local', 'server_live', 'server'].indexOf(g('og_where')) >= 0 ? g('og_where') : 'server_live'; const p = parseFloat(P.p), r2 = parseFloat(P.r2), kb = parseFloat(P.kb);
+    if (!isFinite(p) || p < 1e-30 || p > 1e-3) return bad('The P-value threshold must be a number between 1e-30 and 0.001, for example 5e-8.');
+    if (!isFinite(r2) || r2 <= 0 || r2 > 0.5) return bad('The clumping r² must be above 0 and at most 0.5.');
+    if (!isFinite(kb) || kb < 10 || kb > 100000) return bad('The clumping window must be between 10 and 100,000 kb.');
+    if (P.where === 'local' && !(S.ld && S.ld.plink_version)) return bad('PLINK was not found in this installation, so the variants cannot be clumped on this computer. Choose the OpenGWAS server.');
+    if (P.where === 'local' && !(S.ld && S.ld.installed && S.ld.installed[P.pop])) return bad('The ' + P.pop + ' reference panel is not installed. Download it in Settings > Data and access, or choose the OpenGWAS server.');
+    return { id: P.row.id, p: p, r2: r2, kb: kb, pop: P.pop, name: P.name, where: P.where, replace: (P.replace && P.replace === P.name) ? P.replace : '' }; }
+  P.exposure = g('og_exp'); P.proxies = g('og_prox') !== 'no'; P.rsq = g('og_rsq'); P.maf = g('og_maf'); const rs = parseFloat(P.rsq), mf = parseFloat(P.maf);
+  if (!P.exposure) return bad('Choose the exposure whose instruments should be looked up.');
+  if (!isFinite(rs) || rs < 0.5 || rs > 1) return bad('The proxy r² must be between 0.5 and 1.');
+  if (!isFinite(mf) || mf <= 0 || mf > 0.5) return bad('The allele frequency limit must be above 0 and at most 0.5.');
+  return { id: P.row.id, exposure: P.exposure, proxies: P.proxies, rsq: rs, maf: mf, name: P.name }; }
 function ogwSearch() { const O = S.ogw; send('ogw_search', { q: O.q, pop: O.pop, min_n: parseFloat(String(O.minN).replace(/,/g, '')) || 0, mr_only: O.mr, kind: O.kind }); }
 function ogwNote(m) { return m.ok ? '' : m.msg; }
 const OGW_FEW = 3;   // Round 109: fewer independent instruments than this keeps the download window open
@@ -293,7 +345,7 @@ function ogwDone(m) {
   const rec = m.rec, p = O.panel;
   if (rec && rec.role === 'exposure' && p && Number(rec.rows_kept) < OGW_FEW) {   // Round 109: too few instruments: the window stays open to search again with another cut point
     S.lib = m.items || S.lib; S.tmpls = m.templates || S.tmpls; if (m.catalogue) S.cat = m.catalogue; p.replace = rec.trait; p.name = rec.trait;
-    p.msg = 'Only ' + rec.rows_kept + ' independent instrument' + (Number(rec.rows_kept) === 1 ? '' : 's') + ' passed P < ' + fmtThr(p.p) + '. Most MR methods need at least ' + OGW_FEW + '. Change the P cut point (for example 5e-6) and press Download again: this download is replaced. Or close the window to keep it.';
+    p.msg = 'Only ' + rec.rows_kept + ' independent instrument' + (Number(rec.rows_kept) === 1 ? '' : 's') + ' passed P < ' + fmtThr(p.p) + '. Most MR methods need at least ' + OGW_FEW + '. Change the P cut point (for example 5e-6) and press Check instruments again: a new download replaces this one. Or close the window to keep it.'; p.check = null;
     render(); return; }
   O.panel = null; S.lib = m.items || S.lib; S.tmpls = m.templates || S.tmpls; if (m.catalogue) S.cat = m.catalogue;
   if (S.back === 'data' && rec && rec.trait) (S.newFromStudy = S.newFromStudy || []).push('lib:' + rec.trait);   // Round 89: selected in the study when the analyst goes back
@@ -315,7 +367,7 @@ function fgOpen(id, trait) { S.fg = { id: id, trait: trait || id, busy: true, pl
 // analysis, the publication package, an OpenGWAS download, and the analyses after a run. Before, all waits shared one box, so a run
 // showed the Check step's clock, and news from one wait could land in another's box.
 const LIVE_GROUP = { facts: 'check', mv_prepare: 'check', med_prepare: 'check', bidir_prepare: 'check', out_prepare: 'check', run_all: 'run', run_pair: 'run', build_package: 'publish',
-  ogw_dl_exposure: 'ogw', ogw_dl_outcome: 'ogw', run_sens: 'sens', run_outliers: 'outliers', mediation: 'results', bidir_cml: 'results', instruments: 'review',
+  ogw_dl_exposure: 'ogw', ogw_dl_outcome: 'ogw', ogw_check_exposure: 'ogw', ogw_check_outcome: 'ogw', run_sens: 'sens', run_outliers: 'outliers', mediation: 'results', bidir_cml: 'results', instruments: 'review',
   run_harm: 'ties',  run_ties: 'ties', compare_default: 'compare', init: 'startup', diagnostics: 'startup' };
 const LIVE_PREP = ['mv_prepare', 'med_prepare', 'bidir_prepare', 'out_prepare'];   // the checks follow in the same box
 S.lives = {}; S._pin = {}; S._top = {};
@@ -2069,21 +2121,12 @@ function onClick(e) {
       if (!V.name) { V.msg = 'Give the dataset a name.'; render(); break; }
       if (V.kind === 'binary' && !(/^[0-9]+$/.test(V.ncase) && /^[0-9]+$/.test(V.ncontrol))) { V.msg = 'Give the numbers of cases and controls (whole numbers). The Steiger test and the liability-scale analyses need them.'; render(); break; }
       V.busy = true; V.msg = ''; send('vcf_import', { name: V.name, ancestry: V.anc, kind: V.kind, ncase: V.ncase, ncontrol: V.ncontrol, n: V.n }); render(); break; }
+    case 'ogw_hist': { const P = S.ogw.panel, h = P && !S.ogw.busyDl && (P.hist || [])[Number(v)]; if (!h) break; const el = document.getElementById('og_name'); if (el) P.name = el.value.trim();
+      Object.assign(P, h.set); P.msg = ''; P.check = { sig: h.sig, ok: true, res: h.res }; render(); break; }
     case 'ogw_close': case 'ogw_close_bg': if (a === 'ogw_close_bg' && t !== e.target) break; if (!S.ogw.busyDl) { S.ogw.panel = null; render(); } break;
-    case 'ogw_dl': { const P = S.ogw.panel; if (!P || S.ogw.busyDl) break; const g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; }; P.name = g('og_name'); P.msg = '';
-      if (P.role === 'exposure') { P.p = g('og_p'); P.r2 = g('og_r2'); P.kb = g('og_kb'); P.pop = g('og_pop') || P.pop; P.where = ['local', 'server_live', 'server'].indexOf(g('og_where')) >= 0 ? g('og_where') : 'server_live'; const p = parseFloat(P.p), r2 = parseFloat(P.r2), kb = parseFloat(P.kb);
-        if (!isFinite(p) || p < 1e-30 || p > 1e-3) { P.msg = 'The P-value threshold must be a number between 1e-30 and 0.001, for example 5e-8.'; render(); break; }
-        if (!isFinite(r2) || r2 <= 0 || r2 > 0.5) { P.msg = 'The clumping r² must be above 0 and at most 0.5.'; render(); break; }
-        if (!isFinite(kb) || kb < 10 || kb > 100000) { P.msg = 'The clumping window must be between 10 and 100,000 kb.'; render(); break; }
-        if (P.where === 'local' && !(S.ld && S.ld.plink_version)) { P.msg = 'PLINK was not found in this installation, so the variants cannot be clumped on this computer. Choose the OpenGWAS server.'; render(); break; }
-        if (P.where === 'local' && !(S.ld && S.ld.installed && S.ld.installed[P.pop])) { P.msg = 'The ' + P.pop + ' reference panel is not installed. Download it in Settings > Data and access, or choose the OpenGWAS server.'; render(); break; }
-        S.ogw.busyDl = true; render(); send('ogw_dl_exposure', { id: P.row.id, p: p, r2: r2, kb: kb, pop: P.pop, name: P.name, where: P.where, replace: (P.replace && P.replace === P.name) ? P.replace : '' }); }
-      else { P.exposure = g('og_exp'); P.proxies = g('og_prox') !== 'no'; P.rsq = g('og_rsq'); P.maf = g('og_maf'); const rs = parseFloat(P.rsq), mf = parseFloat(P.maf);
-        if (!P.exposure) { P.msg = 'Choose the exposure whose instruments should be looked up.'; render(); break; }
-        if (!isFinite(rs) || rs < 0.5 || rs > 1) { P.msg = 'The proxy r² must be between 0.5 and 1.'; render(); break; }
-        if (!isFinite(mf) || mf <= 0 || mf > 0.5) { P.msg = 'The allele frequency limit must be above 0 and at most 0.5.'; render(); break; }
-        S.ogw.busyDl = true; render(); send('ogw_dl_outcome', { id: P.row.id, exposure: P.exposure, proxies: P.proxies, rsq: rs, maf: mf, name: P.name }); }
-      break; }
+    case 'ogw_dl': { const P = S.ogw.panel; if (!P || S.ogw.busyDl) break; const q = ogwArgs(P); if (!q) break; const ex = P.role === 'exposure';
+      if (ogwFresh(P) && P.check.ok) { S.ogw.busyDl = true; P.checking = false; render(); send(ex ? 'ogw_dl_exposure' : 'ogw_dl_outcome', q); break; }   // Round 111: the checked result is saved
+      q.sig = ogwSig(P); S.ogw.busyDl = true; P.checking = true; render(); send(ex ? 'ogw_check_exposure' : 'ogw_check_outcome', q); break; }
     case 'diag': S.diagRun = null; send('diagnostics'); break;
   }
 }
@@ -2101,7 +2144,7 @@ function onInput(e) {
   else if (t.getAttribute && t.getAttribute('data-prev')) { const id = t.getAttribute('data-prev'), v = parseFloat(String(t.value).replace(',', '.')) / 100; sameGwas(id).forEach((k) => { if (prevOk(v)) S.prev[k] = v; else delete S.prev[k]; }); }
 }
 function paramVal(t) { const v = parseFloat(t.value); return t.getAttribute('data-pct') ? Math.round(v * 10) / 1000 : v; }
-function onChange(e) { const t = e.target; if (t.getAttribute && t.getAttribute('data-mvc') != null && S.mvc) { S.mvc.cols[Number(t.getAttribute('data-mvc'))] = t.value; render(); return; } if (t.getAttribute && t.getAttribute('data-prev')) { if (String(t.value).trim() && !prevOk(S.prev[t.getAttribute('data-prev')])) S.notice = { kind: 'err', msg: 'The prevalence must be a percentage above 0 and below 100, for example 6.2.' }; render(); return; } if (t.id === 'og_where' || t.id === 'og_pop' || t.id === 'og_p' || t.id === 'og_r2' || t.id === 'og_kb') { ogwPanelSync(); return; } if (t.id === 'ogw_pop' || t.id === 'ogw_kind') { if (t.id === 'ogw_pop') S.ogw.pop = t.value; else S.ogw.kind = t.value; ogwSearch(); return; } if (t.getAttribute && t.getAttribute('data-map')) { const r = t.getAttribute('data-map'); S.imp.mapping[r] = t.value; S.imp.conf[r] = undefined; render(); return; } if (t.getAttribute && t.getAttribute('data-param')) { const k = t.getAttribute('data-param'), sch = schOf(k), val = paramVal(t); if (sch && !(isFinite(val) && val >= sch.min && val <= sch.max)) { const pc = t.getAttribute('data-pct'); S.notice = { kind: 'err', msg: sch.label + ' must be between ' + (pc ? sch.min * 100 + '%' : sch.min) + ' and ' + (pc ? sch.max * 100 + '%' : sch.max) + '. The previous value was kept.' }; } render(); } }
+function onChange(e) { const t = e.target; if (t.getAttribute && t.getAttribute('data-mvc') != null && S.mvc) { S.mvc.cols[Number(t.getAttribute('data-mvc'))] = t.value; render(); return; } if (t.getAttribute && t.getAttribute('data-prev')) { if (String(t.value).trim() && !prevOk(S.prev[t.getAttribute('data-prev')])) S.notice = { kind: 'err', msg: 'The prevalence must be a percentage above 0 and below 100, for example 6.2.' }; render(); return; } if (t.id === 'og_where' || t.id === 'og_pop' || t.id === 'og_p' || t.id === 'og_r2' || t.id === 'og_kb' || t.id === 'og_exp' || t.id === 'og_prox' || t.id === 'og_rsq' || t.id === 'og_maf') { ogwPanelSync(); return; } if (t.id === 'ogw_pop' || t.id === 'ogw_kind') { if (t.id === 'ogw_pop') S.ogw.pop = t.value; else S.ogw.kind = t.value; ogwSearch(); return; } if (t.getAttribute && t.getAttribute('data-map')) { const r = t.getAttribute('data-map'); S.imp.mapping[r] = t.value; S.imp.conf[r] = undefined; render(); return; } if (t.getAttribute && t.getAttribute('data-param')) { const k = t.getAttribute('data-param'), sch = schOf(k), val = paramVal(t); if (sch && !(isFinite(val) && val >= sch.min && val <= sch.max)) { const pc = t.getAttribute('data-pct'); S.notice = { kind: 'err', msg: sch.label + ' must be between ' + (pc ? sch.min * 100 + '%' : sch.min) + ' and ' + (pc ? sch.max * 100 + '%' : sch.max) + '. The previous value was kept.' }; } render(); } }
 // Round 83: a study whose analyses are running is parked when another study is opened: its screen state is kept, the engine's news
 // about it (tagged with its name) is filed into it while it is away, and opening it again shows it as it is, the run still going.
 const STUDY_KEYS = ['study', 'name', 'aim', 'prereg', 'kind', 'overlap', 'ovl', 'pairs', 'ex', 'out', 'med', 'medRes', 'bcml', 'bcmlErr', 'steiger', 'loo', 'methods', 'prev', 'params', 'mvcov', 'mvc', 'payloads', 'sens', 'outl', 'outBusy', 'inst', 'sel', 'facts', 'factsBusy', 'run', 'pkg', 'pkgBusy', 'maxStep', 'sensBusy', 'lkBusy', 'medBusy', 'revBusy', 'mvBusy', 'cmp', 'cmpBusy', 'lives', 'rp', 'ldsc', 'lhc', 'lhcW', 'mrlap', 'apss', 'cause', 'fullst', 'mvrev', 'mvsel', 'ldacc', '_deferred'];
@@ -2240,6 +2283,9 @@ function handle(m) {
     case 'vcf_head': { if (S.imp) S.imp.busy = false; const base = String(m.name || '').replace(/\.vcf(\.b?gz)?$/i, '');
       S.vcf = { head: m, name: base, anc: 'EUR', kind: m.kind || 'continuous', ncase: m.ncase || '', ncontrol: m.ncontrol || '', n: '', msg: '', busy: false }; render(); break; }
     case 'ogw_dl': liveEnd('ogw'); ogwDone(m); break;
+    case 'ogw_checked': { liveEnd('ogw'); S.ogw.busyDl = false; const P = S.ogw.panel; if (P) { P.checking = false; if (m.sig === ogwSig(P)) { P.check = { sig: m.sig, ok: !!m.ok, res: m.res, msg: m.msg };
+      if (m.ok) { const set = P.role === 'exposure' ? { where: P.where, p: P.p, r2: P.r2, kb: P.kb, pop: P.pop } : { exposure: P.exposure, proxies: P.proxies, rsq: P.rsq, maf: P.maf };
+        P.hist = (P.hist || []).filter((h) => h.sig !== m.sig).concat([{ sig: m.sig, res: m.res, set: set }]).slice(-6); } } } render(); break; }
     case 'name_error': S.err = m.msg; render(); break;
     case 'settings_info': S.info = m.info; if (S.screen === 'settings') render(); break;
     case 'diagnostics': S.diagRun = m.items; if (S.screen === 'settings') render(); break;

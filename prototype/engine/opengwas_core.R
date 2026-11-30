@@ -265,7 +265,20 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
 #' 10,000 kb) a plain server request ("server") returns OpenGWAS's stored, pre-computed clumps instead (tophits sets preclumped = 1);
 #' on BMI (ieu-b-40) those kept a weaker lead variant in 183 regions, while live and local clumping gave the same 510 instruments.
 ogw_stored_clumps <- function(params) is.null(params$where) && isTRUE(params$clump == 1) && isTRUE(params$pval == 5e-8) && isTRUE(params$r2 == 0.001) && isTRUE(params$kb == 10000)
-ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend(), where = "server", replace = "") {
+# Round 111: Check instruments. The results of the last 6 checks for each role (exposure, outcome) are kept in memory for an hour,
+# so the download that follows saves exactly the instruments that were shown and asks OpenGWAS nothing more, also after going back
+# to an earlier check in the window's history. The key is the dataset ID and every setting; any other setting is a new request.
+.ogw_prev_key <- function(id, params) paste(id, jsonlite::toJSON(params, auto_unbox = TRUE, digits = NA))
+OGW_PREV_KEEP <- 6L
+.ogw_prev_all <- function(role) { k <- paste0("prev_", role); x <- if (exists(k, envir = .ogw_mem, inherits = FALSE)) get(k, envir = .ogw_mem) else list()
+  Filter(function(e) as.numeric(difftime(Sys.time(), e$at, units = "mins")) < 60, x) }
+.ogw_prev_put <- function(role, id, params, b) {
+  key <- .ogw_prev_key(id, params); x <- .ogw_prev_all(role); x[[key]] <- NULL; x[[key]] <- list(at = Sys.time(), b = b)
+  if (length(x) > OGW_PREV_KEEP) x <- utils::tail(x, OGW_PREV_KEEP)
+  assign(paste0("prev_", role), x, envir = .ogw_mem)
+}
+.ogw_prev_take <- function(role, id, params) { e <- .ogw_prev_all(role)[[.ogw_prev_key(id, params)]]; if (is.null(e)) NULL else e$b }
+.ogw_exposure_args <- function(id, jwt, p, r2, kb, pop, offline, backend, where) {
   where <- if (identical(where, "local")) "local" else if (identical(where, "server_live")) "server_live" else "server"
   .ogw_need(jwt, offline)
   if (!is.finite(p) || p < 1e-30 || p > 1e-3) stop("The instrument P-value threshold must be between 1e-30 and 0.001.", call. = FALSE)
@@ -274,20 +287,15 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
   meta <- ogw_meta(id, jwt, backend)
   pop <- pop %||% ogw_pop_code(meta$population)
   if (is.null(pop) || is.na(pop) || !pop %in% names(OGW_POPS)) stop("The ancestry of this dataset (\"", meta$population %||% "not reported", "\") has no clumping reference panel. Choose the reference population yourself.", call. = FALSE)
-  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (where == "server") 60L else 48L), switch(where, local = " clumped here", server_live = " live clump", "")) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   if (where == "local") {   # check before asking the server, so nothing is downloaded that cannot be clumped
     if (is.na(plink_bin())) stop("PLINK was not found in this installation, so the variants cannot be clumped on this computer. Clump on the OpenGWAS server, or run diagnostics in Settings.", call. = FALSE)
     if (!isTRUE(ld_panel_status()$installed[[pop]])) stop(sprintf("The %s (%s) LD reference panel is not installed, so the variants cannot be clumped on this computer. Download it in Settings > Data and access, or clump on the OpenGWAS server.", LD_POP_NAMES[[pop]], pop), call. = FALSE)
   }
   params <- if (where == "local") list(pval = p, clump = 0, r2 = r2, kb = kb, pop = pop, where = "local") else if (where == "server_live") list(pval = p, clump = 1, r2 = r2, kb = kb, pop = pop, where = "server_live") else list(pval = p, clump = 1, r2 = r2, kb = kb, pop = pop)
-  dest <- file.path(library_dir(root), nm)
-  if (dir.exists(dest)) {
-    old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
-    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
-    # Round 109: the same window searched again with another cut point replaces the download it just made (same dataset, same name)
-    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && identical(replace, nm)) unlink(dest, recursive = TRUE) else
-    stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)
-  }
+  list(where = where, meta = meta, pop = pop, params = params)
+}
+.ogw_exposure_build <- function(id, jwt, a, p, r2, kb, backend) {
+  where <- a$where; meta <- a$meta; pop <- a$pop
   .say(sprintf("Asking OpenGWAS for the variants of %s (%s) with P < %s%s", meta$trait %||% id, id, format(p), if (where == "local") ", unclumped, to clump on this computer" else if (where == "server_live") sprintf(", clumped live on the server (r\u00b2 < %s within %s kb, %s)", r2, format(kb, big.mark = ","), pop) else ", using the stored clumps"), "These become the instruments: genome-wide significant variants, one per region, so that they are independent.")
   d <- if (where == "local") .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt, clump = 0)) else if (where == "server_live") .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt, force = TRUE)) else .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt))
   if (!is.data.frame(d) || !nrow(d)) stop("No variants reach P < ", format(p, scientific = TRUE), " in this dataset", if (where != "local") " after clumping", ". A less strict threshold (for example 5e-6) would find some, but they are weaker instruments.", call. = FALSE)
@@ -296,7 +304,7 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
   std$n[!is.finite(std$n)] <- meta$sample_size
   cl <- .ogw_clean_rows(std, "exposure"); std <- cl$d; std <- std[order(std$p), , drop = FALSE]; rownames(std) <- NULL
   w <- cl$warnings
-  cand <- NULL; sel <- NULL; crec <- NULL
+  cand <- NULL; sel <- NULL; alt <- NULL; crec <- NULL
   if (where == "local") {
     if (!nrow(std)) stop("None of the variants below the threshold could be used (see the reasons above), so there is nothing to clump.", call. = FALSE)
     cand <- std; sel <- ld_clump_here(std$snp, std$p, r2, kb, pop)   # Round 28: as ieugwasr and the server (PLINK keeps the tied variant that comes first in the panel)
@@ -309,6 +317,21 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
   }
   if (nrow(std) < 2L) stop("Fewer than 2 usable instruments remained (", nrow(std), "). A less strict threshold would find more, but weaker, instruments.", call. = FALSE)
   if (nrow(std) < 10L) w <- c(w, sprintf("Only %d instruments. MR-Egger, the median methods and the outlier detectors need more variants to be informative.", nrow(std)))
+  list(d = d, std = std, cand = cand, sel = sel, alt = alt, crec = crec, w = w)
+}
+ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend(), where = "server", replace = "") {
+  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where); where <- a$where; meta <- a$meta; pop <- a$pop; params <- a$params
+  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (where == "server") 60L else 48L), switch(where, local = " clumped here", server_live = " live clump", "")) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
+  dest <- file.path(library_dir(root), nm)
+  if (dir.exists(dest)) {
+    old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
+    # Round 109: the same window searched again with another cut point replaces the download it just made (same dataset, same name)
+    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && identical(replace, nm)) unlink(dest, recursive = TRUE) else
+    stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)
+  }
+  b <- .ogw_prev_take("exposure", id, params) %||% .ogw_exposure_build(id, jwt, a, p, r2, kb, backend)
+  d <- b$d; std <- b$std; cand <- b$cand; sel <- b$sel; alt <- b$alt; crec <- b$crec; w <- b$w
   if (!is.finite(meta$sample_size)) w <- c(w, "The catalogue does not give a sample size for this dataset.")
   rec <- list(trait = nm, role = "exposure",
               facts = list(name = nm, role = "exposure", kind = ogw_kind(meta$ncase), scale = "beta", ea_ok = "yes", frq = "eaf", build = .ogw_build(meta$build), ancestry = pop, n = .ogw_n(meta$sample_size),
@@ -329,8 +352,21 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
   rec
 }
 
-#' The same variants looked up in an outcome. Variants the outcome lacks are replaced by proxies (r² at least `rsq`) when asked.
-ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.3, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
+#' Round 111: how many instruments these settings give, before anything is saved. The same request and clumping as the download.
+ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, offline = FALSE, backend = ogw_backend(), where = "server") {
+  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where)
+  b <- .ogw_prev_take("exposure", id, a$params) %||% .ogw_exposure_build(id, jwt, a, p, r2, kb, backend)
+  .ogw_prev_put("exposure", id, a$params, b)
+  f <- (b$std$beta / b$std$se)^2
+  # Variance explained and overall F, as on Check and in the report (instrument_f_stats); they matter for power more than the count
+  fs <- instrument_f_stats(data.frame(beta_x = b$std$beta, se_x = b$std$se, n_x = b$std$n, eaf_x = b$std$eaf), .f_scale(list(facts = list(kind = ogw_kind(a$meta$ncase)), source = list(unit = a$meta$unit))))
+  fa <- fs$f_all
+  # NULL fields (the clumping counts exist only for clumping on this computer) are left out: the screen would receive them as {}
+  Filter(Negate(is.null), list(role = "exposure", id = id, kept = nrow(b$std), rows = nrow(b$d), candidates = b$crec$candidates, clumped = b$crec$clumped, not_in_panel = b$crec$not_in_panel,
+       f_mean = mean(f), f_min = min(f), r2_total = fa$r2, f_all = fa$value, f_n = fa$n, r2_from = fs$f_r2$r2_from, f_why = fa$why, where = a$where, pop = a$pop, p = p, r2 = r2, kb = kb, stored = ogw_stored_clumps(a$params), warnings = as.list(b$w)))
+}
+
+.ogw_outcome_args <- function(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend) {
   .ogw_need(jwt, offline)
   if (!is.finite(rsq) || rsq < 0.5 || rsq > 1) stop("The proxy r² must be between 0.5 and 1.", call. = FALSE)
   if (!is.finite(maf) || maf <= 0 || maf > 0.5) stop("The allele frequency limit for palindromic proxies must be above 0 and at most 0.5.", call. = FALSE)
@@ -341,19 +377,11 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   extra <- setdiff(unlist(ex$recipe$clump$ties[["in"]]), snps)
   if (length(snps) < 2L) stop("The exposure \"", exposure_name, "\" has no rsID variants to look up. Looking up by position is not built.", call. = FALSE)
   meta <- ogw_meta(id, jwt, backend)
-  # Short exposure tag (Round 25): the dataset ID, plus " live clump" or " clumped here" for those copies, or the first characters of
-  # a name the user gave, so two copies of one exposure get different outcome names; names are cut at 60 characters.
-  sid <- ex$recipe$source$id; suf <- NULL
-  if (!is.null(sid)) for (lim in c(60L, 48L)) { base <- .ogw_label(ex$recipe$source$trait %||% "", sid, lim); x <- if (startsWith(exposure_name, base)) substring(exposure_name, nchar(base) + 1L) else NULL; if (!is.null(x) && x %in% c("", " live clump", " clumped here")) { suf <- x; break } }
-  ex_short <- clean_study_name(if (!is.null(suf) && suf %in% c("", " live clump", " clumped here")) paste0(substr(sid, 1L, 18L), suf) else substr(exposure_name, 1L, 22L))   # suf: NULL (user's own name) or a known suffix
-  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (identical(suf, "")) 38L else max(24L, 55L - nchar(ex_short))), " for ", ex_short) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   params <- list(proxies = isTRUE(proxies), rsq = rsq, maf_threshold = maf, exposure = exposure_name, exposure_sha256 = ex$recipe$original$sha256 %||% "")
-  dest <- file.path(library_dir(root), nm)
-  if (dir.exists(dest)) {
-    old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
-    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "outcome") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
-    stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)
-  }
+  list(ex = ex, snps = snps, extra = extra, meta = meta, params = params)
+}
+.ogw_outcome_build <- function(id, exposure_name, jwt, a, proxies, rsq, maf, backend) {
+  snps <- a$snps; extra <- a$extra; meta <- a$meta
   .say(sprintf("Looking up the %d instruments of %s in %s (%s)%s", length(snps), exposure_name, meta$trait %||% id, id, if (isTRUE(proxies)) sprintf(", with proxies (r\u00b2 of at least %s) where one is missing", rsq) else ""), "OpenGWAS returns each instrument's effect on the outcome; a proxy is a nearby variant in strong linkage, aligned to the instrument's alleles.")
   o <- .ogw_do(backend$outcome(c(snps, extra), id, isTRUE(proxies), rsq, maf, jwt))
   if (!is.data.frame(o) || !nrow(o)) stop("None of the ", length(snps), " instruments was found in this outcome", if (isTRUE(proxies)) ", not even through proxies" else " (proxies were off)", ". Check that the outcome covers the same genome build and ancestry.", call. = FALSE)
@@ -376,6 +404,25 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   why <- if (length(missing) && isTRUE(proxies)) tryCatch(proxy_reasons(missing, rsq, maf, ld_pop_for(OGW_POP_LABELS[[meta$population %||% ""]] %||% "EUR")), error = function(e) NULL) else NULL
   if (length(missing)) w <- c(w, if (!isTRUE(proxies)) "Proxies were off, so no proxy was searched." else if (is.null(why)) "Why no proxy was found cannot be told without the 1000 Genomes reference panel of this ancestry (Settings > Data and access)." else paste0("Why no proxy: ", paste(sprintf("%s: %s", why$variant_id, why$why), collapse = "; "), "."))
   if (n_prox) w <- c(w, sprintf("%d instruments were replaced by a proxy variant (r² at least %s). The proxy's own ID is in the column proxy_snp.", n_prox, format(rsq)))
+  list(o = o, std = std, w = w, found = found, n_prox = n_prox, missing = missing, why = why)
+}
+#' The same variants looked up in an outcome. Variants the outcome lacks are replaced by proxies (r² at least `rsq`) when asked.
+ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.3, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
+  a <- .ogw_outcome_args(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend); ex <- a$ex; snps <- a$snps; extra <- a$extra; meta <- a$meta; params <- a$params
+  # Short exposure tag (Round 25): the dataset ID, plus " live clump" or " clumped here" for those copies, or the first characters of
+  # a name the user gave, so two copies of one exposure get different outcome names; names are cut at 60 characters.
+  sid <- ex$recipe$source$id; suf <- NULL
+  if (!is.null(sid)) for (lim in c(60L, 48L)) { base <- .ogw_label(ex$recipe$source$trait %||% "", sid, lim); x <- if (startsWith(exposure_name, base)) substring(exposure_name, nchar(base) + 1L) else NULL; if (!is.null(x) && x %in% c("", " live clump", " clumped here")) { suf <- x; break } }
+  ex_short <- clean_study_name(if (!is.null(suf) && suf %in% c("", " live clump", " clumped here")) paste0(substr(sid, 1L, 18L), suf) else substr(exposure_name, 1L, 22L))   # suf: NULL (user's own name) or a known suffix
+  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (identical(suf, "")) 38L else max(24L, 55L - nchar(ex_short))), " for ", ex_short) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
+  dest <- file.path(library_dir(root), nm)
+  if (dir.exists(dest)) {
+    old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "outcome") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
+    stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)
+  }
+  b <- .ogw_prev_take("outcome", id, params) %||% .ogw_outcome_build(id, exposure_name, jwt, a, proxies, rsq, maf, backend)
+  o <- b$o; std <- b$std; w <- b$w; found <- b$found; n_prox <- b$n_prox; missing <- b$missing; why <- b$why
   if (!is.finite(meta$sample_size)) w <- c(w, "The catalogue does not give a sample size for this dataset.")
   rec <- list(trait = nm, role = "outcome",
               facts = list(name = nm, role = "outcome", kind = ogw_kind(meta$ncase), scale = "beta", ea_ok = "yes", frq = "eaf", build = .ogw_build(meta$build), ancestry = .ogw_ancestry(meta$population), n = .ogw_n(meta$sample_size),
@@ -388,6 +435,14 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
                             consortium = meta$consortium, author = meta$author, year = meta$year, pmid = meta$pmid, unit = meta$unit, params = params, for_exposure = exposure_name, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
                             packages = .ogw_versions(), note = "Only the instruments of the exposure named in for_exposure were looked up (TwoSampleMR::extract_outcome_data, with proxies when proxies is true)."))
   .ogw_write(nm, std, rec, root)
+}
+#' Round 111: how many of the exposure's instruments this outcome has (directly or through a proxy), before anything is saved.
+ogw_check_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.3, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
+  a <- .ogw_outcome_args(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend)
+  b <- .ogw_prev_take("outcome", id, a$params) %||% .ogw_outcome_build(id, exposure_name, jwt, a, proxies, rsq, maf, backend)
+  .ogw_prev_put("outcome", id, a$params, b)
+  list(role = "outcome", id = id, exposure = exposure_name, requested = length(a$snps), found = b$found, direct = b$found - b$n_prox, by_proxy = b$n_prox, missing = length(b$missing),
+       missing_ids = as.list(utils::head(b$missing, 8)), proxies = isTRUE(proxies), rsq = rsq, maf = maf, warnings = as.list(b$w))
 }
 
 #' Ask OpenGWAS about one small, well-known dataset to find out whether it accepts the token.
