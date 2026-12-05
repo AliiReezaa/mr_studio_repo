@@ -1745,9 +1745,10 @@ PIN_GRAPPLE <- "317e837340a29129c52c9d9b22f5f8bae72e27d0"
   list(estimates = e$estimates, diagnostics = e$diagnostics)
 }
 ADAPTER_GRAPPLE_V11 <- NULL
+# Round 112: GRAPPLE and MVMR GRAPPLE need 8 or more variants: grappleRobustEst(diagnosis = TRUE) runs nortest::ad.test, which stops below 8.
 ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
-  id = "grapple", adapter_version = "1.1.0", label = "GRAPPLE", input_kind = "pair_iv", estimands = "causal_effect",
-  requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
+  id = "grapple", adapter_version = "1.1.1", label = "GRAPPLE", input_kind = "pair_iv", estimands = "causal_effect",
+  requires = list(min_ivs = 8, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .minf_param_v11),
   check = .mr_pkg_check("GRAPPLE", 3L),
@@ -1760,8 +1761,8 @@ ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
 # Multivariable: the same body on K exposures (multi_iv input, columns beta_x_k / se_x_k as the other MVMR adapters).
 ADAPTER_MVGRAPPLE_V11 <- NULL
 ADAPTER_MVGRAPPLE_V11 <- mrgui_adapter(
-  id = "mvgrapple", adapter_version = "1.1.1", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
-  requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
+  id = "mvgrapple", adapter_version = "1.1.2", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
+  requires = list(min_ivs = 8, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .mv_cor_params),
   check = function(input, params) {

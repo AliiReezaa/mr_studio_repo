@@ -663,7 +663,7 @@ studies_overview <- function(root = studies_root()) {
 # Round 84: a pair's results are built once per session and kept while its files stay the same (names, sizes, modification times of
 # the four folders the build reads). Opening a study rebuilt every pair from its files each time (0.1 to 0.3 s a pair).
 .PAY_CACHE <- new.env(parent = emptyenv())
-.pay_sig <- function(pd) { f <- list.files(file.path(pd, c("01_data", "02_scripts", "04_tables", "07_replay_check")), full.names = TRUE, recursive = TRUE)
+.pay_sig <- function(pd) { f <- list.files(file.path(pd, c("01_data", "02_scripts", "03_console", "04_tables", "07_replay_check")), full.names = TRUE, recursive = TRUE)
   if (!length(f)) return("")
   i <- file.info(f, extra_cols = FALSE); paste(f, i$size, format(as.numeric(i$mtime), digits = 17), sep = "\t", collapse = "\n") }
 pair_payload <- function(study, pair_folder) {
@@ -690,6 +690,19 @@ p_resolution_mark <- function(est, dg) {
   }
   est
 }
+#' Round 112: the methods of a pair whose script stopped with an error, with the error message. Read from the pair folder, so they are
+#' still named after the study is opened again or the saved results are reused (until now only the Run log named them).
+.pair_failed <- function(study, pair_folder) {
+  pd <- file.path(study, "03_pairs", pair_folder); ff <- file.path(pd, "03_console", "failed_scripts.txt")
+  if (!file.exists(ff)) return(list())
+  sc <- trimws(readLines(ff, warn = FALSE)); sc <- sc[nzchar(sc)]
+  cf <- file.path(pd, "03_console", "run_all_console.txt"); con <- if (file.exists(cf)) readLines(cf, warn = FALSE) else character()
+  lapply(sc, function(s) {
+    m <- sub("^[0-9]+_", "", sub("\\.R$", "", s)); key <- paste0("FAILED ", s, ": "); own <- grep(key, con, fixed = TRUE, value = TRUE)
+    msg <- if (length(own)) substring(own[1], regexpr(key, own[1], fixed = TRUE) + nchar(key)) else ""
+    list(method = m, method_name = tryCatch(method_label(study, pair_folder, m), error = function(e) m), msg = trimws(msg))
+  })
+}
 .pair_payload_build <- function(study, pair_folder) {
   pd <- file.path(study, "03_pairs", pair_folder)
   rd <- function(f) if (file.exists(f)) utils::read.csv(f, stringsAsFactors = FALSE) else NULL
@@ -705,6 +718,7 @@ p_resolution_mark <- function(est, dg) {
   vars <- if (!is.null(v)) lapply(seq_len(nrow(v)), function(i) list(id = v$variant_id[i], bx = v$beta_x[i], by = v$beta_y[i], sx = v$se_x[i], sy = v$se_y[i], keep = isTRUE(as.logical(v$mr_keep[i])))) else list()
   out <- list(folder = pair_folder, estimates = unname(unlist(est, recursive = FALSE)), diagnostics = unname(unlist(dg, recursive = FALSE)), variants = vars, settings = pair_settings(study, pair_folder),
        replay = pair_replay(study, pair_folder))
+  out$failed <- .pair_failed(study, pair_folder)   # Round 112
   if (exists("feasibility_results")) out$advice <- feasibility_results(out)   # rules that need results (R25 to R27)
   out
 }

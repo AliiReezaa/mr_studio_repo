@@ -3118,7 +3118,7 @@ expect("Round 110a: a multivariable pair gets each variant's contribution to Coc
   "mvmr_q" %in% k && isTRUE(all.equal(q$total, rv$q_total)) && identical(q$rows$variant_id[1:5], rv$rows$variant_id[1:5]) && isTRUE(all.equal(q$cut, stats::qchisq(1 - 0.05 / q$n, 1))) &&
     grepl("Bonferroni cut-off", x[[which(k == "mvmr_q")]]$caption, fixed = TRUE) && (requireNamespace("RMVMR", quietly = TRUE) == all(c("mvmr_radial", "mvmr_radial_corrected") %in% k)) })
 expect("Round 110b: PPMR and MVMR GRAPPLE, whose calculation changed in Round 110a, have a new adapter version, so results saved by the old one are recomputed, not reused", {
-  identical(ADAPTER_PPMR_V11$adapter_version, "1.1.1") && identical(ADAPTER_MVGRAPPLE_V11$adapter_version, "1.1.1") &&
+  identical(ADAPTER_PPMR_V11$adapter_version, "1.1.1") && identical(ADAPTER_MVGRAPPLE_V11$adapter_version, "1.1.2") &&
     !identical(task_fingerprint("method", list(a = "x"), list(), ADAPTER_PPMR_V11), task_fingerprint("method", list(a = "x"), list(), modifyList(ADAPTER_PPMR_V11, list(adapter_version = "1.1.0")))) })
 expect("Round 110b: every method with a report colour has the same colour on the screen (GSMR, GRAPPLE and PPMR had none, so their scatter lines were invisible)", {
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); m <- regmatches(js, regexpr("const MCOL = \\{[^}]*\\}", js))
@@ -3178,4 +3178,39 @@ expect("Round 111: the window checks first and offers the download only for the 
   all(vapply(c("'ogw_check_exposure', 'ogw_check_outcome',", "ogw_check_exposure: 'ogw', ogw_check_outcome: 'ogw'", "if (ogwFresh(P) && P.check.ok) {", "if (m.sig === ogwSig(P)) { P.check =", ": 'Check instruments')", "case 'ogw_checked':", "case 'ogw_hist':", ".slice(-6); } } }", "ogwCheckBox(P) + ogwHist(P)", "overall F '"), grepl, TRUE, js, fixed = TRUE)) &&
     grepl("ogw_check_exposure = {", ap, fixed = TRUE) && grepl("ogw_check_outcome = {", ap, fixed = TRUE) })
 unlink(root111, recursive = TRUE)
+# Round 112: instrument record on reopening, diagnostics-only outlier detectors, CLR, MR-Clust and failed methods on Results, GRAPPLE minimum
+if (nzchar(Sys.which("node"))) expect("Round 112: a pair's instrument record survives reopening the study (ties, harmonisation and allele-frequency cards), Cook's distance and Studentized residuals count as run from their diagnostics, and Results names CLR, MR-Clust and the methods that did not finish", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
+const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
+global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0;
+eval(arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));
+applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
+const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
+eval(arr('DETECTORS') + grab('detInfo'));
+const pay = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect' }], diagnostics: [{ method: 'cook', name: 'cook_outliers', value: 1, note: 'rs1' }, { method: 'studres', name: 'studres_outliers', value: 0, note: '' }] };
+const c = detInfo(pay, 'cook'), s = detInfo(pay, 'studres'), l = detInfo(pay, 'lasso');
+const det = !!c && c.n === 1 && c.ids[0] === 'rs1' && !!s && s.n === 0 && l === null;
+eval(cst('esc') + cst('fx') + cst('fp') + grab('causal') + grab('pairLevel') + grab('methodResults'));
+const p2 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', ci_level: 0.95 }], failed: [{ method: 'lasso', method_name: 'MR-Lasso', msg: '0 (non-NA) cases' }, { method: 'grapple', method_name: 'GRAPPLE', msg: 'sample size must be greater than 7' }],
+  diagnostics: [{ method: 'clr', name: 'clr_interval', value: 1, note: '-1.014 to 1.435' }, { method: 'clr', name: 'clr_ar_interval', value: 1, note: '-1.388 to 1.722' }, { method: 'clr', name: 'clr_k_interval', value: 1, note: '-1.02 to 1.445' },
+    { method: 'mrclust', name: 'mrclust_n_clusters', value: 0, note: 'clusters with at least 4 variants of probability >= 0.8; each row' }, { method: 'mrclust', name: 'mrclust_null', value: 7, note: 'rs1;rs2' }, { method: 'mrclust', name: 'mrclust_junk', value: 0, note: '' }, { method: 'mrclust', name: 'mrclust_unassigned', value: 0, note: '' }] };
+const h = methodResults(p2);
+const res = /95% confidence interval for the causal effect: CLR -1.014 to 1.435; Anderson-Rubin -1.388 to 1.722; K test -1.02 to 1.445/.test(h) && /No cluster was found. Null cluster 7, junk cluster 0, unassigned 0 variants. Rule: clusters with at least 4 variants of probability &gt;= 0.8./.test(h) &&
+  /Did not finish/.test(h) && /MR-Lasso: the MendelianRandomization mr_lasso function stopped/.test(h) && /GRAPPLE: needs 8 or more variants./.test(h) && methodResults({ estimates: [], diagnostics: [] }) === '';
+console.log([keep, det, res].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
+  identical(o, "true true true") })
+expect("Round 112: the methods whose script stopped are read from the pair folder with their messages, and the results carry them", {
+  st <- tempfile(); d <- file.path(st, "03_pairs", "P01"); dir.create(file.path(d, "03_console"), recursive = TRUE)
+  writeLines(c("13_grapple.R", "27_lasso.R"), file.path(d, "03_console", "failed_scripts.txt"))
+  writeLines(c("=== 13_grapple.R ===", "FAILED 13_grapple.R: sample size must be greater than 7", "=== 27_lasso.R ===", "FAILED 27_lasso.R: 0 (non-NA) cases"), file.path(d, "03_console", "run_all_console.txt"))
+  fl <- .pair_failed(st, "P01"); unlink(file.path(d, "03_console", "failed_scripts.txt")); none <- .pair_failed(st, "P01"); unlink(st, recursive = TRUE)
+  length(fl) == 2L && identical(fl[[1]]$method, "grapple") && identical(fl[[1]]$msg, "sample size must be greater than 7") && identical(fl[[2]]$msg, "0 (non-NA) cases") &&
+    is.character(fl[[2]]$method_name) && nzchar(fl[[2]]$method_name) && !length(none) && grepl("out$failed <- .pair_failed(study, pair_folder)", paste(deparse(.pair_payload_build), collapse = "\n"), fixed = TRUE) })
+expect("Round 112: GRAPPLE and MVMR GRAPPLE need 8 or more variants (their normality test stops below 8) in the engine and on the Methods screen, with new adapter versions", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  ADAPTER_GRAPPLE_V11$requires$min_ivs == 8L && ADAPTER_MVGRAPPLE_V11$requires$min_ivs == 8L && identical(ADAPTER_GRAPPLE_V11$adapter_version, "1.1.1") &&
+    grepl("built: true, min: 8, speed: 'seconds', short: 'GRAPPLE' }", js, fixed = TRUE) && grepl("built: true, min: 8, speed: 'seconds', short: 'MVMR GRAPPLE'", js, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

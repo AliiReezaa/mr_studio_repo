@@ -39,7 +39,7 @@ const METHODS = [
   { id: 'mvmedian', name: 'MVMR median', family: 'Multivariable, pleiotropy-robust', built: true, min: 4, speed: 'seconds', short: 'MVMR median', mv: true },
   { id: 'mvlasso', name: 'MVMR-Lasso', family: 'Multivariable, pleiotropy-robust', built: true, min: 4, speed: 'instant', short: 'MVMR-Lasso', mv: true },
   { id: 'mvcml', name: 'MVMR-cML', family: 'Multivariable, pleiotropy-robust', built: true, min: 4, speed: 'seconds', short: 'MVMR-cML', mv: true },
-  { id: 'mvgrapple', name: 'MVMR GRAPPLE', family: 'Multivariable, weak-instrument robust', built: true, min: 4, speed: 'seconds', short: 'MVMR GRAPPLE', mv: true },
+  { id: 'mvgrapple', name: 'MVMR GRAPPLE', family: 'Multivariable, weak-instrument robust', built: true, min: 8, speed: 'seconds', short: 'MVMR GRAPPLE', mv: true },
   { id: 'mvivwme', name: 'MVMR-IVW (measurement error)', family: 'Multivariable', built: true, min: 3, speed: 'instant', short: 'MVMR-IVW (ME)', mv: true },
   { id: 'mvgmm', name: 'MVMR GMM', family: 'Multivariable, weak-instrument robust', built: true, min: 4, speed: 'instant', short: 'MVMR GMM', mv: true },
   { id: 'mvqhet', name: 'MVMR Q-minimisation', family: 'Multivariable, weak-instrument-robust', built: true, min: 4, speed: 'seconds', short: 'MVMR Q-min', mv: true },
@@ -56,7 +56,7 @@ const METHODS = [
   { id: 'rucker', name: 'Rucker model selection', family: 'Diagnostic', built: true, min: 4, speed: 'seconds', short: 'Rucker' },
   { id: 'sign', name: 'Sign concordance test', family: 'Diagnostic', built: true, min: 6, speed: 'instant', short: 'Sign test' },
   { id: 'pivw', name: 'Penalised IVW', family: 'Weak-instrument robust', built: true, min: 3, speed: 'seconds', short: 'pIVW' },
-  { id: 'grapple', name: 'GRAPPLE', family: 'Weak-instrument robust', built: true, min: 3, speed: 'seconds', short: 'GRAPPLE' },
+  { id: 'grapple', name: 'GRAPPLE', family: 'Weak-instrument robust', built: true, min: 8, speed: 'seconds', short: 'GRAPPLE' },
   { id: 'ppmr', name: 'PPMR (correlated instruments)', family: 'Pleiotropy-robust', built: true, min: 3, speed: 'seconds', short: 'PPMR' },
   { id: 'gsmr', name: 'GSMR (with HEIDI-outlier)', family: 'Pleiotropy-robust', built: true, min: 10, speed: 'seconds', short: 'GSMR' },
   { id: 'mrclust', name: 'MR-Clust', family: 'Diagnostic', built: true, min: 4, speed: 'seconds', short: 'MR-Clust' },
@@ -1095,6 +1095,17 @@ function methodResults(pay) {
   if (s && isFinite(Number(s.value)) && k > 0) { const same = Math.round((Number(s.value) / 2 + 0.5) * k); out.push(['Sign concordance test', same + ' of ' + k + ' variants (' + Math.round(100 * same / k) + '%) have associations with the exposure and the outcome in the same direction; binomial test P ' + pEq(Number(s.p)) + '.']); }
   const r = g('rucker', 'rucker_model'), qd = g('rucker', 'q_diff'), lab = { A: 'the fixed-effect IVW model', B: 'the random-effects IVW model', C: 'the fixed-effect MR-Egger model', D: 'the random-effects MR-Egger model' };
   if (r && lab[r.note]) out.push(['Rucker model selection', 'Chose ' + lab[r.note] + ' (model ' + r.note + ')' + (qd && qd.p != null && !isNaN(qd.p) ? '; the fall in Q from adding the MR-Egger intercept was ' + fx(Number(qd.value), 2) + ' (P ' + pEq(Number(qd.p)) + ')' : '') + '.']);
+  // Round 112: the conditional likelihood ratio tests give an interval only, and MR-Clust gives clusters; neither has a forest plot row
+  const nt = (d) => (d && d.note && d.note !== 'NA' ? String(d.note) : ''), clr = g('clr', 'clr_interval');
+  if (clr && nt(clr)) { const ar = nt(g('clr', 'clr_ar_interval')), kk = nt(g('clr', 'clr_k_interval'));
+    out.push(['Conditional likelihood ratio (CLR)', Math.round(pairLevel(pay) * 100) + '% confidence interval for the causal effect: CLR ' + nt(clr) + (ar ? '; Anderson-Rubin ' + ar : '') + (kk ? '; K test ' + kk : '') + '. These weak-instrument robust tests give an interval, not a single estimate, so they have no row in the forest plot.']); }
+  const nc = g('mrclust', 'mrclust_n_clusters');
+  if (nc) { const k = Number(nc.value), cl = dg.filter((d) => d.method === 'mrclust' && /^mrclust_cluster_[0-9]+$/.test(d.name)), cnt = (n) => { const d = g('mrclust', n); return d ? Number(d.value) : 0; };
+    out.push(['MR-Clust', (k > 0 ? k + ' cluster' + (k === 1 ? '' : 's') + ': ' + cl.map((d) => 'mean ' + fx(Number(d.value), 3) + ' (' + d.df + ' variants)').join(', ') : 'No cluster was found') + '. Null cluster ' + cnt('mrclust_null') + ', junk cluster ' + cnt('mrclust_junk') + ', unassigned ' + cnt('mrclust_unassigned') + ' variants.' + (nt(nc) ? ' Rule: ' + nt(nc).split(';')[0] + '.' : '')]); }
+  // Round 112: methods whose script stopped with an error; until now only the Run log named them
+  const why = (f) => /sample size must be greater than 7/.test(f.msg || '') ? 'needs 8 or more variants' : (f.method === 'lasso' && /0 \(non-NA\) cases/.test(f.msg || '')) ? 'the MendelianRandomization mr_lasso function stopped because, for one of the penalty values it tries, no variant was left to fit; this happens with few variants' : 'stopped with an error: ' + (f.msg || 'see the console file');
+  const fl = [].concat(pay.failed || []);
+  if (fl.length) out.push(['Did not finish', fl.map((f) => (f.method_name || f.method) + ': ' + why(f) + '.').join(' ') + ' The other methods are not affected. The full messages are in 03_console/run_all_console.txt of the pair folder.']);
   if (!out.length) return '';
   return '<section style="box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line)"><h2 style="margin:0 0 12px;font-size:16px;font-weight:600">Other method results</h2>' +
     out.map((x) => '<div style="display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:1px solid var(--line)"><span style="font-weight:550">' + esc(x[0]) + '</span><span style="color:var(--mute)">' + esc(x[1]) + '</span></div>').join('') +
@@ -1505,7 +1516,8 @@ function vResults() {
 // Round 109: Cook's distance and studentized residuals added
 const DETECTORS = [['presso', 'MR-PRESSO', 'presso_outliers'], ['radial', 'Radial IVW', 'radial_outliers'], ['radegger', 'Radial MR-Egger', 'radial_outliers'], ['lasso', 'MR-Lasso', 'lasso_excluded'], ['cook', "Cook's distance", 'cook_outliers'], ['studres', 'Studentized residuals', 'studres_outliers']];
 function detInfo(pay, id) {
-  const ran = (pay.estimates || []).some((e) => e.method === id); if (!ran) return null;
+  // Round 112: Cook's distance and Studentized residuals write diagnostics only, so a diagnostics row also counts as run
+  const ran = (pay.estimates || []).some((e) => e.method === id) || (pay.diagnostics || []).some((d) => d.method === id); if (!ran) return null;
   const fl = (DETECTORS.find((d) => d[0] === id) || [])[2], dg = (pay.diagnostics || []).filter((d) => d.method === id), o = dg.find((d) => d.name === fl), note = o && o.note && o.note !== 'NA' ? String(o.note) : '';
   const ids = note ? note.split(';') : [], g = dg.find((d) => d.name === 'presso_global_test'), q = dg.find((d) => d.name === 'radial_q'), dist = dg.find((d) => d.name === 'presso_distortion');
   return { ids: ids, n: o ? Number(o.value) : 0, g: g, q: q, dist: dist };
@@ -2175,7 +2187,7 @@ function applyStudy(m) {
   const plan = m.plan || {}; S.name = m.name; S.aim = plan.aim || ''; S.prereg = !!plan.prereg; S.kind = plan.kind || 'basic';
   const same = (p, d) => JSON.stringify(p.ex) === JSON.stringify(d.ex) && JSON.stringify(p.out) === JSON.stringify(d.out) && !!p.rev === !!d.rev;
   const pairs = (m.pairs || []).concat((m.design || []).filter((d) => !(m.pairs || []).some((p) => same(p, d))));   // Round 108: pairs of the last run not yet saved
-  S.pairs = pairs.map((p) => ({ ex: p.ex, out: p.out, exName: p.exName, outName: p.outName, folder: p.folder, pthr: p.pthr || null, rev: !!p.rev, mv: !!p.mv, exNames: p.exNames || null, med: p.med || null }));
+  S.pairs = pairs.map((p) => ({ ex: p.ex, out: p.out, exName: p.exName, outName: p.outName, folder: p.folder, pthr: p.pthr || null, rev: !!p.rev, mv: !!p.mv, exNames: p.exNames || null, med: p.med || null, ledger: p.ledger || null }));
   S.ex = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.ex))))); S.out = Array.from(new Set(S.pairs.filter((p) => !p.rev).map((p) => p.out)));
   const md = S.pairs.find((p) => p.med); S.medRes = null; S.med = [];   // Round 57: a mediation study is rebuilt from its steps
   S.bcml = null; if (S.kind === 'bidir' && S.pairs.some((p) => p.rev && p.folder)) send('bidir_cml', {});
