@@ -217,10 +217,10 @@ refs_ris <- function(ids) paste(vapply(ids, function(i) { r <- REFS[[i]]; paste(
 .scatter_legend_mm <- function(n) if (n <= 4L) 0 else round(10 * (ceiling(n / .scatter_legend_nc(n)) * 0.55 + 0.8))
 .draw_scatter <- function(v, lines, xlab, ylab) {
   n <- length(lines); big <- n > 4L
-  op <- graphics::par(mar = c(4.4, 4.9, 0.8, 0.8), mgp = c(3.2, 0.6, 0), cex = 0.78, las = 1); on.exit({ graphics::par(op); if (big) graphics::layout(1) })
+  op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit({ graphics::par(op); if (big) graphics::layout(1) })
   if (big) graphics::layout(matrix(1:2, 2), heights = c(1, graphics::lcm(.scatter_legend_mm(n) / 10)))
   s <- ifelse(v$bx < 0, -1, 1); x <- v$bx * s; y <- v$by * s
-  graphics::plot(x, y, pch = 16, col = "grey25", xlim = c(0, max(x) * 1.05), ylim = range(c(y, 0)) * 1.1, xlab = xlab, ylab = ylab, bty = "l")
+  graphics::plot(x, y, pch = 16, col = "grey25", xlim = c(0, max(x) * 1.05), ylim = range(c(y, 0)) * 1.1, xlab = xlab, ylab = "", bty = "l"); graphics::title(ylab = ylab, line = 3.6)
   graphics::abline(h = 0, col = "grey75"); graphics::segments(x, y - 1.96 * v$sy, x, y + 1.96 * v$sy, col = "grey75", lwd = 0.6)
   for (l in lines) graphics::abline(a = l$a, b = l$b, col = l$col, lty = l$lty, lwd = 2)
   if (big) { graphics::par(mar = c(0, 0.5, 0.2, 0.5)); graphics::plot.new()
@@ -243,14 +243,14 @@ LOO_PLOT_MAX <- 60L; LOO_PLOT_SHOWN <- 30L
   graphics::segments(lo, seq_len(k), hi, seq_len(k), lwd = 1.2, col = cols); graphics::points(b, seq_len(k), pch = c(rep(16, k - 1L), 18), cex = c(rep(0.8, k - 1L), 1.4), col = cols)
 }
 .draw_funnel <- function(lf, lines) {
-  op <- graphics::par(mfrow = c(1, 2), mar = c(4.4, 4.9, 0.8, 0.8), mgp = c(3.2, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
-  graphics::plot(lf$wr, 1 / lf$wr_se, pch = 16, col = "grey25", xlab = "Single-variant estimate (Wald ratio)", ylab = "Precision (1 / standard error)", bty = "l")
+  op <- graphics::par(mfrow = c(1, 2), mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
+  graphics::plot(lf$wr, 1 / lf$wr_se, pch = 16, col = "grey25", xlab = "Single-variant estimate (Wald ratio)", ylab = "", bty = "l"); graphics::title(ylab = "Precision (1 / standard error)", line = 3.6)
   graphics::abline(v = 0, col = "grey75"); for (l in lines) graphics::abline(v = l$b, col = l$col, lty = l$lty, lwd = 2)
   if (length(lines)) graphics::legend("topright", legend = vapply(lines, `[[`, "", "name"), col = vapply(lines, `[[`, "", "col"), lty = vapply(lines, `[[`, 1, "lty"), lwd = 2, bty = "n", cex = 0.85)
   # Round 59: density of the single-variant estimates weighted by their precision (as TwoSampleMR::mr_density_plot)
   ok <- is.finite(lf$wr) & is.finite(lf$wr_se) & lf$wr_se > 0
   if (sum(ok) >= 3) { w <- 1 / lf$wr_se[ok]^2; dn <- stats::density(lf$wr[ok], weights = w / sum(w))
-    graphics::plot(dn, main = "", xlab = "Single-variant estimate (Wald ratio)", ylab = "Density (weighted by precision)", bty = "l"); graphics::rug(lf$wr[ok], col = "grey45")
+    graphics::plot(dn, main = "", xlab = "Single-variant estimate (Wald ratio)", ylab = "", bty = "l"); graphics::title(ylab = "Density (weighted by precision)", line = 3.6); graphics::rug(lf$wr[ok], col = "grey45")
     graphics::abline(v = 0, col = "grey75"); for (l in lines) graphics::abline(v = l$b, col = l$col, lty = l$lty, lwd = 2) } else graphics::plot.new()
 }
 #' Leave-one-out and Wald ratio results of one pair, read from the loo diagnostics (NULL if the analysis did not run).

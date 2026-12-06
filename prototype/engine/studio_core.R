@@ -75,6 +75,35 @@ settings_set <- function(key, value) {
   invisible(s)
 }
 
+# ---- Round 114: how fast each method runs on this computer, for the time estimate. The window's own storage is tied to the engine's
+# port, which changes at every start, so the engine keeps it in the settings folder (the same place on macOS and Windows) ----------------
+speed_file <- function() file.path(settings_dir(), "method_speed.json")
+speed_read <- function() {
+  f <- speed_file(); e <- list(r = setNames(list(), character()), seen = character())
+  if (!file.exists(f)) return(e)
+  u <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(x) NULL)
+  if (is.null(u)) return(e)
+  speed_tidy(u$r, u$seen)
+}
+speed_tidy <- function(r, seen) {
+  r <- r %||% list(); nm <- names(r) %||% character()
+  keep <- list()
+  for (i in seq_along(r)) {
+    v <- suppressWarnings(as.numeric(r[[i]])[1]); k <- nm[i]
+    if (length(v) && !is.na(v) && is.finite(v) && v >= 0.02 && v <= 20 && grepl("^[A-Za-z0-9_.]{1,60}$", k)) keep[[k]] <- v
+  }
+  if (length(keep) > 500) keep <- keep[seq_len(500)]
+  seen <- as.character(unlist(seen %||% character())); seen <- seen[nchar(seen) <= 400]
+  if (length(seen) > 300) seen <- utils::tail(seen, 300)
+  list(r = if (length(keep)) keep else setNames(list(), character()), seen = seen)
+}
+speed_write <- function(r, seen) {
+  x <- speed_tidy(r, seen)
+  dir.create(settings_dir(), recursive = TRUE, showWarnings = FALSE)
+  atomic_write_text(speed_file(), jsonlite::toJSON(list(r = x$r, seen = I(x$seen)), auto_unbox = TRUE, digits = NA))
+  invisible(x)
+}
+
 #' Study folder names are what the user sees in the file manager: keep them readable, remove only what a file system refuses.
 clean_study_name <- function(x) {
   x <- trimws(gsub("[\\\\/:*?\"<>|[:cntrl:]]", " ", x %||% ""))

@@ -260,8 +260,8 @@ draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (r
   fl <- if (is.null(ol)) character() else unique(unlist(lapply(Filter(function(x) x$set %in% names(OUTLIER_DETECTORS), ol$scenarios), function(x) unlist(x$ids))))
   ch <- if (is.null(ol)) list() else Filter(function(x) identical(x$set, ol$chosen), ol$scenarios); rm <- if (length(ch)) unlist(ch[[1]]$ids) else character()
   iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), pay$estimates); b <- if (length(iv)) .outl_num(iv[[1]]$estimate) else sum(bx * by / sy^2) / sum(bx^2 / sy^2)
-  op <- graphics::par(mar = c(4.4, 4.9, 0.8, 0.8), mgp = c(3.2, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
-  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), xlab = "Square root of weight (|beta exposure| / SE outcome)", ylab = "Ratio estimate x square root of weight", bty = "l")
+  op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
+  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), xlab = "Square root of weight (absolute exposure effect / SE of the outcome effect)", ylab = "", bty = "l"); graphics::title(ylab = "Ratio estimate x square root of weight", line = 3.6)
   graphics::abline(h = 0, col = "grey75"); graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2)
   f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1, col = "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = 1.3, col = "#d4874f")   # Round 113: larger points
   r <- id %in% rm; if (any(r)) graphics::points(xr[r], yr[r], pch = 1, cex = 1.7, lwd = 1.3, col = "#2b3fc7")

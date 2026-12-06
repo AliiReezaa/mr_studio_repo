@@ -2408,8 +2408,8 @@ local({
   expect("Round 93: every figure inlined in report.html keeps its own ids and references, so one figure's glyphs and clips never draw another's text",
          length(ids) > 50L && !anyDuplicated(ids) && grepl('href="#f2-', htm, fixed = TRUE) && !grepl('href="#glyph', htm, fixed = TRUE))
   rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
-  expect("Round 93: the scatter and funnel plots leave room for the y-axis title beside numbers such as -0.02 and for the x-axis title below",
-         lengths(regmatches(rc, gregexpr("mar = c(4.4, 4.9, 0.8, 0.8), mgp = c(3.2, 0.6, 0)", rc, fixed = TRUE))) == 2L)
+  expect("Round 93: the scatter and funnel plots leave room for the y-axis title beside numbers such as -0.02 and for the x-axis title below (Round 114: the x title close to its numbers, the y title on its own line)",
+         lengths(regmatches(rc, gregexpr("mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0)", rc, fixed = TRUE))) == 2L && lengths(regmatches(rc, gregexpr("graphics::title(ylab = ", rc, fixed = TRUE))) == 3L)
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   expect("Round 93: a pair of simulated traits gets the one box that says why the complete-GWAS analyses cannot run, not five sections marked Ready",
          grepl("if (st.ok) return", js, fixed = TRUE) && !grepl("st.why === 'simulated') return", js, fixed = TRUE) && grepl("The simulated traits are instrument tables of 40 variants", js, fixed = TRUE))
@@ -3222,7 +3222,7 @@ const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.sli
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {}, pairs: [], payloads: {}, sens: [] }; global.METHODS = [{ id: 'ivw_mre' }, { id: 'presso' }, { id: 'egger' }]; global.minInst = () => null; global.pairFact = () => null;
 const store = {}; global.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-eval(cst('esc') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox'));
+eval(cst('esc') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox') + grab('sensDone'));
 // 1 the log marks a method that did not finish with a cross, on its own line and on the line that started it
 S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 1 of 2: GRAPPLE', t: 0, done: 1000 }, { msg: 'GRAPPLE did not finish: it needs 8 or more variants; this pair has 7 (1 of 2). To run it, get more instruments.', t: 1000, done: 2000 }, { msg: 'Method 2 of 2: MR-Egger', t: 2000, done: 3000 }, { msg: 'MR-Egger finished in 1 s (2 of 2)', t: 3000, done: 4000 }] };
 const h = vLive('x', '', false, 'run'), crosses = (h.match(/\u2717/g) || []).length, checks = (h.match(/\u2713/g) || []).length;
@@ -3232,7 +3232,7 @@ S.pairs = [{ folder: 'P01' }]; S.rp = 0; S.payloads.P01 = { estimates: [{ method
 S.payloads.P02 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.2, ci_lower: -0.9, ci_upper: 1.3, n_ivs_used: 7 }], failed: [{ method: 'grapple', method_name: 'GRAPPLE', reason: 'it needs 8 or more variants; this pair has 7' }] };
 S.sensBusy = 'harm1'; S.lives.sens = { open: true, t0: Date.now(), typed: 0, lines: [] };
 const busy = /WORKING/.test(sensBox(['harm1', 'harm2', 'harm3'])) && sensBox(['ties']) === '';
-S.sensBusy = false; S.sensLast = { kind: 'ties', ok: true, folder: 'P02', label: 'Ties: strongest variant kept' };
+S.sensBusy = false; S.sensLast = { 'ties|P01': { kind: 'ties', ok: true, folder: 'P02', label: 'Ties: strongest variant kept' } };
 const r = sensBox(['ties']), res = /Done: Ties: strongest variant kept\. IVW 0\.200 \(-0\.900 to 1\.300\) with 7 instruments, against 0\.151 \(-1\.058 to 1\.360\) in the primary analysis\./.test(r) && /Comparison table/.test(r) && /Did not finish: GRAPPLE \(it needs 8 or more variants; this pair has 7\)/.test(r) && sensBox(['harm1', 'harm2', 'harm3']) === '';
 // 3 MR-Lasso is not an outlier detector
 const DET = eval(arr('DETECTORS').replace('const DETECTORS = ', '').replace(/;$/, '')), det = !DET.some((d) => d[0] === 'lasso') && DET.some((d) => d[0] === 'cook');
@@ -3300,4 +3300,42 @@ expect("Round 113: a method without a P value says so (not P = NA), ConMix's int
   ce <- data.frame(method = "conmix", estimate = 0.084, ci_lower = 0.084, ci_upper = 4.19); pay <- list(diagnostics = list(list(method = "conmix", name = "conmix_grid_step", value = 0.01)))
   grepl("; no P value)", .ci_phrase(r, "beta"), fixed = TRUE) && grepl("ConMix", .conmix_note(ce, pay), fixed = TRUE) && identical(.conmix_note(transform(ce, ci_lower = -2), pay), "") &&
     grepl("used <- setdiff(used, Reduce(intersect, fid))", rc, fixed = TRUE) && grepl("did not finish and %s not part of the results", rc, fixed = TRUE) })
+# Round 114: speed memory that survives a restart, sensitivity live boxes, each card's own result, figure axis titles
+expect("Round 114: the method speeds are kept by the engine in the settings folder: read back as written, bad names or values dropped, at most 300 seen runs, and a missing or broken file gives an empty memory", {
+  old <- Sys.getenv("MRGUI_CONFIG_DIR", NA); cd <- tempfile("cfg114"); Sys.setenv(MRGUI_CONFIG_DIR = cd); on.exit(if (is.na(old)) Sys.unsetenv("MRGUI_CONFIG_DIR") else Sys.setenv(MRGUI_CONFIG_DIR = old), add = TRUE)
+  e0 <- speed_read(); speed_write(list(presso = 2, ivw_mre = 0.5, `bad/name` = 1, huge = 999, none = NA), as.list(paste0("k", 1:305)))
+  x <- speed_read(); ok <- identical(sort(names(x$r)), c("ivw_mre", "presso")) && x$r$presso == 2 && length(x$seen) == 300L && x$seen[300] == "k305" && file.exists(file.path(cd, "method_speed.json"))
+  writeLines("{not json", file.path(cd, "method_speed.json")); e1 <- speed_read(); unlink(cd, recursive = TRUE)
+  ok && !length(e0$r) && !length(e0$seen) && !length(e1$r) })
+expect("Round 114: the engine sends the saved speeds when the window starts and saves them on request; the outlier message names the detectors that exist; the radial plot's axis title has no bar characters", {
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); oc <- paste(readLines(file.path(args_dir, "outlier_core.R"), warn = FALSE), collapse = "\n")
+  grepl("speed = tryCatch(speed_read(), error = function(e) NULL)", ap, fixed = TRUE) && grepl("speed_save = tryCatch(speed_write(a$r, a$seen), error = function(e) NULL)", ap, fixed = TRUE) &&
+    grepl("radial MR-Egger, Cook's distance or Studentized residuals on the Methods screen", ap, fixed = TRUE) && !grepl("or MR-Lasso on the Methods", ap, fixed = TRUE) &&
+    grepl("absolute exposure effect / SE of the outcome effect", oc, fixed = TRUE) && !grepl("|beta exposure|", oc, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 114: a new run opens a fresh live box and draws it at once (never the finished box of the run before); the sensitivity box is the whole scrollable log; each card keeps its own last result for the pair on screen; the speeds come back from the engine and are sent to it when they change", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
+const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
+global.S = { lives: {}, _pin: {}, _top: {}, pairs: [{ folder: 'P01' }], rp: 0, payloads: {}, sens: [] }; let renders = 0, sent = [];
+global.render = () => { renders++; }; global.setTimeout = (fn) => { if (fn === global.render) fn(); return 0; }; global.clearTimeout = () => {}; global.document = { getElementById: () => null };
+global.Shiny = { setInputValue: (k, v) => { sent.push(v); } }; global.localStorage = { getItem: () => null, setItem: () => {} };
+eval([arr('LIVE_START'), cst('LIVE_GROUP').replace(/\r?\n/g, ' '), grab('liveOpen'), grab('liveTick'), grab('liveFollow'), cst('mmss'), cst('esc'), cst('fx'), grab('vLive'), grab('causal'), grab('curPair'), grab('curPay'), cst('SENS_NAME'), grab('sensBox'), grab('sensDone'), cst('send'), cst('CAL_KEY'), grab('calLoad'), grab('calSave'), grab('calInit')].join('\n').replace(/(^|\n)const /g, '$1var '));
+// 1 fresh box, drawn at once
+S.lives.sens = { open: false, t0: 0, end: 1000, typed: 0, lines: [{ msg: 'Replay check: finished Simple mode (32 of 32)', t: 0, done: 1000 }] };
+S.sensBusy = 'harm1'; send('run_harm', {}); const fresh = S.lives.sens.open === true && S.lives.sens.lines.length === 0 && renders === 1 && sent[0].t === 'run_harm';
+const box = sensBox(['harm1', 'harm3']), scroll = /WORKING/.test(box) && /max-height:420px;overflow-y:auto/.test(box) && !/32 of 32/.test(box);
+// 2 each card keeps its own result for the pair on screen
+S.payloads.P05 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.153, ci_lower: -1.08, ci_upper: 1.386, n_ivs_used: 7 }] };
+S.payloads.P06 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.151, ci_lower: -1.058, ci_upper: 1.36, n_ivs_used: 7 }] };
+S.sensLast = { 'ties|P01': { kind: 'ties', ok: true, folder: 'P05', label: 'VitD [ties: strongest]' }, 'harm1|P01': { kind: 'harm1', ok: true, folder: 'P06', label: 'VitD [harmonisation: action 1]' }, 'harm3|P09': { kind: 'harm3', ok: true, folder: 'P06', label: 'other pair' } };
+S.sensBusy = 'harm3'; const busyHarm = /WORKING/.test(sensBox(['harm1', 'harm3'])), tiesKept = /Done: VitD \[ties: strongest\]/.test(sensBox(['ties'])) && /are not repeated in this run/.test(sensBox(['ties']));
+S.sensBusy = false; const hb = sensBox(['harm1', 'harm3']), own = /action 1\]/.test(hb) && !/other pair/.test(hb) && !/not repeated/.test(hb);
+// 3 the speeds from the engine are used and saved back
+S._cal = null; calInit({ r: { presso: 2.5, bad: -1 }, seen: ['a|1|2'] }); const seeded = S._cal.r.presso === 2.5 && !S._cal.r.bad && S._cal.seen[0] === 'a|1|2';
+sent = []; calSave(); const saved = sent.length === 1 && sent[0].t === 'speed_save' && sent[0].r.presso === 2.5 && sent[0].seen[0] === 'a|1|2';
+console.log([fresh, scroll, busyHarm, tiesKept, own, seeded, saved].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
+  if (!identical(o, "true true true true true true true")) message(o)
+  identical(o, "true true true true true true true") })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

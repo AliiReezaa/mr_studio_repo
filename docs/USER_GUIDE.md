@@ -205,7 +205,8 @@ page; see [below](#analyses-that-need-full-summary-statistics).
 Run analysis. Each pair is saved as soon as it finishes, so a closed laptop never loses finished work, and a resumed run gives the
 same numbers as an uninterrupted one. Each method runs on its own: if one fails, the others still finish, and the activity log marks
 it with a cross and says why and what to do (for example GRAPPLE needs 8 or more variants). The time left is estimated from how long
-each method takes on this computer, learned from earlier runs, and is corrected as each method finishes.
+each method takes on this computer, learned from earlier runs and kept in MR Studio's settings folder (so it is remembered after
+the app is closed, on macOS and Windows alike), and is corrected as each method finishes.
 
 The run works in the background, as do the reanalyses on the Results screen (leaving variants out, outliers, ties), mediation,
 bidirectional MR-cML, LD score regression and the publication package. While it runs you can open Studies, look at other studies and

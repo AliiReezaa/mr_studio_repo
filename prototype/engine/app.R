@@ -95,7 +95,7 @@ BG_ACTIONS$run_outliers <- function(h, a, ev) { t <- "run_outliers"   # Round 42
           req(h)
           parent <- a$folder; pay <- pair_payload(h$dir, parent)
           sig <- outlier_signals(pay); trig <- outlier_triggered(sig); sets <- outlier_sets(pay)
-          if (!length(attr(sets, "detectors_run"))) { ev("outliers_done", ok = FALSE, parent = parent, msg = "No outlier detector was run for this pair. Add MR-PRESSO, radial IVW, radial MR-Egger or MR-Lasso on the Methods screen and run again."); return() }
+          if (!length(attr(sets, "detectors_run"))) { ev("outliers_done", ok = FALSE, parent = parent, msg = "No outlier detector was run for this pair. Add MR-PRESSO, radial IVW, radial MR-Egger, Cook's distance or Studentized residuals on the Methods screen and run again."); return() }
           prm <- run_params(a$params); sens <- ui_state_get(h$con, "sens") %||% list(); pays <- list(); done <- list()
           pin <- pair_inp_h(h, a)   # Round 75g: a mediation step's own datasets
           for (i in which(sets$eligible)) {
@@ -330,7 +330,7 @@ mr_server <- function(engine_dir) {
       tryCatch((function() switch(t,
         init = {
           s <- settings_read(); root <- studies_root()
-          ev("init", version = mrs_version_text(), settings = s, library = library_list(), templates = template_list(), studies = studies_overview(root), catalogue = catalogue_all(), schemas = param_schemas(), root = root, diag = run_diagnostics(root), ld = ld_panel_status(), fgjobs = fullgwas_jobs())
+          ev("init", version = mrs_version_text(), settings = s, library = library_list(), templates = template_list(), studies = studies_overview(root), catalogue = catalogue_all(), schemas = param_schemas(), root = root, diag = run_diagnostics(root), ld = ld_panel_status(), fgjobs = fullgwas_jobs(), speed = tryCatch(speed_read(), error = function(e) NULL))
           ogw_ev()
         },
         study_folder = open_in_file_manager(file.path(studies_root(), basename(a$name))),
@@ -359,6 +359,7 @@ mr_server <- function(engine_dir) {
           s <- settings_set(a$key, a$value)
           if (a$key == "studies_root") ev("set_ok", settings = s, root = studies_root())
         },
+        speed_save = tryCatch(speed_write(a$r, a$seen), error = function(e) NULL),
         settings_info = {
           root <- studies_root(); b <- if (dir.exists(root)) folder_size_bytes(root) else 0
           ev("settings_info", info = list(size = fmt_bytes(b))); ogw_ev()
