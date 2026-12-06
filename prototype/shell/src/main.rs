@@ -24,6 +24,9 @@ fn main() {
                 // Round 80: keep the page running when the window is covered, hidden or minimised (macOS 14 and later); otherwise macOS
                 // pauses it and the Run screen catches up only when the window comes back (the engine itself never stops)
                 .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+                // Round 115: studies are dragged between projects inside the page; on Windows the page gets drag and drop events only
+                // when the window's own file-drop handler is off (files are imported with a file picker, so it is not used)
+                .disable_drag_drop_handler()
                 .build()?;
             let loading_url = win.url()?;
             let resource_dir = app.path().resource_dir()?;

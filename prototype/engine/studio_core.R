@@ -113,24 +113,103 @@ clean_study_name <- function(x) {
 }
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
 
-studies_list <- function(root = studies_root()) {
+#' Round 115: hidden = TRUE lists the studies removed from MR Studio whose folders were kept.
+studies_list <- function(root = studies_root(), hidden = FALSE) {
   if (!dir.exists(root)) return(character())
-  d <- list.dirs(root, recursive = FALSE, full.names = FALSE)
-  d[file.exists(file.path(root, d, ".engine", "project.sqlite"))]
+  top <- list.dirs(root, recursive = FALSE, full.names = FALSE)
+  d <- top[file.exists(file.path(root, top, ".engine", "project.sqlite"))]
+  for (pj in top[file.exists(file.path(root, top, PROJECT_MARK))]) {   # Round 115: studies inside project folders are named "Project/Study"
+    s <- list.dirs(file.path(root, pj), recursive = FALSE, full.names = FALSE)
+    d <- c(d, file.path(pj, s[file.exists(file.path(root, pj, s, ".engine", "project.sqlite"))]))
+  }
+  h <- if (exists("hidden_read", mode = "function")) hidden_read("studies", root) else character()
+  if (isTRUE(hidden)) d[d %in% setdiff(h, rm_pending_trash("studies"))] else d[!(d %in% h)]
 }
 
-#' Create a study folder under `root` and open its database.
-studio_new <- function(name, root = studies_root()) {
+#' Round 115: projects are folders in the studies folder, marked by an empty file .mrstudio_project; each holds studies of any kind.
+PROJECT_MARK <- ".mrstudio_project"
+projects_list <- function(root = studies_root()) {
+  if (!dir.exists(root)) return(character())
+  d <- list.dirs(root, recursive = FALSE, full.names = FALSE)
+  sort(d[file.exists(file.path(root, d, PROJECT_MARK))])
+}
+#' The folder of study `id` ("Study", or "Project/Study"), checked to be a plain name in the studies folder or in one of its projects.
+study_dir_of <- function(id, root = studies_root()) {
+  id <- as.character(id %||% ""); seg <- strsplit(id, "/", fixed = TRUE)[[1]]
+  bad <- length(id) != 1L || !length(seg) || length(seg) > 2L || any(!nzchar(seg)) || any(seg %in% c(".", "..")) || grepl("\\\\", id)
+  if (!bad && length(seg) == 2L) bad <- !file.exists(file.path(root, seg[1], PROJECT_MARK))
+  if (bad) stop("This is not a study in the studies folder: ", id, call. = FALSE)
+  file.path(root, id)
+}
+#' The name the screen uses for a study folder: its path inside the studies folder.
+study_id <- function(dir, root = studies_root()) {
+  d <- normalizePath(dir, winslash = "/", mustWork = FALSE); r <- normalizePath(root, winslash = "/", mustWork = FALSE)
+  if (startsWith(d, paste0(r, "/"))) substring(d, nchar(r) + 2L) else basename(d)
+}
+.no_running <- function(dirs, what) {
+  if (!exists("bg_running", mode = "function")) return(invisible(TRUE))
+  busy <- dirs[vapply(dirs, function(p) length(bg_running(p)) > 0, logical(1))]
+  if (length(busy)) stop("An analysis of \"", basename(busy[1]), "\" is still running. Wait for it to finish, or stop it, then ", what, ".", call. = FALSE)
+  invisible(TRUE)
+}
+project_create <- function(name, root = studies_root()) {
+  nm <- clean_study_name(name); if (!nzchar(nm)) stop("Give the project a name.", call. = FALSE)
+  if (identical(tolower(nm), tolower(basename(library_dir(root))))) stop("This name is used by the Data library. Choose another name.", call. = FALSE)
+  p <- file.path(root, nm)
+  if (file.exists(p)) stop("A folder named \"", nm, "\" already exists in ", root, ". Choose another name.", call. = FALSE)
+  dir.create(p, recursive = TRUE); file.create(file.path(p, PROJECT_MARK))
+  nm
+}
+project_rename <- function(old, new, root = studies_root()) {
+  if (!(old %in% projects_list(root))) stop("There is no project named \"", old, "\" any more.", call. = FALSE)
+  nm <- clean_study_name(new); if (!nzchar(nm)) stop("Give the project a name.", call. = FALSE)
+  if (identical(nm, old)) return(nm)
+  if (identical(tolower(nm), tolower(basename(library_dir(root))))) stop("This name is used by the Data library. Choose another name.", call. = FALSE)
+  if (file.exists(file.path(root, nm)) && !identical(tolower(nm), tolower(old))) stop("A folder named \"", nm, "\" already exists in ", root, ". Choose another name.", call. = FALSE)
+  .no_running(list.dirs(file.path(root, old), recursive = FALSE), "rename the project")
+  if (!file.rename(file.path(root, old), file.path(root, nm))) stop("The project folder could not be renamed. A file in it may be open in another program.", call. = FALSE)
+  h <- hidden_read("studies", root); pre <- paste0(old, "/")
+  if (any(startsWith(h, pre))) hidden_set("studies", ifelse(startsWith(h, pre), paste0(nm, "/", substring(h, nchar(pre) + 1L)), h), root)
+  nm
+}
+#' A project is deleted only when it holds no study (removed studies whose folders were kept count too); its folder goes to the Trash.
+project_delete <- function(name, root = studies_root()) {
+  if (!(name %in% projects_list(root))) stop("There is no project named \"", name, "\" any more.", call. = FALSE)
+  p <- file.path(root, name); s <- list.dirs(p, recursive = FALSE, full.names = FALSE)
+  n <- sum(file.exists(file.path(p, s, ".engine", "project.sqlite")))
+  if (n) stop("The project \"", name, "\" still holds ", n, " stud", if (n == 1L) "y" else "ies", ". Move them to another project, or remove them, first.", call. = FALSE)
+  move_to_trash(p)
+  invisible(TRUE)
+}
+#' Move study `id` into `project` ("" is the studies folder itself). Returns its new id.
+study_move <- function(id, project = "", root = studies_root()) {
+  src <- study_dir_of(id, root)
+  if (!file.exists(file.path(src, ".engine", "project.sqlite"))) stop("There is no study \"", id, "\" any more.", call. = FALSE)
+  project <- as.character(project %||% "")
+  if (nzchar(project) && !(project %in% projects_list(root))) stop("There is no project named \"", project, "\" any more.", call. = FALSE)
+  nid <- if (nzchar(project)) file.path(project, basename(src)) else basename(src)
+  if (identical(nid, id)) return(id)
+  dest <- file.path(root, nid)
+  if (file.exists(dest)) stop("\"", if (nzchar(project)) project else "The studies folder", "\" already has a folder named \"", basename(src), "\". Rename one of them first.", call. = FALSE)
+  .no_running(src, "move the study")
+  if (!file.rename(src, dest)) stop("The study folder could not be moved. A file in it may be open in another program.", call. = FALSE)
+  nid
+}
+
+#' Create a study folder under `root` (in `project` when given) and open its database.
+studio_new <- function(name, root = studies_root(), project = "") {
   nm <- clean_study_name(name)
   if (!nzchar(nm)) stop("Give the study a name.")
+  if (nzchar(project %||% "")) { if (!(project %in% projects_list(root))) stop("There is no project named \"", project, "\" any more."); root <- file.path(root, project) }
   dir <- file.path(root, nm)
   if (dir.exists(dir)) stop("A folder named \"", nm, "\" already exists in ", root, ". Choose another name, or open that study.")
   study <- study_create(dir)
+  try(writeLines(format(floor(as.numeric(Sys.time())), scientific = FALSE), file.path(study, ".engine", "created.txt")), silent = TRUE)
   list(dir = study, con = db_open(file.path(study, ".engine")))
 }
 
 studio_open <- function(name, root = studies_root()) {
-  dir <- file.path(root, name)
+  dir <- study_dir_of(name, root)
   if (!file.exists(file.path(dir, ".engine", "project.sqlite"))) stop("This folder is not a study: ", dir)
   study <- normalizePath(dir, winslash = "/", mustWork = TRUE)
   con <- db_open(file.path(study, ".engine"))
@@ -688,8 +767,8 @@ age_label <- function(t) {
 }
 
 #' Recent studies for Home and Studies: status comes from the files (results present means complete).
-studies_overview <- function(root = studies_root()) {
-  nm <- studies_list(root)
+studies_overview <- function(root = studies_root(), hidden = FALSE) {
+  nm <- studies_list(root, hidden)
   out <- lapply(nm, function(n) {
     dir <- file.path(root, n)
     pf <- list.dirs(file.path(dir, "03_pairs"), recursive = FALSE, full.names = FALSE); pf <- pf[grepl("^P[0-9]+_", pf)]
@@ -697,9 +776,168 @@ studies_overview <- function(root = studies_root()) {
     nmeth <- length(unique(unlist(lapply(pf, function(p) sub("_estimates\\.csv$", "", basename(Sys.glob(file.path(dir, "03_pairs", p, "04_tables", "*_estimates.csv"))))))))
     mt <- file.mtime(file.path(dir, ".engine", "project.sqlite"))
     # Round 83: RUNNING while an analysis of the study runs in the background
-    list(name = n, status = if (exists("bg_running", mode = "function") && length(bg_running(file.path(root, n)))) "RUNNING" else if (has_res) "COMPLETE" else "DRAFT", pairs = length(pf), methods = nmeth, when = age_label(mt), mtime = as.numeric(mt))
+    list(name = n, status = if (exists("bg_running", mode = "function") && length(bg_running(file.path(root, n)))) "RUNNING" else if (has_res) "COMPLETE" else "DRAFT", pairs = length(pf), methods = nmeth, when = age_label(mt), mtime = as.numeric(mt),
+         created = study_created(dir), facts = study_facts(dir), project = if (grepl("/", n, fixed = TRUE)) sub("/.*$", "", n) else "", title = basename(n))   # Round 115: date made, kind, exposures and outcomes for the cards and filters
   })
   out[order(-vapply(out, function(x) x$mtime, 0))]
+}
+
+# ---- Round 115: removing studies and Data library datasets -------------------------------------------------------------------
+# "Remove from MR Studio" keeps the folder and lists its name in hidden_items.json in the settings folder, for each studies folder.
+# "Also move the folders to the Trash" moves them to the Trash (macOS) or the Recycle Bin (Windows) once the 10 seconds for Undo
+# are over. Nothing is erased for good by MR Studio, and only a study folder or a Data library dataset folder can be moved.
+RM_UNDO_S <- 10   # seconds the Undo notice stays; the folders are moved after it closes
+hidden_file <- function() file.path(settings_dir(), "hidden_items.json")
+.root_key <- function(root = studies_root()) normalizePath(root, winslash = "/", mustWork = FALSE)
+.hidden_all <- function() {
+  f <- hidden_file(); if (!file.exists(f)) return(list())
+  x <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list())
+  if (is.list(x)) x else list()
+}
+hidden_read <- function(kind, root = studies_root()) {
+  v <- as.character(unlist(.hidden_all()[[kind]][[.root_key(root)]]))
+  unique(v[nzchar(v) & nchar(v) <= 200])
+}
+hidden_set <- function(kind, names, root = studies_root()) {
+  x <- .hidden_all(); k <- .root_key(root)
+  names <- unique(as.character(unlist(names))); names <- names[nzchar(names) & nchar(names) <= 200]
+  if (!is.list(x[[kind]])) x[[kind]] <- list()
+  x[[kind]][[k]] <- NULL
+  if (length(names)) x[[kind]][[k]] <- I(names)
+  if (!length(x[[kind]])) x[[kind]] <- NULL
+  dir.create(settings_dir(), recursive = TRUE, showWarnings = FALSE)
+  atomic_write_text(hidden_file(), jsonlite::toJSON(if (length(x)) x else setNames(list(), character()), auto_unbox = TRUE, pretty = TRUE))
+  invisible(names)
+}
+hidden_add <- function(kind, names, root = studies_root()) hidden_set(kind, union(hidden_read(kind, root), unlist(names)), root)
+hidden_drop <- function(kind, names, root = studies_root()) hidden_set(kind, setdiff(hidden_read(kind, root), unlist(names)), root)
+#' Names waiting to be moved to the Trash: hidden now, but not "removed with the folders kept".
+rm_pending_trash <- function(kind) {
+  if (!exists(".RM_PENDING", inherits = TRUE)) return(character())
+  unlist(lapply(ls(.RM_PENDING), function(t) { x <- get(t, envir = .RM_PENDING); if (identical(x$kind, kind) && isTRUE(x$delete)) x$names }))
+}
+hidden_counts <- function(root = studies_root()) {
+  s <- setdiff(hidden_read("studies", root), rm_pending_trash("studies")); l <- setdiff(hidden_read("library", root), rm_pending_trash("library"))
+  list(studies = sum(file.exists(file.path(root, s, ".engine", "project.sqlite"))), library = sum(file.exists(file.path(library_dir(root), l, "recipe.json"))))
+}
+
+#' The folder of one study or one Data library dataset, checked: a plain name, a real folder of that kind directly inside its parent.
+rm_path <- function(kind, name, root = studies_root()) {
+  n <- as.character(name %||% "")
+  if (length(n) != 1L || !nzchar(n) || n %in% c(".", "..") || (identical(kind, "library") && (!identical(basename(n), n) || grepl("[/\\\\]", n)))) stop("This name cannot be removed: ", n, call. = FALSE)
+  base <- if (identical(kind, "studies")) dirname(study_dir_of(n, root)) else if (identical(kind, "library")) library_dir(root) else stop("Unknown list: ", kind, call. = FALSE)
+  p <- file.path(base, basename(n))
+  ok <- if (identical(kind, "studies")) file.exists(file.path(p, ".engine", "project.sqlite")) else file.exists(file.path(p, "recipe.json"))
+  if (!ok) stop(if (identical(kind, "studies")) "There is no study folder named \"" else "There is no Data library dataset named \"", n, "\" any more.", call. = FALSE)
+  np <- normalizePath(p, winslash = "/", mustWork = TRUE)
+  if (!identical(dirname(np), normalizePath(base, winslash = "/", mustWork = TRUE))) stop("This folder is a link to somewhere else, so MR Studio does not remove it: ", p, call. = FALSE)
+  np
+}
+
+#' When a study was made: kept in .engine/created.txt. For a study made before Round 115, the oldest file in it, written once.
+study_created <- function(dir) {
+  f <- file.path(dir, ".engine", "created.txt")
+  v <- if (file.exists(f)) suppressWarnings(as.numeric(readLines(f, n = 1L, warn = FALSE))) else NA_real_
+  if (length(v) == 1L && is.finite(v)) return(v)
+  fl <- list.files(dir, recursive = TRUE, full.names = TRUE)
+  m <- suppressWarnings(min(as.numeric(file.mtime(c(file.path(dir, ".engine", "project.sqlite"), fl))), na.rm = TRUE))
+  if (!is.finite(m)) m <- as.numeric(Sys.time())
+  try(writeLines(format(floor(m), scientific = FALSE), f), silent = TRUE)
+  m
+}
+
+#' The study kind, exposures and outcomes of a study for the Studies list, read from its database (kept while the files stay the same).
+.FACTS_CACHE <- new.env(parent = emptyenv())
+study_facts <- function(dir) {
+  db <- file.path(dir, ".engine", "project.sqlite"); fs <- c(db, paste0(db, "-wal"))
+  sig <- paste(vapply(fs, function(f) if (file.exists(f)) paste(file.size(f), format(as.numeric(file.mtime(f)), digits = 17)) else "-", ""), collapse = "|")
+  hit <- .FACTS_CACHE[[dir]]; if (!is.null(hit) && identical(hit$sig, sig)) return(hit$facts)
+  facts <- tryCatch({
+    con <- DBI::dbConnect(RSQLite::SQLite(), db); on.exit(DBI::dbDisconnect(con), add = TRUE)
+    des <- ui_state_get(con, "design") %||% ui_state_get(con, "pairs") %||% list(); plan <- ui_state_get(con, "plan") %||% list()
+    nm <- function(p, k1, k2) { v <- unlist(p[[k2]]); if (!length(v)) v <- unlist(p[[k1]]); as.character(v) }
+    ex <- unique(unlist(lapply(des, function(p) if (isTRUE(p$rev)) nm(p, "outName", "outNames") else nm(p, "exName", "exNames"))))
+    out <- unique(unlist(lapply(des, function(p) if (isTRUE(p$rev)) nm(p, "exName", "exNames") else nm(p, "outName", "outNames"))))
+    list(kind = as.character(plan$kind %||% "basic"), exposures = as.list(ex), outcomes = as.list(out), ids = as.list(unique(as.character(unlist(lapply(des, function(p) c(p$ex, p$out)))))))
+  }, error = function(e) list(kind = "basic", exposures = list(), outcomes = list(), ids = list()))
+  assign(dir, list(sig = sig, facts = facts), envir = .FACTS_CACHE)
+  facts
+}
+
+#' What removing these items would take with it, for the confirmation window: folder, size, files, and what depends on it.
+remove_preview <- function(kind, names, root = studies_root()) {
+  all_st <- if (identical(kind, "library")) c(studies_list(root), studies_list(root, hidden = TRUE)) else character()
+  lapply(unlist(names), function(n) {
+    p <- rm_path(kind, n, root)
+    f <- list.files(p, recursive = TRUE, all.files = TRUE, full.names = TRUE, no.. = TRUE)
+    x <- list(name = n, path = p, bytes = sum(as.numeric(file.size(f)), na.rm = TRUE), files = length(f))
+    if (identical(kind, "studies")) {
+      x$pairs <- length(studio_pair_folders(p)); x$packages <- length(list.dirs(file.path(p, "05_publication"), recursive = FALSE))
+      x$running <- exists("bg_running", mode = "function") && length(bg_running(p)) > 0
+    } else {
+      id <- paste0("lib:", n)
+      x$used_by <- as.list(all_st[vapply(all_st, function(s) id %in% unlist(study_facts(file.path(root, s))$ids), logical(1))])
+    }
+    x
+  })
+}
+
+#' Start a removal: the items leave the lists at once; remove_commit() finishes it (moves the folders when asked), remove_undo() cancels it.
+.RM_PENDING <- new.env(parent = emptyenv())
+remove_start <- function(kind, names, delete = FALSE, root = studies_root()) {
+  names <- unique(as.character(unlist(names))); if (!length(names)) stop("Nothing is selected.", call. = FALSE)
+  paths <- vapply(names, function(n) rm_path(kind, n, root), "")
+  if (identical(kind, "studies") && exists("bg_running", mode = "function")) {
+    busy <- names[vapply(paths, function(p) length(bg_running(p)) > 0, logical(1))]
+    if (length(busy)) stop("An analysis of ", paste0("\"", busy, "\"", collapse = ", "), " is still running. Wait for it to finish, or stop it, then remove the study.", call. = FALSE)
+  }
+  hidden_add(kind, names, root)
+  tok <- paste0("rm", format(floor(as.numeric(Sys.time()) * 1000), scientific = FALSE), "_", sample.int(899999L, 1L) + 100000L)
+  assign(tok, list(kind = kind, names = names, paths = unname(paths), delete = isTRUE(delete), root = root), envir = .RM_PENDING)
+  tok
+}
+remove_undo <- function(tok) {
+  x <- if (is.character(tok) && length(tok) == 1L && exists(tok, envir = .RM_PENDING, inherits = FALSE)) get(tok, envir = .RM_PENDING) else NULL
+  if (is.null(x)) return(FALSE)
+  rm(list = tok, envir = .RM_PENDING); hidden_drop(x$kind, x$names, x$root); TRUE
+}
+remove_commit <- function(tok) {
+  x <- if (is.character(tok) && length(tok) == 1L && exists(tok, envir = .RM_PENDING, inherits = FALSE)) get(tok, envir = .RM_PENDING) else NULL
+  if (is.null(x)) return(NULL)
+  rm(list = tok, envir = .RM_PENDING)
+  if (!x$delete) return(list(token = tok, kind = x$kind, names = as.list(x$names), delete = FALSE, done = as.list(x$names), failed = list(), msg = list()))
+  msg <- lapply(x$paths, function(p) tryCatch({ if (dir.exists(p)) move_to_trash(p); NULL }, error = function(e) conditionMessage(e)))
+  bad <- !vapply(msg, is.null, logical(1))
+  hidden_drop(x$kind, x$names[!bad], x$root)
+  list(token = tok, kind = x$kind, names = as.list(x$names), delete = TRUE, done = as.list(x$names[!bad]), failed = as.list(x$names[bad]), msg = as.list(unlist(msg[bad])))
+}
+remove_commit_all <- function() for (t in ls(.RM_PENDING)) try(remove_commit(t), silent = TRUE)
+
+#' Move one folder to the Trash (macOS), the Recycle Bin (Windows) or the desktop's trash (Linux). Stops, leaving it in place, when it cannot.
+move_to_trash <- function(path) {
+  p <- normalizePath(path, winslash = "/", mustWork = TRUE)
+  if (.Platform$OS.type == "windows") {
+    bin <- "Recycle Bin"
+    ps <- file.path(Sys.getenv("SystemRoot", "C:/Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"); if (!file.exists(ps)) ps <- "powershell"
+    cmd <- "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:MRS_TRASH_PATH, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+    enc <- jsonlite::base64_enc(iconv(cmd, "UTF-8", "UTF-16LE", toRaw = TRUE)[[1]])
+    old <- Sys.getenv("MRS_TRASH_PATH", unset = NA); Sys.setenv(MRS_TRASH_PATH = normalizePath(p, winslash = "\\"))
+    on.exit(if (is.na(old)) Sys.unsetenv("MRS_TRASH_PATH") else Sys.setenv(MRS_TRASH_PATH = old), add = TRUE)
+    suppressWarnings(system2(ps, c("-NoProfile", "-NonInteractive", "-EncodedCommand", enc), stdout = TRUE, stderr = TRUE))
+  } else if (Sys.info()[["sysname"]] == "Darwin") {
+    bin <- "Trash"
+    if (file.exists("/usr/bin/trash")) suppressWarnings(system2("/usr/bin/trash", shQuote(p), stdout = TRUE, stderr = TRUE))
+    if (dir.exists(p)) {
+      tr <- file.path(Sys.getenv("HOME"), ".Trash"); dest <- file.path(tr, basename(p)); i <- 1L
+      while (file.exists(dest)) { i <- i + 1L; dest <- file.path(tr, paste(basename(p), i)) }
+      if (dir.exists(tr)) suppressWarnings(file.rename(p, dest))
+    }
+  } else {
+    bin <- "trash"
+    if (nzchar(Sys.which("gio"))) suppressWarnings(system2("gio", c("trash", shQuote(p)), stdout = TRUE, stderr = TRUE))
+  }
+  if (dir.exists(p)) stop("The folder could not be moved to the ", bin, ", so it was left where it is: ", p, call. = FALSE)
+  invisible(TRUE)
 }
 
 #' Everything the Results screen needs for one pair, read back from the delivered files.

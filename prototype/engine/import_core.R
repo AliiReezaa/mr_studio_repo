@@ -552,9 +552,11 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   rec
 }
 
-library_list <- function(root = studies_root()) {
+#' Round 115: datasets removed from MR Studio with their folders kept are left out; hidden = TRUE lists only those, NA lists all.
+library_list <- function(root = studies_root(), hidden = FALSE) {
   ld <- library_dir(root); if (!dir.exists(ld)) return(list())
   d <- list.dirs(ld, recursive = FALSE, full.names = TRUE); d <- d[file.exists(file.path(d, "recipe.json"))]
+  if (!is.na(hidden) && exists("hidden_read", mode = "function")) { hn <- hidden_read("library", root); h <- basename(d) %in% hn; if (isTRUE(hidden)) h <- basename(d) %in% setdiff(hn, rm_pending_trash("library")); d <- d[if (isTRUE(hidden)) h else !h] }
   recs <- lapply(d, function(x) tryCatch(jsonlite::fromJSON(file.path(x, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL))
   Filter(Negate(is.null), recs)
 }

@@ -68,7 +68,7 @@ ogw_vcf_link <- function(id, jwt, backend = ogw_backend()) {
 
 #' Name of the complete GWAS of OpenGWAS dataset `id` in the Data library (NULL when there is none).
 fullgwas_have <- function(id, root = studies_root()) {
-  for (r in tryCatch(library_list(root), error = function(e) list())) if (identical(r$source$type, "opengwas_vcf") && identical(r$source$id, id)) return(r$trait)
+  for (r in tryCatch(library_list(root, hidden = NA), error = function(e) list())) if (identical(r$source$type, "opengwas_vcf") && identical(r$source$id, id)) { try(hidden_drop("library", r$trait, root), silent = TRUE); return(r$trait) }   # Round 115: asked for again, a removed copy is listed again
   NULL
 }
 

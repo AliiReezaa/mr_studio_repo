@@ -272,15 +272,24 @@ mr_server <- function(engine_dir) {
       first <- !length(bg$jobs); bg$jobs[[job]] <- list(at = 0, study = study, on_line = on_line, on_done = on_done, quiet = quiet)
       if (first) later::later(bg_tick, BG_POLL_S); bg_studies(); invisible(job)
     }
-    bg_studies <- function() tryCatch(ev("studies", studies = studies_overview(), root = studies_root()), error = function(e) NULL)   # the list shows RUNNING while a job of a study runs
-    bg_go <- function(t, a) { req(rv$h); bg_watch(bg_start(rv$h$dir, t, a, act = t), basename(rv$h$dir)) }
+    bg_studies <- function() tryCatch(studies_ev(), error = function(e) NULL)   # the list shows RUNNING while a job of a study runs
+    bg_go <- function(t, a) { req(rv$h); bg_watch(bg_start(rv$h$dir, t, a, act = t), study_id(rv$h$dir)) }
     ogw_ev <- function() ev("ogw_state", token = ogw_token_info(ogw_token_get()), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline))
     close_study <- function() { if (!is.null(rv$h)) try(DBI::dbDisconnect(rv$h$con), silent = TRUE); rv$h <- NULL }
-    onSessionEnded(function() isolate(close_study()))
+    onSessionEnded(function() { isolate(close_study()); remove_commit_all() })   # Round 115: a confirmed removal is finished when the window closes
+    studies_ev <- function(t = "studies", ...) ev(t, studies = studies_overview(), root = studies_root(), projects = projects_list(), hidden = hidden_counts(), ...)
+    lists_ev <- function(t, ...) ev(t, studies = studies_overview(), root = studies_root(), projects = projects_list(), hidden = hidden_counts(), items = library_list(), templates = template_list(), catalogue = catalogue_all(), ...)
+    #' Move studies into a project ("" is the studies folder). A study open on screen is closed first, so its files are free on Windows.
+    mv_ev <- function(ids, project, undo = FALSE) {
+      if (!is.null(rv$h) && study_id(rv$h$dir) %in% ids) close_study()
+      moved <- list(); err <- character()
+      for (id in ids) { r <- tryCatch(study_move(id, project), error = function(e) e); if (inherits(r, "error")) err <- c(err, conditionMessage(r)) else if (!identical(r, id)) moved[[length(moved) + 1L]] <- list(from = id, to = r) }
+      studies_ev(info = list(project = project, moved = moved, errors = as.list(err), undo = undo))
+    }
     fail <- function(e) ev("error", msg = conditionMessage(e))
 
     study_msg <- function(t, h, to = "auto") {
-      root <- studies_root(); name <- basename(h$dir)
+      root <- studies_root(); name <- study_id(h$dir)
       plan <- ui_state_get(h$con, "plan") %||% list()
       pl <- ui_state_get(h$con, "pairs") %||% list()
       payloads <- list()
@@ -330,10 +339,10 @@ mr_server <- function(engine_dir) {
       tryCatch((function() switch(t,
         init = {
           s <- settings_read(); root <- studies_root()
-          ev("init", version = mrs_version_text(), settings = s, library = library_list(), templates = template_list(), studies = studies_overview(root), catalogue = catalogue_all(), schemas = param_schemas(), root = root, diag = run_diagnostics(root), ld = ld_panel_status(), fgjobs = fullgwas_jobs(), speed = tryCatch(speed_read(), error = function(e) NULL))
+          ev("init", version = mrs_version_text(), settings = s, library = library_list(), templates = template_list(), studies = studies_overview(root), projects = projects_list(root), hidden = hidden_counts(root), catalogue = catalogue_all(), schemas = param_schemas(), root = root, diag = run_diagnostics(root), ld = ld_panel_status(), fgjobs = fullgwas_jobs(), speed = tryCatch(speed_read(), error = function(e) NULL))
           ogw_ev()
         },
-        study_folder = open_in_file_manager(file.path(studies_root(), basename(a$name))),
+        study_folder = open_in_file_manager(study_dir_of(a$name)),
         library = { ev("library", items = library_list(), templates = template_list(), catalogue = catalogue_all()); ogw_ev() },
         library_folder = { d <- library_dir(); dir.create(d, recursive = TRUE, showWarnings = FALSE); open_in_file_manager(d) },
         import_sheet = {   # Round 77: another sheet of the same Excel workbook
@@ -351,10 +360,27 @@ mr_server <- function(engine_dir) {
           req(rv$imp)
           rec <- import_save(rv$imp$path, rv$imp$name, rv$imp$sep, rv$imp$columns, a$mapping, a$facts, orig_path = rv$imp$orig %||% rv$imp$path, prep_notes = rv$imp$notes %||% character())
           tn <- if (nzchar(a$template %||% "")) template_save(a$template, rv$imp$fingerprint, a$mapping, a$facts) else ""
+          hidden_drop("library", rec$trait)   # Round 115: a dataset saved again under the name of a removed one is listed again
           ev("import_saved", rec = rec, template = tn, items = library_list(), templates = template_list(), catalogue = catalogue_all())
         },
         template_delete = { template_delete(a$name); ev("library", items = library_list(), templates = template_list(), catalogue = catalogue_all()) },
-        studies = ev("studies", studies = studies_overview(), root = studies_root()),
+        studies = studies_ev(),
+        # Round 115: removing studies and Data library datasets (10 seconds to undo), projects, and moving studies between them
+        remove_preview = ev("remove_preview", kind = a$kind, items = remove_preview(a$kind, unlist(a$names))),
+        remove_items = {
+          nm <- as.character(unlist(a$names)); kind <- a$kind
+          if (identical(kind, "studies") && !is.null(rv$h) && study_id(rv$h$dir) %in% nm) close_study()
+          tok <- remove_start(kind, nm, isTRUE(a$delete))
+          later::later(function() { r <- remove_commit(tok); if (!is.null(r)) tryCatch(lists_ev("removed_done", info = r), error = function(e) NULL) }, RM_UNDO_S + 0.5)
+          lists_ev("removed", info = list(token = tok, kind = kind, names = as.list(nm), delete = isTRUE(a$delete), seconds = RM_UNDO_S))
+        },
+        remove_undo = { ok <- remove_undo(a$token); lists_ev("remove_undone", info = list(token = a$token, ok = ok)) },   # undone before the lists are read
+        hidden_list = ev("hidden_list", studies = studies_overview(hidden = TRUE), library = library_list(hidden = TRUE)),
+        unhide_items = { hidden_drop(a$kind, unlist(a$names)); lists_ev("unhidden", info = list(kind = a$kind, names = a$names)); ev("hidden_list", studies = studies_overview(hidden = TRUE), library = library_list(hidden = TRUE)) },
+        project_new = { nm <- project_create(a$name); studies_ev(info = list(project = nm, moved = list())) ; if (length(a$move)) mv_ev(unlist(a$move), nm) },
+        project_rename = { if (!is.null(rv$h) && startsWith(study_id(rv$h$dir), paste0(a$old, "/"))) close_study(); nm <- project_rename(a$old, a$name); studies_ev(info = list(renamed = a$old, project = nm, closed = TRUE)) },
+        project_delete = { project_delete(a$name); studies_ev(info = list(deleted = a$name)) },
+        study_move = mv_ev(unlist(a$ids), a$project %||% "", undo = isTRUE(a$undo)),
         set = {
           s <- settings_set(a$key, a$value)
           if (a$key == "studies_root") ev("set_ok", settings = s, root = studies_root())
@@ -368,8 +394,9 @@ mr_server <- function(engine_dir) {
         study_create = {
           nm <- clean_study_name(a$name)
           if (!nzchar(nm)) { ev("name_error", msg = "Give the study a name."); return() }
-          if (dir.exists(file.path(studies_root(), nm))) { ev("name_error", msg = paste0("A study named \"", nm, "\" already exists. Choose another name, or open it from Studies.")); return() }
-          close_study(); h <- studio_new(nm); rv$h <- h
+          pj <- as.character(a$project %||% ""); if (!(pj %in% projects_list())) pj <- ""   # Round 115: a new study can start inside a project
+          if (file.exists(file.path(studies_root(), pj, nm))) { ev("name_error", msg = paste0("A study named \"", nm, "\" already exists", if (nzchar(pj)) paste0(" in the project \"", pj, "\"") else "", ". Choose another name, or open it from Studies.")); return() }
+          close_study(); h <- studio_new(nm, project = pj); rv$h <- h
           study_plan_save(h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg), question_kind = a$kind))
           study_msg("study_created", h)
         },
@@ -452,7 +479,7 @@ mr_server <- function(engine_dir) {
           req(rv$h); if (!is.null(rq$pairs)) stop(sprintf("A run is already going on in \"%s\". Wait until it ends, or stop it there, before starting another.", rq$name))
           orph <- tryCatch(bg_orphan_runs(rv$h$dir), error = function(e) list())   # Round 107: not while a pair from before MR Studio was closed still runs
           if (length(orph)) stop(sprintf("A run is already going on in \"%s\": the pair %s, started at %s before MR Studio was closed, is still finishing in the background. Wait until it ends (a message appears), then run again: pairs already saved are reused.", basename(rv$h$dir), orph[[1]]$pair, orph[[1]]$started))
-          rq$dir <- rv$h$dir; rq$name <- basename(rv$h$dir); rq$pairs <- a$pairs; rq$k <- 1L; rq$pause <- FALSE; rq$stop <- FALSE; rq$ok <- 0L; rq$total <- as.integer(a$total %||% length(a$pairs)); rq$study <- a$study %||% ""
+          rq$dir <- rv$h$dir; rq$name <- study_id(rv$h$dir); rq$pairs <- a$pairs; rq$k <- 1L; rq$pause <- FALSE; rq$stop <- FALSE; rq$ok <- 0L; rq$total <- as.integer(a$total %||% length(a$pairs)); rq$study <- a$study %||% ""
           if (identical(length(a$pairs), rq$total)) tryCatch(prune_pairs(rv$h$con, a$pairs), error = function(e) NULL)   # Round 101: a full run drops pairs no longer in the design
           if (length(a$design)) tryCatch(ui_state_set(rv$h$con, "design", a$design), error = function(e) NULL)   # Round 108: the pairs of this run, kept so a study reopened before they all finished still shows them
           rq$done_before <- rq$total - length(a$pairs); later::later(run_queue_step, 0.05) },
@@ -585,6 +612,7 @@ mr_server <- function(engine_dir) {
         ogw_dl_exposure = {
           r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server", replace = as.character(a$replace %||% "")), error = function(e) e)
           if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
+          hidden_drop("library", r$trait)
           ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
         },
         fullgwas_plan = {
@@ -610,6 +638,7 @@ mr_server <- function(engine_dir) {
         ogw_dl_outcome = {
           r <- tryCatch(ogw_get_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), a$name, isTRUE(settings_read()$offline)), error = function(e) e)
           if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
+          hidden_drop("library", r$trait)
           ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
         },
         NULL))(), error = function(e) {

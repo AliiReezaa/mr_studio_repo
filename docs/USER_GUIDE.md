@@ -126,6 +126,27 @@ handles the common differences and lists every change on the **Check and save** 
 Your file is never changed. The recipe saved with the data records the file's checksum, the column mapping, your answers and every
 change. For a mediator, choose **Any role (exposure, mediator or outcome)**.
 
+### Removing datasets
+
+Your imported and downloaded datasets can be searched, filtered to exposures or outcomes, and ticked. Choose **Remove** to see
+what you are about to remove. **Remove from MR Studio only** (the first choice) keeps the folder on your computer; the dataset
+comes back from **Removed from MR Studio, folders kept. Show**. **Also move the folders to the Trash** (Recycle Bin on Windows)
+lists the size and the studies that used the dataset: they keep their results but cannot be run again with it until it is imported
+or downloaded again. Cancel is the default. After you confirm, a notice in the bottom corner offers **Undo** for 10 seconds;
+folders are moved only when it closes, and they can still be put back from the Trash.
+
+## Studies and projects
+
+**Studies** lists every study with its kind, exposures and outcomes, the date it was made and when it last changed. Search by
+study name, exposure, outcome, kind or date, filter by kind, exposure, outcome, date made or status, and sort by last change,
+newest, oldest or name.
+
+A project is a folder in your studies folder that holds studies of any kind, for example your thesis or the studies with one
+co-author. Create one with **+ New**, rename or delete it from its row (a project is deleted only when it is empty), and drag
+studies onto a project to move their folders there; ticked studies move together, and **Move to** in the selection bar does the
+same with the keyboard. **No project** keeps a study directly in the studies folder. A study cannot be moved while one of its
+analyses runs. Studies are removed as datasets are (above), with the same two choices and 10 seconds to undo.
+
 ## A study in seven steps
 
 Choose **All studies**, then start a new study. The left side shows the seven steps. Your progress is saved in the study folder

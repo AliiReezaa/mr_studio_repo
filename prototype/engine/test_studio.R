@@ -3338,4 +3338,73 @@ console.log([fresh, scroll, busyHarm, tiesKept, own, seeded, saved].join(' '));)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
   if (!identical(o, "true true true true true true true")) message(o)
   identical(o, "true true true true true true true") })
+# ---- Round 115: removing studies and datasets (10 seconds to undo), projects as folders, moving studies ----------------------
+local({
+  old <- Sys.getenv("MRGUI_CONFIG_DIR", NA); Sys.setenv(MRGUI_CONFIG_DIR = tempfile("cfg115")); on.exit(if (is.na(old)) Sys.unsetenv("MRGUI_CONFIG_DIR") else Sys.setenv(MRGUI_CONFIG_DIR = old), add = TRUE)
+  r <- file.path(tempfile("st115-"), "MR Studio"); dir.create(r, recursive = TRUE)
+  trashed <- character(); assign("move_to_trash", function(path) { trashed <<- c(trashed, basename(path)); unlink(path, recursive = TRUE); invisible(TRUE) }, envir = globalenv())
+  on.exit(rm("move_to_trash", envir = globalenv()), add = TRUE)
+  for (n in c("Alpha", "Beta")) { h <- studio_new(n, root = r); DBI::dbDisconnect(h$con) }
+  pj <- project_create("Thesis", root = r)
+  h <- studio_new("Gamma", root = r, project = "Thesis"); DBI::dbDisconnect(h$con)
+  expect("R115 projects: a project is a marked folder and its studies are listed as Project/Study",
+    identical(pj, "Thesis") && identical(projects_list(r), "Thesis") && setequal(studies_list(r), c("Alpha", "Beta", "Thesis/Gamma")) && file.exists(file.path(r, "Thesis", PROJECT_MARK)))
+  ov <- studies_overview(r); g <- Find(function(x) identical(x$name, "Thesis/Gamma"), ov)
+  expect("R115 overview: each study has its project, title, creation time and facts",
+    identical(g$project, "Thesis") && identical(g$title, "Gamma") && is.numeric(g$created) && abs(g$created - as.numeric(Sys.time())) < 120 && identical(g$facts$kind, "basic") && file.exists(file.path(r, "Thesis", "Gamma", ".engine", "created.txt")))
+  expect("R115 names: paths outside the studies folder are refused",
+    !is.na(err_of(study_dir_of("../x", r))) && !is.na(err_of(study_dir_of("A/B/C", r))) && !is.na(err_of(study_dir_of("Nope/Alpha", r))) && !is.na(err_of(rm_path("library", "../x", r))) && !is.na(err_of(project_create("Data library", root = r))))
+  nid <- study_move("Alpha", "Thesis", root = r)
+  expect("R115 move: a study moves into a project and back, and a name clash is refused",
+    identical(nid, "Thesis/Alpha") && dir.exists(file.path(r, "Thesis", "Alpha")) && identical(study_move("Thesis/Alpha", "", root = r), "Alpha") &&
+      { h <- studio_new("Beta", root = r, project = "Thesis"); DBI::dbDisconnect(h$con); !is.na(err_of(study_move("Beta", "Thesis", root = r))) })
+  expect("R115 project delete: refused while it holds studies, done when empty",
+    !is.na(err_of(project_delete("Thesis", root = r))) && { pe <- project_create("Empty", root = r); project_delete(pe, root = r); !("Empty" %in% projects_list(r)) && "Empty" %in% trashed })
+  tok <- remove_start("studies", c("Alpha", "Thesis/Gamma"), delete = TRUE, root = r)
+  hid <- studies_list(r, hidden = TRUE); vis <- studies_list(r)
+  expect("R115 remove: the studies leave the list at once (not counted as kept while they wait for the Trash); Undo brings them back and nothing is moved",
+    !length(hid) && identical(hidden_counts(r)$studies, 0L) && setequal(hidden_read("studies", r), c("Alpha", "Thesis/Gamma")) && !("Alpha" %in% vis) && !("Thesis/Gamma" %in% vis) && isTRUE(remove_undo(tok)) && "Alpha" %in% studies_list(r) && !length(trashed[trashed != "Empty"]) && is.null(remove_commit(tok)))
+  tok <- remove_start("studies", c("Alpha", "Thesis/Gamma"), delete = TRUE, root = r); res <- remove_commit(tok)
+  expect("R115 remove: after the wait the folders go to the Trash and the hidden list is cleared",
+    setequal(unlist(res$done), c("Alpha", "Thesis/Gamma")) && !dir.exists(file.path(r, "Alpha")) && !dir.exists(file.path(r, "Thesis", "Gamma")) && !length(hidden_read("studies", r)) && !isTRUE(remove_undo(tok)))
+  tok <- remove_start("studies", "Beta", delete = FALSE, root = r); res <- remove_commit(tok)
+  expect("R115 remove from MR Studio only: the folder stays and the study can be brought back",
+    dir.exists(file.path(r, "Beta")) && identical(studies_list(r, hidden = TRUE), "Beta") && identical(hidden_counts(r)$studies, 1L) && { hidden_drop("studies", "Beta", r); "Beta" %in% studies_list(r) })
+  ld <- file.path(library_dir(r), "LDL"); dir.create(ld, recursive = TRUE); writeLines('{"trait":"LDL","role":"exposure"}', file.path(ld, "recipe.json"))
+  pv <- remove_preview("library", "LDL", root = r); tok <- remove_start("library", "LDL", root = r)
+  expect("R115 library: a dataset is previewed with its size, hidden from the list, and listed again after Undo",
+    identical(pv[[1]]$name, "LDL") && pv[[1]]$files == 1L && !length(library_list(r)) && length(library_list(r, hidden = TRUE)) == 1L && length(library_list(r, hidden = NA)) == 1L && isTRUE(remove_undo(tok)) && length(library_list(r)) == 1L)
+  expect("R115 trash: move_to_trash in studio_core uses the Trash, the Recycle Bin or gio, and never unlink",
+    { L <- readLines(file.path(args_dir, "studio_core.R"), warn = FALSE); i <- grep("^move_to_trash <- function", L); j <- i + which(L[(i + 1):length(L)] == "}")[1]; b <- paste(L[i:j], collapse = "\n"); grepl("SendToRecycleBin", b, fixed = TRUE) && grepl("/usr/bin/trash", b, fixed = TRUE) && grepl("gio", b, fixed = TRUE) && !grepl("unlink", b, fixed = TRUE) })
+})
+expect("R115 wiring: the engine actions, the hidden list in library_list, the Windows drag and drop switch, and the Undo bar", {
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); ms <- paste(readLines(file.path(args_dir, "..", "shell", "src", "main.rs"), warn = FALSE), collapse = "\n")
+  css <- paste(readLines(file.path(args_dir, "ui", "studio.css"), warn = FALSE), collapse = "\n")
+  all(vapply(c("remove_preview = ", "remove_items = ", "remove_undo = { ok <- remove_undo(a$token);", "hidden_list = ", "unhide_items = ", "project_new = ", "project_rename = ", "project_delete = ", "study_move = ", "remove_commit_all()", "RM_UNDO_S + 0.5", "name <- study_id(h$dir)", "studio_new(nm, project = pj)"), function(x) grepl(x, ap, fixed = TRUE), logical(1))) &&
+    grepl(".disable_drag_drop_handler()", ms, fixed = TRUE) && grepl("@keyframes mrsToast", css, fixed = TRUE) && grepl(".drop-on{", css, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("R115 screen: search, filters and sorting of the studies; the remove window starts on Remove from MR Studio with Cancel focused; the Trash choice says what goes; a running study blocks it; a renamed project stays selected", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
+const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
+global.navigator = { userAgent: 'Mac' }; global.render = () => {};
+eval([arr('KINDS'), cst('KIND_SHORT'), cst('esc'), cst('CHK'), grab('stTitle'), grab('kindShort'), grab('fmtDay'), grab('fmtBytes'), grab('binName'), grab('plural'), grab('stFacts'), grab('stDays'), grab('stShown'), grab('picked'), grab('vRemove'), grab('onLists'), grab('stClosed'), grab('onStudiesInfo')].join('\n').replace(/^const /gm, 'var '));
+const now = Date.now() / 1000, st = (name, project, kind, ex, out, days, status) => ({ name: name, project: project, status: status || 'DRAFT', mtime: now - days * 86400, created: now - days * 86400, pairs: 1, methods: 2, when: 'today', facts: { kind: kind, exposures: [ex], outcomes: [out] } });
+global.S = { studies: [st('Thesis/LDL on CAD', 'Thesis', 'basic', 'LDL cholesterol', 'CAD', 40), st('Thesis/Lipids', 'Thesis', 'multi', 'HDL cholesterol', 'CAD', 3), st('Quick', '', 'basic', 'BMI', 'Stroke', 400)],
+  sq: '', sf: 'all', sk: 'all', sx: '', so: '', sd: 'any', ss: 'changed', sp: '', pick: { studies: { 'Gone': true, 'Quick': true }, library: {} }, projects: ['Thesis'], lib: [], hidN: {}, parked: {} };
+const names = () => stShown().map((x) => x.name).join(',');
+const order = names() === 'Thesis/Lipids,Thesis/LDL on CAD,Quick';
+S.sq = 'ldl cad'; const search = names() === 'Thesis/LDL on CAD'; S.sq = '';
+S.sk = 'multi'; const kind = names() === 'Thesis/Lipids'; S.sk = 'all';
+S.sd = '30'; const recent = names() === 'Thesis/Lipids'; S.sd = 'older'; const older = names() === 'Quick'; S.sd = 'any';
+S.sp = '~'; const noProj = names() === 'Quick'; S.sp = 'Thesis'; S.ss = 'name'; const proj = names() === 'Thesis/LDL on CAD,Thesis/Lipids'; S.sp = ''; S.ss = 'changed';
+S.rm = { kind: 'studies', names: ['Quick', 'Thesis/Lipids'], items: [{ name: 'Quick', bytes: 2048, files: 3, packages: 1 }, { name: 'Thesis/Lipids', bytes: 1024, files: 2, packages: 0 }], mode: 'app' };
+const w1 = vRemove(), safe = /id="rm_cancel" data-focus="1"/.test(w1) && /aria-checked="true" data-a="rm_mode" data-v="app"/.test(w1) && /Remove 2 studies from MR Studio/.test(w1) && /background:var\(--accent\)/.test(w1.slice(w1.indexOf('data-a="rm_go"'))) && !/What this will do/.test(w1) && /10 seconds to undo/.test(w1);
+S.rm.mode = 'trash'; const w2 = vRemove(), trash = /What this will do/.test(w2) && /3 KB in 5 files/.test(w2) && /go to the Trash/.test(w2) && /Move 2 folders to the Trash/.test(w2) && /background:var\(--warn\)/.test(w2.slice(w2.indexOf('data-a="rm_go"')));
+S.rm.items[0].running = true; const block = / disabled/.test(vRemove().slice(vRemove().indexOf('data-a="rm_go"') - 2)) && /is running/.test(vRemove()); S.rm = null;
+onLists({ studies: S.studies, projects: ['Thesis'] }); const pruned = !S.pick.studies.Gone && S.pick.studies.Quick === true;
+S.sp = 'Thesis'; onLists({ studies: S.studies, projects: ['Thesis 2026'], info: { renamed: 'Thesis', project: 'Thesis 2026' } }); onStudiesInfo({ renamed: 'Thesis', project: 'Thesis 2026' }); const renamed = S.sp === 'Thesis 2026';
+console.log([order, search, kind, recent, older, noProj, proj, safe, trash, block, pruned, renamed].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
+  ok <- identical(o, paste(rep("true", 12), collapse = " ")); if (!ok) message(o); ok })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
