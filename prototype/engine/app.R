@@ -70,7 +70,7 @@ pair_inp_h <- function(h, a) {   # Round 75g: the input of a saved mediation ste
   rec <- if (!is.null(h) && !is.null(a$folder)) Filter(function(p) identical(p$folder, a$folder), ui_state_get(h$con, "pairs") %||% list()) else list()
   med <- if (length(rec)) rec[[1]]$med else NULL
   if (is.null(med)) return(NULL)
-  mediation_pair_input(med, as.numeric(a$pthr %||% rec[[1]]$pthr %||% 5e-8))
+  mediation_pair_input(med, .ui_pthr(a$pthr %||% rec[[1]]$pthr))
 }
 BG_ACTIONS$run_sens <- function(h, a, ev) { t <- "run_sens"
           req(h)
@@ -79,10 +79,10 @@ BG_ACTIONS$run_sens <- function(h, a, ev) { t <- "run_sens"
           sens <- ui_state_get(h$con, "sens") %||% list()
           old <- Filter(function(x) identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem), sens)
           idx <- if (length(old)) as.integer(sub("^P([0-9]+)_.*", "\\1", old[[1]]$folder)) else length(studio_pair_folders(h$dir)) + 1L
-          r <- tryCatch(studio_run_without(h, a$ex, a$out, rem, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = as.numeric(a$pthr %||% 5e-8), inp = pair_inp_h(h, a)), error = function(e) e)
+          r <- tryCatch(studio_run_without(h, a$ex, a$out, rem, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = .ui_pthr(a$pthr), inp = pair_inp_h(h, a)), error = function(e) e)
           if (inherits(r, "error")) { ev("sens_done", ok = FALSE, msg = conditionMessage(r)); return() }
           bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
-          if (length(bad)) { ev("sens_done", ok = FALSE, msg = paste("Some methods did not finish:", paste(bad, collapse = ", "))); return() }
+          if (length(bad) && length(bad) == length(r$results)) { ev("sens_done", ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }   # Round 113: kept when at least one method finished; the failed ones are named in its results
           sens <- Filter(function(x) !(identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem)), sens)
           rec <- list(parent = parent, remove = as.list(rem), folder = r$pair_folder, label = r$label, kept = r$kept)
           if (identical(a$kind, "eaf")) rec$kind <- "eaf"
@@ -103,10 +103,10 @@ BG_ACTIONS$run_outliers <- function(h, a, ev) { t <- "run_outliers"   # Round 42
             if (!is.null(done[[key]])) { pays[[sets$set[i]]] <- done[[key]]$pay; next }
             old <- Filter(function(x) identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem), sens)
             idx <- if (length(old)) as.integer(sub("^P([0-9]+)_.*", "\\1", old[[1]]$folder)) else length(studio_pair_folders(h$dir)) + 1L
-            r <- tryCatch(studio_run_without(h, a$ex, a$out, rem, outlier_methods(pay), prm$ci_level, idx, params = prm, pthr = as.numeric(a$pthr %||% 5e-8), keep_presso = "presso" %in% trig, keep_loo = any(vapply(pay$diagnostics, function(d) identical(d$method, "loo"), TRUE)), inp = pin), error = function(e) e)
+            r <- tryCatch(studio_run_without(h, a$ex, a$out, rem, outlier_methods(pay), prm$ci_level, idx, params = prm, pthr = .ui_pthr(a$pthr), keep_presso = "presso" %in% trig, keep_loo = any(vapply(pay$diagnostics, function(d) identical(d$method, "loo"), TRUE)), inp = pin), error = function(e) e)
             if (inherits(r, "error")) { ev("outliers_done", ok = FALSE, parent = parent, msg = paste0(sets$label[i], ": ", conditionMessage(r))); return() }
             bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
-            if (length(bad)) { ev("outliers_done", ok = FALSE, parent = parent, msg = paste0(sets$label[i], ": some methods did not finish: ", paste(bad, collapse = ", "))); return() }
+            if (length(bad) && length(bad) == length(r$results)) { ev("outliers_done", ok = FALSE, parent = parent, msg = paste0(sets$label[i], ": no method finished. ", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }   # Round 113
             sens <- Filter(function(x) !(identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem)), sens)
             rec <- list(parent = parent, remove = as.list(rem), folder = r$pair_folder, label = r$label, kept = r$kept, kind = "outlier", sets = as.list(sets$label[vapply(sets$ids, function(x) identical(sort(x), rem), TRUE) & sets$eligible]))
             sens[[length(sens) + 1L]] <- rec; done[[key]] <- list(pay = pair_payload(h$dir, r$pair_folder), rec = rec); pays[[sets$set[i]]] <- done[[key]]$pay
@@ -125,10 +125,10 @@ BG_ACTIONS$run_ties <- function(h, a, ev) { t <- "run_ties"   # Round 28: tie se
           sens <- ui_state_get(h$con, "sens") %||% list()
           old <- Filter(function(x) identical(x$parent, parent) && identical(x$kind, "ties"), sens)
           idx <- if (length(old)) as.integer(sub("^P([0-9]+)_.*", "\\1", old[[1]]$folder)) else length(studio_pair_folders(h$dir)) + 1L
-          r <- tryCatch(studio_run_ties(h, a$ex, a$out, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = as.numeric(a$pthr %||% 5e-8)), error = function(e) e)
+          r <- tryCatch(studio_run_ties(h, a$ex, a$out, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = .ui_pthr(a$pthr)), error = function(e) e)
           if (inherits(r, "error")) { ev("sens_done", ok = FALSE, msg = conditionMessage(r)); return() }
           bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
-          if (length(bad)) { ev("sens_done", ok = FALSE, msg = paste("Some methods did not finish:", paste(bad, collapse = ", "))); return() }
+          if (length(bad) && length(bad) == length(r$results)) { ev("sens_done", ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }   # Round 113: kept when at least one method finished; the failed ones are named in its results
           tryCatch(save_instrument_selection(h$dir, r$pair_folder, r$selection), error = function(e) NULL)
           sens <- Filter(function(x) !(identical(x$parent, parent) && identical(x$kind, "ties")), sens)
           rec <- list(parent = parent, kind = "ties", remove = list(), folder = r$pair_folder, label = r$label, kept = r$kept, regions = r$ties$regions, swaps = list(out = r$ties$out, `in` = r$ties[["in"]]))
@@ -140,10 +140,10 @@ BG_ACTIONS$run_harm <- function(h, a, ev) {   # Round 109: the pair again with h
           req(h); parent <- a$folder; act <- as.integer(a$action); kd <- paste0("harm", act)
           sens <- ui_state_get(h$con, "sens") %||% list(); old <- Filter(function(x) identical(x$parent, parent) && identical(x$kind, kd), sens)
           idx <- if (length(old)) as.integer(sub("^P([0-9]+)_.*", "\\1", old[[1]]$folder)) else length(studio_pair_folders(h$dir)) + 1L
-          r <- tryCatch(studio_run_harm(h, a$ex, a$out, act, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = as.numeric(a$pthr %||% 5e-8)), error = function(e) e)
+          r <- tryCatch(studio_run_harm(h, a$ex, a$out, act, unlist(a$methods), run_params(a$params)$ci_level, idx, params = run_params(a$params), pthr = .ui_pthr(a$pthr)), error = function(e) e)
           if (inherits(r, "error")) { ev("sens_done", ok = FALSE, msg = conditionMessage(r)); return() }
           bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
-          if (length(bad)) { ev("sens_done", ok = FALSE, msg = paste("Some methods did not finish:", paste(bad, collapse = ", "))); return() }
+          if (length(bad) && length(bad) == length(r$results)) { ev("sens_done", ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }   # Round 113: kept when at least one method finished; the failed ones are named in its results
           sens <- Filter(function(x) !(identical(x$parent, parent) && identical(x$kind, kd)), sens)
           rec <- list(parent = parent, kind = kd, action = act, remove = list(), folder = r$pair_folder, label = r$label, kept = r$kept, counts = r$counts)
           sens[[length(sens) + 1L]] <- rec; ui_state_set(h$con, "sens", sens)
@@ -184,7 +184,7 @@ BG_ACTIONS$ldsc <- function(h, a, ev) { t <- "ldsc"
 BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
   pair_done <- function(...) { t1 <- Sys.time(); ev("pair_done", ..., started = format(t0, "%H:%M:%S"), finished = format(t1, "%H:%M:%S"), secs = round(as.numeric(difftime(t1, t0, units = "secs")))) }
       req(h)
-      pt <- as.numeric(a$pthr %||% 5e-8)
+      pt <- .ui_pthr(a$pthr)
       mvp <- length(unlist(a$ex)) > 1   # Round 50: several exposures in one model
       inp <- tryCatch(if (!is.null(a$med)) mediation_pair_input(a$med, pt) else if (mvp) mv_pair_input(a$ex, a$out, pt) else pair_input(a$ex, a$out, pt), error = function(e) e)   # Round 57: mediation steps
       if (mvp && !inherits(inp, "error")) inp <- tryCatch({ inp$input <- mv_with_cov(h, a$ex, inp$input); inp }, error = function(e) e)   # Round 55
@@ -200,19 +200,19 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       if (inherits(r, "error")) { pair_done(i = a$i, ok = FALSE, msg = conditionMessage(r)); return() }
       bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
       # Round 70c: each method runs on its own; the pair fails only when no method finished, otherwise it is saved and the failures are named
-      if (length(bad) && length(bad) == length(r$results)) { pair_done(i = a$i, ok = FALSE, msg = paste("No method finished:", paste(bad, collapse = ", "), paste(unlist(lapply(r$results[bad], `[[`, "messages")), collapse = " "))); return() }
-      if (length(bad)) r$left_out <- c(r$left_out, stats::setNames(vapply(r$results[bad], function(x) paste0("stopped with an error (", gsub("^FAILED [^:]+: ", "", paste(x$messages, collapse = " ")), ")"), ""), bad))
+      if (length(bad) && length(bad) == length(r$results)) { pair_done(i = a$i, ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }
+      if (length(bad)) r$left_out <- c(r$left_out, stats::setNames(vapply(bad, function(m) { f <- .fail_info(file.path(h$dir, "03_pairs", r$pair_folder), m); sprintf("did not finish: %s. %s", f$reason, f$remedy) }, ""), bad))   # Round 113: the reason and what to do
       tryCatch(save_instrument_selection(h$dir, r$pair_folder, inp$selection), error = function(e) NULL)
       tryCatch(save_eaf_check(h$dir, r$pair_folder, inp$eaf_rows), error = function(e) NULL)   # Round 33
       pl <- ui_state_get(h$con, "pairs") %||% list()
       pl <- Filter(function(p) !(identical(p$ex, a$ex) && identical(p$out, a$out)), pl)
-      pl[[length(pl) + 1L]] <- list(ex = a$ex, out = a$out, rev = isTRUE(a$rev), mv = mvp, med = a$med, exNames = if (mvp) as.list(inp$exposure_labels) else NULL, exName = inp$exposure_label, outName = inp$outcome_label, folder = r$pair_folder, methods = as.list(meths), ci = ci, params = as.list(prm), prev = list(x = a$prev$x, y = a$prev$y), pthr = pt, simulated = isTRUE(inp$simulated), ledger = inp$ledger, anc_x = inp$anc_x, anc_y = inp$anc_y)
+      pl[[length(pl) + 1L]] <- list(ex = a$ex, out = a$out, rev = isTRUE(a$rev), mv = mvp, med = a$med, exNames = if (mvp) as.list(inp$exposure_labels) else NULL, exName = inp$exposure_label, outName = inp$outcome_label, folder = r$pair_folder, methods = as.list(meths), ci = ci, params = as.list(prm), prev = list(x = a$prev$x, y = a$prev$y), pthr = inp$ledger$threshold %||% inp$ledger$mv$threshold %||% pt, simulated = isTRUE(inp$simulated), ledger = inp$ledger, anc_x = inp$anc_x, anc_y = inp$anc_y)
       ui_state_set(h$con, "pairs", pl)
       rp <- if (isTRUE(r$reused)) NULL else tryCatch(pair_replay(h$dir, r$pair_folder), error = function(e) NULL)   # Round 91: the run's last line says how the replay check ended
       .say(if (isTRUE(r$reused)) "These results were already saved with the same data and settings, so they are reused" else if (is.null(rp)) "Saved. The replay check did not run" else
            switch(as.character(rp$status %||% ""), identical = sprintf("Replay check finished: all %s numbers identical to the first run. Saved.", format(rp$n_values_compared %||% NA, big.mark = ",")),
                   sprintf("Replay check finished: %s (largest relative difference %s; see 07_replay_check). Saved.", gsub("_", " ", rp$status %||% "unknown"), format(signif(rp$max_rel_diff %||% NA, 2)))))
-      pair_done(i = a$i, ok = TRUE, folder = r$pair_folder, reused = isTRUE(r$reused), payload = pair_payload(h$dir, r$pair_folder), left_out = if (length(r$left_out)) paste(sprintf("%s: %s.", names(r$left_out), r$left_out), collapse = " ") else "")
+      pair_done(i = a$i, ok = TRUE, folder = r$pair_folder, reused = isTRUE(r$reused), payload = pair_payload(h$dir, r$pair_folder), left_out = if (length(r$left_out)) paste(sprintf("%s %s", vapply(names(r$left_out), .method_label, ""), sub("\\.?$", ".", r$left_out)), collapse = " ") else "")
 }
 
 mr_server <- function(engine_dir) {
@@ -233,7 +233,7 @@ mr_server <- function(engine_dir) {
       rec <- if (!is.null(rv$h) && !is.null(a$folder)) Filter(function(p) identical(p$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()) else list()
       med <- if (length(rec)) rec[[1]]$med else NULL
       if (is.null(med)) return(NULL)
-      mediation_pair_input(med, as.numeric(a$pthr %||% rec[[1]]$pthr %||% 5e-8))
+      mediation_pair_input(med, .ui_pthr(a$pthr %||% rec[[1]]$pthr))
     }
     # Round 80: a finished pair carries its start, finish and duration as the engine measured them, so the screen shows the right times
     # even when the window was asleep (a locked screen) and receives the news late
@@ -386,7 +386,7 @@ mr_server <- function(engine_dir) {
           study_msg("study_opened", h, to = a$to %||% "auto")
         },
         facts = {
-          pt <- as.numeric(a$pthr %||% 5e-8); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
+          pt <- .ui_pthr(a$pthr); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
             .say(sprintf("Pair %d of %d, %s → %s: reading both datasets, keeping the variants below P %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), format(pt)), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
             mi <- if (length(p) > 2 && !is.null(p[[3]])) mediation_pair_input(p[[3]], pt) else NULL   # Round 57: mediation steps
             if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
@@ -457,7 +457,7 @@ mr_server <- function(engine_dir) {
           rq$done_before <- rq$total - length(a$pairs); later::later(run_queue_step, 0.05) },
         run_pause = { rq$pause <- isTRUE(a$on); if (!rq$pause && !is.null(rq$pairs)) later::later(run_queue_step, 0.05) },
         run_stop = { rq$stop <- TRUE; if (isTRUE(rq$pause) || is.null(rq$pairs)) { rq$pause <- FALSE; later::later(run_queue_step, 0.05) } },
-        instruments = ev("instruments", folder = a$folder, rows = { it <- instrument_table(a$ex, a$out, as.numeric(a$pthr %||% 5e-8), pair_inp(a)); unname(lapply(seq_len(nrow(it)), function(i) as.list(it[i, , drop = FALSE]))) }),
+        instruments = ev("instruments", folder = a$folder, rows = { it <- instrument_table(a$ex, a$out, .ui_pthr(a$pthr), pair_inp(a)); unname(lapply(seq_len(nrow(it)), function(i) as.list(it[i, , drop = FALSE]))) }),
         full_status = { r <- tryCatch(full_gwas_status(a$ex, a$out), error = function(e) list(ok = FALSE, why = "instruments")); ev("full_status", folder = a$folder, ok = isTRUE(r$ok), why = r$why, need = r$need %||% list(), linked = r$linked %||% list()) },   # Round 72e; Round 94: with the downloads it needs
         mv_review = {   # Round 72e: per-variant contributions to the MVMR-IVW heterogeneity, and MVMR-Lasso's flags
           req(rv$h); r <- tryCatch(mv_review(rv$h, a$folder), error = function(e) e)
@@ -522,7 +522,7 @@ mr_server <- function(engine_dir) {
         open_script = { req(rv$h); sp <- verify_script_path(rv$h$dir, a$folder)$script; open_in_text_editor(sp) },
         compare_default = {
           req(rv$h)
-          r <- tryCatch(compare_defaults(rv$h$dir, a$folder, a$ex, a$out, unlist(a$methods), as.numeric(a$pthr %||% 5e-8)), error = function(e) e)
+          r <- tryCatch(compare_defaults(rv$h$dir, a$folder, a$ex, a$out, unlist(a$methods), .ui_pthr(a$pthr)), error = function(e) e)
           if (inherits(r, "error")) { ev("compare", folder = a$folder, ok = FALSE, msg = conditionMessage(r)); return() }
           ev("compare", folder = a$folder, ok = TRUE, rows = r$rows, rerun = r$rerun)
         },
@@ -553,7 +553,7 @@ mr_server <- function(engine_dir) {
           if (inherits(r, "error")) ev("pair_figs", ok = FALSE, folder = a$folder, msg = conditionMessage(r)) else ev("pair_figs", ok = TRUE, folder = a$folder, figs = r$figs, inter = r$inter, plotly_js = if (length(r$inter) && !isTRUE(a$have_plotly)) plotly_js_text() else NULL)
         },
         power = {   # Round 109: power of a pair (mRnd formulas), kept for the report
-          r <- tryCatch(pair_power(a$ex, a$out, a$effect, as.numeric(a$alpha %||% 0.05), as.numeric(a$target %||% 0.8), as.numeric(a$bols %||% NA), as.numeric(a$pthr %||% 5e-8)), error = function(e) e)
+          r <- tryCatch(pair_power(a$ex, a$out, a$effect, as.numeric(a$alpha %||% 0.05), as.numeric(a$target %||% 0.8), as.numeric(a$bols %||% NA), .ui_pthr(a$pthr)), error = function(e) e)
           if (inherits(r, "error")) { ev("power_res", ok = FALSE, msg = conditionMessage(r)); return() }
           if (!is.null(rv$h)) tryCatch(ui_state_set(rv$h$con, "power", r[c("exposure", "outcome", "text", "power", "n_needed")]), error = function(e) NULL)
           ev("power_res", ok = TRUE, res = r)

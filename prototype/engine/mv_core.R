@@ -65,6 +65,7 @@ library_mv_input <- function(exp_ids, out_id, pthr = 5e-8, root = studies_root()
   d$beta_y <- U$beta_y; d$se_y <- U$se_y; d$n_y <- U$n_y
   d$mr_keep <- stats::complete.cases(d[, c(sprintf("beta_x_%d", seq_len(K)), sprintf("se_x_%d", seq_len(K)), "beta_y", "se_y")])
   led$found <- found; led$final <- sum(d$mr_keep)
+  led$threshold <- unique(vapply(ps, function(p) as.numeric(p$ledger$threshold %||% NA_real_), 1))   # Round 113: each exposure keeps its own threshold
   list(exposure_label = paste(labs, collapse = " + "), outcome_label = ps[[1]]$outcome_label, simulated = FALSE, anc_x = ps[[1]]$anc_x, anc_y = ps[[1]]$anc_y, gpop_x = ps[[1]]$gpop_x, gpop_y = ps[[1]]$gpop_y,
        exposure_labels = labs, ledger = list(mv = led),
        input = list(kind = "multi_iv", data = d, exposure_id = paste(exp_ids, collapse = "|"), outcome_id = ps[[1]]$input$outcome_id, outcome_scale = ps[[1]]$input$outcome_scale, exposure_scale = "beta"))
@@ -121,7 +122,7 @@ mv_add_text <- function(txt, mvx) {
   st <- mvx[[1]]$settings; used <- unique(unlist(lapply(mvx, `[[`, "methods")))
   lib <- any(!vapply(mvx, `[[`, TRUE, "simulated"))
   txt$methods <- c(txt$methods, paste0("Multivariable MR (MVMR) estimated the direct effect of each exposure on the outcome, conditional on the other exposures in the model [Sanderson 2019]. ",
-    if (lib) sprintf("Instruments were the union of the variants associated with any exposure at P < %s, clumped together (r2 < 0.001 within 10,000 kb, 1000 Genomes reference panel) using the smallest P over the exposures; the effects of every exposure at every instrument were taken from its full summary statistics and aligned to the same effect allele with TwoSampleMR::harmonise_data. ", format(mvx[[1]]$pthr, scientific = TRUE)) else "",
+    if (lib) sprintf("Instruments were the union of the variants associated with any exposure at P < %s, clumped together (r2 < 0.001 within 10,000 kb, 1000 Genomes reference panel) using the smallest P over the exposures; the effects of every exposure at every instrument were taken from its full summary statistics and aligned to the same effect allele with TwoSampleMR::harmonise_data. ", paste(format(unique(unlist(mvx[[1]]$pthr)), scientific = TRUE), collapse = " or ")) else "",
     "Methods: ", paste(c(if ("mvivw" %in% used) sprintf("MVMR-IVW (model: %s)", st$mv_model %||% "default"), if ("mvegger" %in% used) sprintf("MVMR-Egger, oriented to %s [Rees 2017]", { o <- as.integer(st$mv_orient %||% 1); lb <- mvx[[1]]$labels; if (!is.na(o) && o >= 1L && o <= length(lb)) sprintf("%s (exposure %d)", lb[o], o) else sprintf("exposure %s", format(st$mv_orient %||% 1)) }),
       if ("mvmedian" %in% used) sprintf("the MVMR median with %s bootstrap iterations [Grant 2021]", format(st$mv_iter %||% 10000)), if ("mvlasso" %in% used) "MVMR-Lasso [Grant 2021]",
       if ("mvcml" %in% used) sprintf("MVMR-cML, constrained maximum likelihood with BIC selection of invalid variants%s [Lin 2023]", if (identical(st$mv_cml_dp, "ma")) "" else " and data perturbation"),

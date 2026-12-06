@@ -79,7 +79,9 @@ live_scripts <- function(dir, console_name = "run_all_console.txt") {
       # Round 91: the method that was running is reported with its own duration, the quick ones that finished alongside it together
       if (st$cur %in% good) .say(sprintf("%s finished in %s (%d of %d)", .method_label(st$cur), .fmt_secs(difftime(Sys.time(), st$t, units = "secs")), match(st$cur, ids), length(ids)))
       oth <- setdiff(good, st$cur); if (length(oth)) .say(sprintf("Finished: %s (%d of %d)", paste(vapply(oth, .method_label, ""), collapse = ", "), length(done), length(ids)))
-      for (b in bad) .say(sprintf("%s stopped with an error; the other methods continue (%d of %d)", .method_label(b), length(done), length(ids)))
+      # Round 113: a method that stopped is named with its reason and what to do; the screen marks this line with a cross
+      for (b in bad) { f <- tryCatch(.fail_info(dir, b), error = function(e) list(reason = "it stopped with an error", remedy = "The other methods continue."))
+        .say(sprintf("%s did not finish: %s (%d of %d). %s", .method_label(b), f$reason, length(done), length(ids), f$remedy)) }
     }
     # Round 106: the replay check names every method it has rerun, the quick ones too (they finish between two looks)
     if (length(newly) && replay) .say(sprintf("Replay check: finished %s (%d of %d)", paste(vapply(newly, .method_label, ""), collapse = ", "), length(done), length(ids)))

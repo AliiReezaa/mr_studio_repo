@@ -423,7 +423,7 @@ eaf_panel_check <- function(d, eaf, ds_dir, ancestry, trait, dir = ld_panel_dir(
 #' outcome's ancestry: not in the panel; no other variant with r2 >= rsq within 500 kb (with the best r2 found); every proxy at that r2
 #' is palindromic with MAF above the limit (its strand cannot be inferred); or the proxies at that r2 are not in the outcome either.
 #' Returns a data frame (variant_id, why) or NULL when the panel or PLINK is missing (the caller then says the reason is unknown).
-proxy_reasons <- function(missing, rsq = 0.8, maf = 0.3, pop = "EUR", dir = ld_panel_dir(), bin = plink_bin(), kb = 500) {
+proxy_reasons <- function(missing, rsq = 0.8, maf = 0.42, pop = "EUR", dir = ld_panel_dir(), bin = plink_bin(), kb = 500) {
   missing <- unique(missing[!is.na(missing) & grepl("^rs[0-9]+$", missing)]); pop <- ld_pop_for(pop)
   if (!length(missing) || is.na(pop) || is.na(bin)) return(NULL)
   bfile <- file.path(dir, pop); if (!all(file.exists(paste0(bfile, c(".bed", ".bim", ".fam"))))) return(NULL)

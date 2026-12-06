@@ -61,7 +61,8 @@ Choose **Find more on OpenGWAS**, search by trait name or dataset ID, and pick a
   - **This computer**: OpenGWAS sends every variant below the threshold and MR Studio clumps them with PLINK and the 1000 Genomes
     panel. You then see every candidate variant and why it was kept or removed.
 - **Use as outcome** looks up the instruments of one exposure in the outcome GWAS. You choose that exposure. If an instrument is
-  missing from the outcome, a proxy (a variant in strong linkage with it, r² at least 0.8 by default) is used instead.
+  missing from the outcome, a proxy (a variant in strong linkage with it, r² at least 0.8 by default) is used instead. A palindromic
+  proxy (A/T or C/G) is accepted only when its minor allele frequency is below 0.42 by default, so its strand can be told from the frequency.
 - **Check instruments before downloading.** The window first shows **Check instruments**. It asks OpenGWAS with your settings and
   shows the result before anything is saved: for an exposure, how many independent instruments the threshold, clumping r², window
   and reference population give, their strength (F = (beta / SE)²), the variance in the exposure they explain (R²) and the overall
@@ -97,7 +98,8 @@ When you import a file, you say whether it is:
 
 - a set of **independent instruments** already (for example lead variants from a published table), or
 - **full summary statistics**, which MR Studio clumps on your computer when it is used as an exposure (this needs rsIDs and the
-  1000 Genomes panel), or
+  1000 Genomes panel). You set the instrument P-value threshold (5e-8 by default), r², window and panel here, at import; an
+  OpenGWAS download keeps the threshold you chose when you downloaded it, and a set of independent instruments is used as it is, or
 - used as an **outcome only**.
 
 Files from other sources (for example a consortium website or a paper's supplementary table) often differ in layout. MR Studio
@@ -190,7 +192,7 @@ hidden.
 - weighted mode
 - simple mode
 
-MR-PRESSO, radial MR and MR-Lasso, which the instrument review on Results uses, are not in the set; tick them when you want that review.
+MR-PRESSO, radial MR, Cook's distance and Studentized residuals, the outlier detectors of the instrument review on Results, are not in the set; tick them when you want that review. (MR-Lasso is an estimation method, not an outlier detector.)
 
 Each rests on a different assumption about pleiotropy. Add others as needed. **Customise** on a card changes its settings; the
 settings are written into the script and the report.
@@ -201,8 +203,9 @@ page; see [below](#analyses-that-need-full-summary-statistics).
 ### 5. Run
 
 Run analysis. Each pair is saved as soon as it finishes, so a closed laptop never loses finished work, and a resumed run gives the
-same numbers as an uninterrupted one. Each method runs on its own: if one fails, the others still finish, and the activity log says
-which failed and why.
+same numbers as an uninterrupted one. Each method runs on its own: if one fails, the others still finish, and the activity log marks
+it with a cross and says why and what to do (for example GRAPPLE needs 8 or more variants). The time left is estimated from how long
+each method takes on this computer, learned from earlier runs, and is corrected as each method finishes.
 
 The run works in the background, as do the reanalyses on the Results screen (leaving variants out, outliers, ties), mediation,
 bidirectional MR-cML, LD score regression and the publication package. While it runs you can open Studies, look at other studies and

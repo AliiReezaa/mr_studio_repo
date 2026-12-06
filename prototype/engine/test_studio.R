@@ -503,7 +503,7 @@ expect("opengwas exposure: a dataset with no clumping panel (mixed ancestry) nee
 
 ro <- ogw_get_outcome("sim-out-1", rx$trait, tok_ok)
 oc <- Filter(function(x) x[[1]] == "outcome", mock$calls)[[1]]
-expect("opengwas outcome: only the 15 instruments are looked up, with proxies at r2 0.8 and the MAF limit 0.3", oc[[3]] == 15L && isTRUE(oc[[4]]) && oc[[5]] == 0.8 && oc[[6]] == 0.3)
+expect("opengwas outcome: only the 15 instruments are looked up, with proxies at r2 0.8 and the MAF limit 0.42 (Round 113)", oc[[3]] == 15L && isTRUE(oc[[4]]) && oc[[5]] == 0.8 && oc[[6]] == 0.42)
 expect("opengwas outcome: 14 of 15 found (12 direct, 2 through proxies), 1 lost, and the recipe and warnings say so", ro$lookup$found == 14L && ro$lookup$direct == 12L && ro$lookup$by_proxy == 2L && ro$lookup$missing == 1L && any(grepl("1 of 15 instruments are not in this outcome", unlist(ro$warnings))) && any(grepl("replaced by a proxy", unlist(ro$warnings))))
 expect("opengwas outcome: binary outcome, usable as outcome only, tied to its exposure", ro$facts$kind == "binary" && isTRUE(ro$usable_as_outcome) && !isTRUE(ro$usable_as_exposure) && identical(ro$source$for_exposure, rx$trait))
 od <- library_dataset(ro$trait)$data
@@ -1104,7 +1104,7 @@ expect("Round 42: radial detectors test each variant at 0.05 divided by the numb
 sg42 <- outlier_signals(p42)
 expect("Round 42: planted outliers give a heterogeneity signal; a detector not run gives no signal", isTRUE(sg42$q) && "q" %in% outlier_triggered(sg42) && is.na(sg42$presso))
 s42 <- outlier_sets(p42)
-expect("Round 42: one set per detector that ran, plus the consensus set", setequal(attr(s42, "detectors_run"), c("radial", "radegger", "lasso")) && "consensus" %in% s42$set)
+expect("Round 42: one set per detector that ran, plus the consensus set", setequal(attr(s42, "detectors_run"), c("radial", "radegger")) && "consensus" %in% s42$set)
 expect("Round 42: the radial IVW set holds the three planted outliers", all(out42 %in% s42$ids[[which(s42$set == "radial")]]))
 expect("Round 42: the cap (20%) and floor (5) decide eligibility", all(s42$eligible == (s42$n_removed > 0 & s42$n_removed <= 8 & 40 - s42$n_removed >= 5)))
 pays42 <- list(); k42 <- 1L
@@ -1116,7 +1116,7 @@ expect("Round 42: the rule picks a set that clears the Q signal (step 2) and nev
        se42$step == 2L && sc42$q_p[sc42$set == se42$set] >= 0.05 && identical(outlier_select(transform(sc42, ivw = -ivw, egger = 99, wm = NA), "q"), se42))
 rel42 <- outlier_write(h42$dir, r42$pair_folder, p42, s42, sc42, se42)
 fl42 <- utils::read.csv(file.path(h42$dir, rel42, "01_flagged", "outliers_flagged.csv")); cm42 <- utils::read.csv(file.path(h42$dir, rel42, "03_tables", "outlier_comparison.csv"))
-expect("Round 42: flag ledger has one row per instrument with each detector's flag and the removal decision", nrow(fl42) == 40L && all(c("flagged_radial", "flagged_lasso", "n_detectors", "removed_in_selected_set") %in% names(fl42)) && all(fl42$removed_in_selected_set[fl42$variant_id %in% out42] == "yes"))
+expect("Round 42: flag ledger has one row per instrument with each detector's flag and the removal decision", nrow(fl42) == 40L && all(c("flagged_radial", "flagged_radegger", "n_detectors", "removed_in_selected_set") %in% names(fl42)) && !("flagged_lasso" %in% names(fl42)) && all(fl42$removed_in_selected_set[fl42$variant_id %in% out42] == "yes"))
 expect("Round 42: comparison table marks the selected set and says the P values are descriptive", sum(cm42$decision == "selected by the rule") == 1L && all(grepl("descriptive only", cm42$note)))
 rec42 <- outlier_record(r42$pair_folder, sg42, outlier_triggered(sg42), sc42, se42, NULL); rec42$chosen <- "all"; outlier_write_choice(h42$dir, rec42)
 cm42b <- utils::read.csv(file.path(h42$dir, rel42, "03_tables", "outlier_comparison.csv")); fl42b <- utils::read.csv(file.path(h42$dir, rel42, "01_flagged", "outliers_flagged.csv"))
@@ -1157,7 +1157,7 @@ expect("Round 43: R25 names MR-RAPS, contamination mixture, MR-Lasso and the out
 
 # ---- Round 44: outlier comparison and agreement figures (FR-98) ----
 ag44 <- outlier_agreement(rec42)
-expect("Round 44: agreement matrix has one column per detector that ran and the planted outliers flagged by radial IVW", !is.null(ag44) && setequal(colnames(ag44$m), c("Radial IVW", "Radial MR-Egger", "MR-Lasso")) && all(ag44$m[intersect(out42, rownames(ag44$m)), "Radial IVW"]))
+expect("Round 44: agreement matrix has one column per detector that ran and the planted outliers flagged by radial IVW", !is.null(ag44) && setequal(colnames(ag44$m), c("Radial IVW", "Radial MR-Egger")) && all(ag44$m[intersect(out42, rownames(ag44$m)), "Radial IVW"]))
 expect("Round 44: the removed column marks exactly the adopted set's variants", setequal(rownames(ag44$m)[ag44$removed], intersect(rownames(ag44$m), unlist(Filter(function(x) identical(x$set, rec42$chosen), rec42$scenarios)[[1]]$ids))))
 f44 <- tempfile(fileext = ".pdf"); ok44 <- tryCatch({ grDevices::pdf(f44, 7, 3); draw_outlier_comparison(rec42, "beta"); draw_outlier_agreement(ag44); grDevices::dev.off(); TRUE }, error = function(e) { try(grDevices::dev.off(), silent = TRUE); FALSE })
 expect("Round 44: both figures draw without error", ok44 && file.size(f44) > 1000)
@@ -1882,7 +1882,7 @@ local({
   file.create(file.path(d, "04_tables", "mode_estimates.csv")); writeLines("05_presso.R", file.path(d, "03_console", "failed_scripts.txt")); live_scripts(d)
   options(mrstudio.say = NULL); msgs <- vapply(said, `[[`, "", "msg")
   expect("Round 80: every method that finished between two looks is reported (three at once, then the next one and a failed one by name)",
-         any(grepl("^Inverse-variance weighted.* finished in .*\\(1 of 5\\)", msgs)) && any(grepl("^Finished: MR-Egger, Weighted median \\(3 of 5\\)", msgs)) && any(grepl("^Weighted mode finished in", msgs)) && any(grepl("MR-PRESSO stopped with an error.*\\(5 of 5\\)", msgs)))
+         any(grepl("^Inverse-variance weighted.* finished in .*\\(1 of 5\\)", msgs)) && any(grepl("^Finished: MR-Egger, Weighted median \\(3 of 5\\)", msgs)) && any(grepl("^Weighted mode finished in", msgs)) && any(grepl("MR-PRESSO did not finish: .*\\(5 of 5\\)", msgs)))
   # every engine action that narrates has its own box on the screen, the engine names the action in every message and marks its end
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   grp <- regmatches(js, regexpr("const LIVE_GROUP = \\{[^}]*\\}", js)); keys <- regmatches(grp, gregexpr("[a-z_]+(?=: ')", grp, perl = TRUE))[[1]]
@@ -2318,8 +2318,8 @@ local({
       "const line = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('\\n', i)); };",
       "global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, methods: ['ivw_mre', 'presso'], pairs: [{ folder: 'P01' }], payloads: { P01: { variants: Array.from({ length: 300 }, () => ({ keep: true })) } } };",
       "eval([line('fp'), line('pEq'), line('fcol'), cst('DETECTORS')].join('\\n').replace(/^const /gm, 'var ').replace(/;\\s*const /g, '; var '));",
-      "var METHODS = [{ id: 'ivw_mre', built: true }, { id: 'presso', built: true }, { id: 'radial', built: true }, { id: 'radegger', built: true }, { id: 'lasso', built: true }]; var minInst = () => null; var pairFact = () => null;",
-      "eval(grab('estPairSecs') + grab('etaParts') + grab('detMissing') + grab('vLive'));",
+      "var METHODS = [{ id: 'ivw_mre', built: true }, { id: 'presso', built: true }, { id: 'radial', built: true }, { id: 'radegger', built: true }, { id: 'lasso', built: true }]; var minInst = () => null; var pairFact = () => null; global.localStorage = { getItem: () => null, setItem: () => 0 };",
+      "eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('estPairSecs') + grab('etaParts') + grab('detMissing') + grab('vLive'));",   # Round 113: the estimate uses each method's learned speed
       "S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 5 of 7: MR-PRESSO', t: 0 }, { msg: 'MR-PRESSO is still running (45 s so far)', t: 1 }, { msg: 'Replay check finished: all 940 numbers identical to the first run. Saved.', t: 2 }] };",
       "const box = vLive('Running the analysis.', '', false, 'run'); S.run = { state: 'done', times: [870] };",
       "const dm = detMissing(1), est = estPairSecs(['ivw_mre', 'presso'], S.pairs[0]);",
@@ -2366,10 +2366,11 @@ if (nzchar(Sys.which("node"))) local({
   writeLines(c(sprintf("const src = require('fs').readFileSync(%s, 'utf8');", deparse(normalizePath("prototype/engine/ui/studio.js"))),
     "const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };",
     "const uni = 'ivw_mre egger wm divw bwmr grip ivw_steiger mrmix wmode_nome smode_nome pwm egger_boot rucker sign pivw maxlik raps mbe robust_ivw cml conmix lasso egger_simex smode mode smed radegger radial presso'.split(' '), mv = 'mvivw mvegger mvmedian mvlasso mvqhet mvcml'.split(' ');",
-    "global.METHODS = uni.map((id) => ({ id })).concat(mv.map((id) => ({ id, mv: true })));",
+    "global.METHODS = uni.map((id) => ({ id })).concat(mv.map((id) => ({ id, mv: true }))); global.localStorage = { getItem: () => null, setItem: () => 0 };",
     "global.S = { facts: [['a','y',78],['a','m1',75],['a','m2',75],['a|m1','y',142],['a|m2','y',117],['a|m1|m2','y',154]].map((f) => ({ ex_id: f[0], out_id: f[1], instruments: f[2], exposures: f[0].split('|') })) };",
     "S.pairs = S.facts.map((f) => ({ ex: f.ex_id.indexOf('|') >= 0 ? f.ex_id.split('|') : f.ex_id, out: f.out_id, mv: f.ex_id.indexOf('|') >= 0 }));",
-    "eval(grab('minInst') + grab('pairFact') + grab('estPairSecs'));",
+    "const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\\r?\\n/) + 1); };",
+    "eval(grab('minInst') + grab('pairFact') + grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('estPairSecs'));",
     "console.log(S.pairs.map((p) => estPairSecs(uni.concat(mv), p)).join(' '));"), js)
   e <- as.numeric(strsplit(system2("node", js, stdout = TRUE), " ")[[1]]); real <- c(348, 358, 333, 165, 125, 259)
   expect("Round 76: test 3 pairs estimated within 20% each and the study within 10% of the real 26.5 min (52 min before)",
@@ -3193,12 +3194,12 @@ const pay = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect' }], dia
 const c = detInfo(pay, 'cook'), s = detInfo(pay, 'studres'), l = detInfo(pay, 'lasso');
 const det = !!c && c.n === 1 && c.ids[0] === 'rs1' && !!s && s.n === 0 && l === null;
 eval(cst('esc') + cst('fx') + cst('fp') + grab('causal') + grab('pairLevel') + grab('methodResults'));
-const p2 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', ci_level: 0.95 }], failed: [{ method: 'lasso', method_name: 'MR-Lasso', msg: '0 (non-NA) cases' }, { method: 'grapple', method_name: 'GRAPPLE', msg: 'sample size must be greater than 7' }],
+const p2 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', ci_level: 0.95 }], failed: [{ method: 'lasso', method_name: 'MR-Lasso', msg: '0 (non-NA) cases', reason: 'its R function (MendelianRandomization::mr_lasso) stopped', remedy: 'With more instruments it usually runs.' }, { method: 'grapple', method_name: 'GRAPPLE', msg: 'sample size must be greater than 7', reason: 'it needs 8 or more variants; this pair has 7', remedy: 'To run it, get more instruments.' }],
   diagnostics: [{ method: 'clr', name: 'clr_interval', value: 1, note: '-1.014 to 1.435' }, { method: 'clr', name: 'clr_ar_interval', value: 1, note: '-1.388 to 1.722' }, { method: 'clr', name: 'clr_k_interval', value: 1, note: '-1.02 to 1.445' },
     { method: 'mrclust', name: 'mrclust_n_clusters', value: 0, note: 'clusters with at least 4 variants of probability >= 0.8; each row' }, { method: 'mrclust', name: 'mrclust_null', value: 7, note: 'rs1;rs2' }, { method: 'mrclust', name: 'mrclust_junk', value: 0, note: '' }, { method: 'mrclust', name: 'mrclust_unassigned', value: 0, note: '' }] };
 const h = methodResults(p2);
 const res = /95% confidence interval for the causal effect: CLR -1.014 to 1.435; Anderson-Rubin -1.388 to 1.722; K test -1.02 to 1.445/.test(h) && /No cluster was found. Null cluster 7, junk cluster 0, unassigned 0 variants. Rule: clusters with at least 4 variants of probability &gt;= 0.8./.test(h) &&
-  /Did not finish/.test(h) && /MR-Lasso: the MendelianRandomization mr_lasso function stopped/.test(h) && /GRAPPLE: needs 8 or more variants./.test(h) && methodResults({ estimates: [], diagnostics: [] }) === '';
+  /Did not finish/.test(h) && /MR-Lasso: its R function \(MendelianRandomization::mr_lasso\) stopped\. With more instruments it usually runs\./.test(h) && /GRAPPLE: it needs 8 or more variants; this pair has 7\. To run it, get more instruments\./.test(h) && methodResults({ estimates: [], diagnostics: [] }) === '';
 console.log([keep, det, res].join(' '));)---", f)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
   identical(o, "true true true") })
@@ -3213,4 +3214,90 @@ expect("Round 112: GRAPPLE and MVMR GRAPPLE need 8 or more variants (their norma
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   ADAPTER_GRAPPLE_V11$requires$min_ivs == 8L && ADAPTER_MVGRAPPLE_V11$requires$min_ivs == 8L && identical(ADAPTER_GRAPPLE_V11$adapter_version, "1.1.1") &&
     grepl("built: true, min: 8, speed: 'seconds', short: 'GRAPPLE' }", js, fixed = TRUE) && grepl("built: true, min: 8, speed: 'seconds', short: 'MVMR GRAPPLE'", js, fixed = TRUE) })
+# Round 113: Data screen threshold, proxy allele frequency, two-click button, outlier detectors, sensitivity runs, failed methods, report figures and text, run time
+if (nzchar(Sys.which("node"))) expect("Round 113: the log marks a method that did not finish with a cross, only the pressed sensitivity button shows its run and its result (with the comparison and the failed methods), MR-Lasso is not an outlier detector, and the time estimate learns each method's speed on this computer and follows the running pair", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
+const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
+global.S = { lives: {}, pairs: [], payloads: {}, sens: [] }; global.METHODS = [{ id: 'ivw_mre' }, { id: 'presso' }, { id: 'egger' }]; global.minInst = () => null; global.pairFact = () => null;
+const store = {}; global.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
+eval(cst('esc') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox'));
+// 1 the log marks a method that did not finish with a cross, on its own line and on the line that started it
+S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 1 of 2: GRAPPLE', t: 0, done: 1000 }, { msg: 'GRAPPLE did not finish: it needs 8 or more variants; this pair has 7 (1 of 2). To run it, get more instruments.', t: 1000, done: 2000 }, { msg: 'Method 2 of 2: MR-Egger', t: 2000, done: 3000 }, { msg: 'MR-Egger finished in 1 s (2 of 2)', t: 3000, done: 4000 }] };
+const h = vLive('x', '', false, 'run'), crosses = (h.match(/\u2717/g) || []).length, checks = (h.match(/\u2713/g) || []).length;
+const log = crosses === 2 && checks === 2;
+// 2 only the pressed button's section shows the run; the result appears there with the comparison pointer and the failed methods
+S.pairs = [{ folder: 'P01' }]; S.rp = 0; S.payloads.P01 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.151, ci_lower: -1.058, ci_upper: 1.36 }] };
+S.payloads.P02 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.2, ci_lower: -0.9, ci_upper: 1.3, n_ivs_used: 7 }], failed: [{ method: 'grapple', method_name: 'GRAPPLE', reason: 'it needs 8 or more variants; this pair has 7' }] };
+S.sensBusy = 'harm1'; S.lives.sens = { open: true, t0: Date.now(), typed: 0, lines: [] };
+const busy = /WORKING/.test(sensBox(['harm1', 'harm2', 'harm3'])) && sensBox(['ties']) === '';
+S.sensBusy = false; S.sensLast = { kind: 'ties', ok: true, folder: 'P02', label: 'Ties: strongest variant kept' };
+const r = sensBox(['ties']), res = /Done: Ties: strongest variant kept\. IVW 0\.200 \(-0\.900 to 1\.300\) with 7 instruments, against 0\.151 \(-1\.058 to 1\.360\) in the primary analysis\./.test(r) && /Comparison table/.test(r) && /Did not finish: GRAPPLE \(it needs 8 or more variants; this pair has 7\)/.test(r) && sensBox(['harm1', 'harm2', 'harm3']) === '';
+// 3 MR-Lasso is not an outlier detector
+const DET = eval(arr('DETECTORS').replace('const DETECTORS = ', '').replace(/;$/, '')), det = !DET.some((d) => d[0] === 'lasso') && DET.some((d) => d[0] === 'cook');
+// 4 the time estimate learns this computer's speed per method and follows the running pair
+eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calSave') + grab('calLearn') + grab('calRate') + grab('methodSecs') + grab('estPairSecs') + grab('runTrack') + grab('runLeft'));
+const p = { ex: 'a', out: 'b' }, before = estPairSecs(['ivw_mre', 'presso'], p);
+calLearn({ folder: 'P09', timing: { k: 30, secs: { presso: 87, ivw_mre: 1 } } }); calLearn({ folder: 'P09', timing: { k: 30, secs: { presso: 87, ivw_mre: 1 } } });
+const after = estPairSecs(['ivw_mre', 'presso'], p), learnt = Math.abs(S._cal.r.presso - 2) < 1e-9 && S._cal.seen.length === 1 && after > before && JSON.parse(store.mrs_method_speed_v1).r.presso === 2;
+S.methods = ['ivw_mre', 'presso']; S.pairs = [p]; S.run = { state: 'running', i: 0, total: 1, times: [], ests: [], t0: Date.now() - 50000 };
+runTrack('Method 2 of 2: MR-PRESSO'); S.run.m1t = Date.now() - 40000; const midRun = runLeft();
+runTrack('Replay check: finished MR-PRESSO (2 of 2)'); const endReplay = runLeft();
+const track = S.run.mk === 2 && S.run.ph === 'replay' && midRun > 0 && endReplay === 0;
+console.log([log, busy, res, det, learnt, track].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
+  identical(o, "true true true true true true") })
+expect("Round 113: the instrument P threshold belongs to the dataset: the import's clumping threshold (5e-8 when missing), an OpenGWAS download's own P, all of a declared instrument set; a threshold given by the caller wins, and none from the screen means none", {
+  lib_pthr(list(facts = list(independent = "clump", clump_p = "5e-6"))) == 5e-6 && lib_pthr(list(facts = list(independent = "clump"))) == 5e-8 && lib_pthr(list(facts = list(independent = "clump", clump_pop = "EUR"))) == 5e-8 &&
+    lib_pthr(list(facts = list(independent = "yes"), source = list(type = "opengwas", params = list(pval = 5e-6)))) == 5e-6 && lib_pthr(list(facts = list(independent = "yes"))) == 1 &&
+    lib_pthr(list(facts = list(independent = "clump", clump_p = 5e-6)), 1e-7) == 1e-7 && is.null(.ui_pthr(NULL)) && is.null(.ui_pthr(NA)) && .ui_pthr("5e-8") == 5e-8 })
+expect("Round 113: the screen no longer has a Data screen threshold or sends 5e-8 of its own; the import asks for the clumping threshold and checks it", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); ic <- paste(readLines(file.path(args_dir, "import_core.R"), warn = FALSE), collapse = "\n")
+  !grepl("f_pthr", js, fixed = TRUE) && !grepl("pthrNum", js, fixed = TRUE) && !grepl("pthr || 5e-8", js, fixed = TRUE) && grepl("id=\"f_cp\"", js, fixed = TRUE) && grepl("I.facts.clump_p = cp;", js, fixed = TRUE) &&
+    !grepl("a$pthr %||% 5e-8", ap, fixed = TRUE) && grepl("pthr = inp$ledger$threshold %||% inp$ledger$mv$threshold %||% pt", ap, fixed = TRUE) && grepl("The instrument P-value threshold must be between 0 and 1", ic, fixed = TRUE) })
+expect("Round 113: palindromic proxies are accepted below an allele frequency of 0.42 by default, in the download window and the engine", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  formals(ogw_get_outcome)$maf == 0.42 && formals(ogw_check_outcome)$maf == 0.42 && grepl("rsq: '0.8', maf: '0.42'", js, fixed = TRUE) && grepl("'0.42 is the cut-off TwoSampleMR uses", js, fixed = TRUE) })
+expect("Round 113: a redraw asked for while the mouse button is held waits for the release, so a button pressed as a typed field reports its change still gets its click", {
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  grepl("if (PTR.down && Date.now() - PTR.at < 1500) { PTR.pending = true; return; }", js, fixed = TRUE) && grepl("document.addEventListener('pointerdown', function () { PTR.down = true; PTR.at = Date.now(); }, true);", js, fixed = TRUE) &&
+    grepl("document.addEventListener('pointerup', ptrUp, true);", js, fixed = TRUE) })
+expect("Round 113: MR-Lasso is not an outlier detector in the engine either", !("lasso" %in% names(OUTLIER_DETECTORS)) && !("lasso" %in% names(OUTLIER_FLAG_ROW)) && all(c("cook", "studres") %in% names(OUTLIER_DETECTORS)))
+expect("Round 113: a sensitivity analysis (leave out, ties, harmonisation action, outliers) is kept when at least one method finished, and a run that fails names each method with its reason", {
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  !grepl("Some methods did not finish", ap, fixed = TRUE) && lengths(regmatches(ap, gregexpr("if (length(bad) && length(bad) == length(r$results)) { ev(\"sens_done\"", ap, fixed = TRUE))) == 3L &&
+    grepl("no method finished. \", .failed_text(", ap, fixed = TRUE) && grepl("sprintf(\"did not finish: %s. %s\", f$reason, f$remedy)", ap, fixed = TRUE) })
+expect("Round 113: a failed method gets a plain reason and what to do (8 variants for GRAPPLE, the mr_lasso limit, the F filter, a missing package, any other error)", {
+  a <- method_failure_text("grapple", "sample size must be greater than 7", 7L); b <- method_failure_text("lasso", "0 (non-NA) cases"); cc <- method_failure_text("egger", "Too few variants remain after the F filter (3 needed). Lower the minimum F.", 2L)
+  d <- method_failure_text("x", "there is no package called 'foo'"); e <- method_failure_text("x", "boom")
+  identical(a$reason, "it needs 8 or more variants; this pair has 7") && grepl("less strict P-value threshold", a$remedy, fixed = TRUE) && grepl("mr_lasso", b$reason, fixed = TRUE) &&
+    identical(cc$reason, "it needs 3 or more variants; this pair has 2") && grepl("minimum F", cc$remedy, fixed = TRUE) && grepl("Install MR Studio again", d$remedy, fixed = TRUE) && identical(e$reason, "it stopped with an error: boom") })
+expect("Round 113: the run script writes each failure message at once (so the live log can give the reason), and the reason is read from it before the console exists", {
+  ms <- emit_master_script(c("01_bad.R", "02_ok.R")); pd <- file.path(tempfile(), "P01"); dir.create(file.path(pd, "03_console"), recursive = TRUE); dir.create(file.path(pd, "01_data"))
+  writeLines("13_grapple.R\tsample size must be greater than 7", file.path(pd, "03_console", "failed_messages.txt")); utils::write.csv(data.frame(variant_id = paste0("rs", 1:7), mr_keep = TRUE), file.path(pd, "01_data", "analysis_data_grapple.csv"), row.names = FALSE)
+  fi <- .fail_info(pd, "grapple"); unlink(dirname(pd), recursive = TRUE)
+  grepl("failed_messages.txt", ms, fixed = TRUE) && grepl("c(\"failed_scripts.txt\", \"failed_messages.txt\")", ms, fixed = TRUE) && identical(fi$msg, "sample size must be greater than 7") && identical(fi$reason, "it needs 8 or more variants; this pair has 7") })
+expect("Round 113: each method's time on this computer is measured once after the run (a later touch of a file changes nothing) for the time estimate; a method after a failed one has none", {
+  pd <- file.path(tempfile(), "P01"); for (d in c("02_scripts", "04_tables", "01_data")) dir.create(file.path(pd, d), recursive = TRUE)
+  for (f in c("00_run_all.R", "01_ivw_mre.R", "02_grapple.R", "03_presso.R")) writeLines("x", file.path(pd, "02_scripts", f))
+  utils::write.csv(data.frame(variant_id = paste0("rs", 1:9), mr_keep = c(rep(TRUE, 8), FALSE)), file.path(pd, "01_data", "analysis_data_ivw_mre.csv"), row.names = FALSE)
+  for (m in c("ivw_mre", "presso")) writeLines("x", file.path(pd, "04_tables", paste0(m, "_estimates.csv")))
+  t0 <- as.POSIXct("2026-12-06 10:00:00"); Sys.setFileTime(file.path(pd, "02_scripts", "00_run_all.R"), t0); Sys.setFileTime(file.path(pd, "04_tables", "ivw_mre_estimates.csv"), t0 + 2); Sys.setFileTime(file.path(pd, "04_tables", "presso_estimates.csv"), t0 + 90)
+  .pair_timing_save(pd); tm <- .pair_timing(pd); Sys.setFileTime(file.path(pd, "04_tables", "ivw_mre_estimates.csv"), t0 + 60); tm2 <- .pair_timing(pd); unlink(dirname(pd), recursive = TRUE)
+  tm$k == 8L && identical(tm$secs$ivw_mre, 2) && is.null(tm$secs$presso) && is.null(tm$secs$grapple) && identical(tm2, tm) })
+expect("Round 113: the forest axis follows the bulk of the intervals, cuts the very wide ones with an arrow (named in the caption), and leaves room for the longest name", {
+  e <- data.frame(estimate = c(0.15, -0.6, -1.3, 0.1, 0.16, 0.08, -0.53, 0.09), ci_lower = c(-1.06, -7.7, -11.5, -1.2, -1.09, -1.2, -2.05, -1.69), ci_upper = c(1.36, 6.5, 8.9, 1.4, 1.41, 1.36, 0.99, 1.88), ratio = FALSE); ax <- .forest_axis(e)
+  ce <- data.frame(method = c("ivw_mre", "egger", "egger_simex", "wm", "maxlik", "cml", "pwm", "smed"), estimate = e$estimate, ci_lower = e$ci_lower, ci_upper = e$ci_upper)
+  b <- paste(deparse(.draw_forest), collapse = " ")
+  all(ax$cut_lo == (seq_len(8) %in% 2:3)) && all(ax$cut_hi == (seq_len(8) %in% 2:3)) && ax$lim[1] <= -2.05 && ax$lim[2] >= 1.88 && grepl("MR-Egger", .forest_cut_txt(ce), fixed = TRUE) &&
+    identical(.forest_cut_txt(ce[c(1, 4:8), ]), "") && grepl("graphics::par(\"csi\") * (graphics::par(\"mgp\")[2] + 1)", b, fixed = TRUE) && grepl("graphics::arrows(", b, fixed = TRUE) })
+expect("Round 113: the scatter legend moves below the plot when there are more than 4 lines, the leave-one-out plot uses odds ratios on an odds-ratio axis, and the redrawn figures have readable text", {
+  b <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"); k <- b
+  .scatter_legend_mm(4) == 0 && .scatter_legend_mm(29) > 0 && .scatter_legend_nc(29) == 3L && grepl("if (ratio) {", b, fixed = TRUE) && grepl("log = if (ratio) \"x\" else \"\"", b, fixed = TRUE) && grepl("max(9, 11 * f * .KN_TXT)", k, fixed = TRUE) })
+expect("Round 113: a method without a P value says so (not P = NA), ConMix's interval reaching its estimate is flagged, and failed methods are not described as computed", {
+  r <- list(estimate = -0.506, ci_lower = -2.46, ci_upper = 2.66, ci_level = 0.95, p = NA_real_, p_resolution = NA_real_); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  ce <- data.frame(method = "conmix", estimate = 0.084, ci_lower = 0.084, ci_upper = 4.19); pay <- list(diagnostics = list(list(method = "conmix", name = "conmix_grid_step", value = 0.01)))
+  grepl("; no P value)", .ci_phrase(r, "beta"), fixed = TRUE) && grepl("ConMix", .conmix_note(ce, pay), fixed = TRUE) && identical(.conmix_note(transform(ce, ci_lower = -2), pay), "") &&
+    grepl("used <- setdiff(used, Reduce(intersect, fid))", rc, fixed = TRUE) && grepl("did not finish and %s not part of the results", rc, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

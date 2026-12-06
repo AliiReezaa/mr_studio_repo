@@ -407,7 +407,7 @@ ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = 
   list(o = o, std = std, w = w, found = found, n_prox = n_prox, missing = missing, why = why)
 }
 #' The same variants looked up in an outcome. Variants the outcome lacks are replaced by proxies (r² at least `rsq`) when asked.
-ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.3, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
+ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.42, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
   a <- .ogw_outcome_args(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend); ex <- a$ex; snps <- a$snps; extra <- a$extra; meta <- a$meta; params <- a$params
   # Short exposure tag (Round 25): the dataset ID, plus " live clump" or " clumped here" for those copies, or the first characters of
   # a name the user gave, so two copies of one exposure get different outcome names; names are cut at 60 characters.
@@ -437,7 +437,7 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   .ogw_write(nm, std, rec, root)
 }
 #' Round 111: how many of the exposure's instruments this outcome has (directly or through a proxy), before anything is saved.
-ogw_check_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.3, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
+ogw_check_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, maf = 0.42, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
   a <- .ogw_outcome_args(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend)
   b <- .ogw_prev_take("outcome", id, a$params) %||% .ogw_outcome_build(id, exposure_name, jwt, a, proxies, rsq, maf, backend)
   .ogw_prev_put("outcome", id, a$params, b)

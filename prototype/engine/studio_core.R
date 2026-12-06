@@ -227,6 +227,19 @@ demo_input <- function(exp_id, out_id) {
 #' variants are aligned by allele frequency or dropped; action 1, keeping them, when both files are declared forward strand). Every instrument that is lost on the way is counted in the `ledger`.
 #' Round 28: `ties` = "strongest" builds the tie sensitivity analysis instead: in every region where equal P values decided the lead
 #' variant, the variant with the larger |beta/SE| is used. The ledger's `ties` entry says how many regions that changes.
+#' Round 113: the instrument P threshold belongs to the dataset, not to the Data screen. An OpenGWAS download keeps the P of its
+#' download, a full GWAS clumped on this computer the P set at import (facts$clump_p, 5e-8 when the dataset predates it), and a file
+#' declared to hold independent instruments is used as it is (P < 1). A threshold given by the caller (a saved pair, a test) wins.
+lib_pthr <- function(recipe, pthr = NULL) {
+  v <- suppressWarnings(as.numeric(unlist(pthr))); if (length(v) == 1L && is.finite(v) && v > 0) return(v)
+  num <- function(x) { x <- suppressWarnings(as.numeric(unlist(x))); if (length(x) == 1L && is.finite(x) && x > 0 && x <= 1) x else NULL }
+  f <- recipe$facts %||% list()
+  if (identical(f$independent, "clump")) return(num(f[["clump_p"]]) %||% 5e-8)   # exact name: f$clump_p would match clump_pop
+  if (identical(recipe$source$type, "opengwas")) return(num(recipe$source$params$pval) %||% 1)
+  1
+}
+#' The threshold the screen sent: NULL when it sent none, so lib_pthr() uses the dataset's own.
+.ui_pthr <- function(x) { v <- suppressWarnings(as.numeric(unlist(x))); if (length(v) == 1L && is.finite(v) && v > 0) v else NULL }
 library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = MAF_MIN, action = NULL) {   # Round 109: action, the harmonisation action 1, 2 or 3 chosen by the analyst (NULL: 1 for forward-strand files, else 2)
   ties <- match.arg(ties)
   ex <- library_dataset(sub("^lib:", "", exp_id), root); ou <- library_dataset(sub("^lib:", "", out_id), root)
@@ -238,7 +251,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   if (!identical(kx$kind, ky$kind)) stop("One dataset identifies variants by rsID and the other only by chromosome and position, so they cannot be matched. Import both with the same kind of ID.")
   X <- ex$data; X$key <- kx$key; Y <- ou$data; Y$key <- ky$key
   if (!("p" %in% names(X))) X$p <- 2 * stats::pnorm(-abs(X$beta / X$se))
-  led <- list(candidates = nrow(X))
+  led <- list(candidates = nrow(X)); pthr <- lib_pthr(ex$recipe, pthr)   # Round 113
   X <- X[is.finite(X$p) & X$p < pthr, , drop = FALSE]; led$instruments <- nrow(X)
   sel <- NULL
   if (identical(ex$recipe$facts$independent, "clump")) {   # Round 19: clump the candidates on this computer (PLINK + 1000 Genomes)
@@ -291,7 +304,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
       stop("\"", ou$recipe$trait, "\" was downloaded before MR Studio looked up the tie alternatives. Download the outcome again (under another name) to run the tie sensitivity analysis.")
     led$tie_order <- "strongest"
   }
-  if (nrow(X) < 2L) stop("Fewer than 2 variants in \"", ex$recipe$trait, "\" reach P < ", format(pthr, scientific = TRUE), ". At least 2 instruments are needed.")
+  if (nrow(X) < 2L) stop(if (pthr >= 1) paste0("\"", ex$recipe$trait, "\" holds fewer than 2 usable variants. At least 2 instruments are needed.") else paste0("Fewer than 2 variants in \"", ex$recipe$trait, "\" reach P < ", format(pthr, scientific = TRUE), ". At least 2 instruments are needed."))
   Y <- Y[Y$key %in% X$key, , drop = FALSE]; led$in_outcome <- nrow(Y); led$missing_in_outcome <- led$instruments - nrow(Y); led$by_proxy <- if ("proxy_snp" %in% names(Y)) sum(!is.na(Y$proxy_snp) & nzchar(Y$proxy_snp)) else 0L
   if (nrow(Y) < 2L) stop("Fewer than 2 instruments were found in \"", ou$recipe$trait, "\".")
   fmt <- function(D, type) {
@@ -465,6 +478,7 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
   if (is.null(idx)) idx <- studio_pair_index(h$dir, exposure_label, outcome_label)
   r <- run_script_task(h$con, h$dir, idx, exposure_label, outcome_label, spec)
   r$pair_folder <- basename(r$pair_dir); r$left_out <- rm_$left_out
+  if (!isTRUE(r$reused)) tryCatch(.pair_timing_save(r$pair_dir, h$dir), error = function(e) NULL)   # Round 113: the method times, recorded once after the run
   r
 }
 
@@ -690,6 +704,31 @@ p_resolution_mark <- function(est, dg) {
   }
   est
 }
+#' Round 113: why a method stopped, in plain words, and what the analyst can do about it. msg: the error message of its script;
+#' n: the number of variants it was given. Used by the Run log, the pair's results, Results and the sensitivity analyses.
+method_failure_text <- function(method, msg = "", n = NA_integer_) {
+  msg <- trimws(paste(msg %||% "", collapse = " ")); has <- function(x) grepl(x, msg, fixed = TRUE)
+  nn <- if (length(n) == 1L && is.finite(n)) sprintf("; this pair has %d", as.integer(n)) else ""
+  more <- "get more instruments (a less strict P-value threshold when you download or import the exposure)"
+  if (has("sample size must be greater than 7")) return(list(reason = paste0("it needs 8 or more variants", nn), remedy = paste0("To run it, ", more, ". The other methods are not affected.")))
+  k <- regmatches(msg, regexec("Too few variants remain after the F filter \\(([0-9]+) needed\\)", msg))[[1]]
+  if (length(k) == 2L) return(list(reason = paste0("it needs ", k[2], " or more variants", nn), remedy = paste0("If you set a minimum F on the Methods screen, lower it; otherwise ", more, ".")))
+  if (identical(method, "lasso") && has("(non-NA) cases")) return(list(reason = "its R function (MendelianRandomization::mr_lasso) stopped because, for one of the penalty values it tries, no variant was left to fit, which happens with few variants",
+    remedy = paste0("With more instruments it usually runs, so ", more, ". The other robust methods are not affected.")))
+  if (grepl("there is no package called|is not installed", msg)) return(list(reason = paste0("an R package it needs is missing (", msg, ")"), remedy = "Install MR Studio again; the installer brings every package it needs."))
+  list(reason = paste0("it stopped with an error: ", if (nzchar(msg)) msg else "no message was written"), remedy = "The other methods are not affected. The full message is in 03_console/run_all_console.txt of the pair folder.")
+}
+#' The error message, variant count, reason and remedy of method m in pair folder pd (con: the console lines, read when NULL).
+.fail_info <- function(pd, m, con = NULL) {
+  if (is.null(con)) { cf <- file.path(pd, "03_console", "run_all_console.txt"); con <- if (file.exists(cf)) readLines(cf, warn = FALSE) else character() }
+  own <- grep(paste0("FAILED [0-9]+_", m, "\\.R: "), con, value = TRUE)
+  msg <- if (length(own)) trimws(sub(paste0("^.*FAILED [0-9]+_", m, "\\.R: "), "", own[1])) else ""
+  fm <- file.path(pd, "03_console", "failed_messages.txt")   # Round 113: written by the run script at once, so the live log can give the reason
+  if (!nzchar(msg) && file.exists(fm)) { l <- grep(paste0("^[0-9]+_", m, "\\.R\t"), readLines(fm, warn = FALSE), value = TRUE); if (length(l)) msg <- trimws(sub("^[^\t]*\t", "", l[1])) }
+  df <- file.path(pd, "01_data", paste0("analysis_data_", m, ".csv")); n <- NA_integer_
+  if (file.exists(df)) n <- tryCatch({ d <- utils::read.csv(df, stringsAsFactors = FALSE); if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)
+  c(list(msg = msg), method_failure_text(m, msg, n))
+}
 #' Round 112: the methods of a pair whose script stopped with an error, with the error message. Read from the pair folder, so they are
 #' still named after the study is opened again or the saved results are reused (until now only the Run log named them).
 .pair_failed <- function(study, pair_folder) {
@@ -698,10 +737,32 @@ p_resolution_mark <- function(est, dg) {
   sc <- trimws(readLines(ff, warn = FALSE)); sc <- sc[nzchar(sc)]
   cf <- file.path(pd, "03_console", "run_all_console.txt"); con <- if (file.exists(cf)) readLines(cf, warn = FALSE) else character()
   lapply(sc, function(s) {
-    m <- sub("^[0-9]+_", "", sub("\\.R$", "", s)); key <- paste0("FAILED ", s, ": "); own <- grep(key, con, fixed = TRUE, value = TRUE)
-    msg <- if (length(own)) substring(own[1], regexpr(key, own[1], fixed = TRUE) + nchar(key)) else ""
-    list(method = m, method_name = tryCatch(method_label(study, pair_folder, m), error = function(e) m), msg = trimws(msg))
+    m <- sub("^[0-9]+_", "", sub("\\.R$", "", s))
+    c(list(method = m, method_name = tryCatch(method_label(study, pair_folder, m), error = function(e) m)), .fail_info(pd, m, con))
   })
+}
+#' One sentence per failed method: "GRAPPLE did not finish: <reason>. <remedy>"
+.failed_text <- function(fl) paste(vapply(fl, function(f) sprintf("%s did not finish: %s. %s", f$method_name %||% f$method, f$reason, f$remedy), ""), collapse = " ")
+#' Round 113: how long each method of a pair took on this computer, measured from the times its result files were written (the
+#' scripts run one after another, so a method's time is the gap after the previous one; the first counts from the run script; a
+#' method after one that failed has none). Measured once, right after the run, and kept in 03_console/method_times.csv, so the
+#' results do not change when a file is touched later. k: the variants used. The screen learns this computer's speed from these.
+.pair_timing_save <- function(pd, study = NULL) {
+  sc <- setdiff(sort(list.files(file.path(pd, "02_scripts"), pattern = "^[0-9]+_.*\\.R$")), "00_run_all.R"); if (!length(sc)) return(invisible(NULL))
+  ids <- sub("^[0-9]+_(.*)\\.R$", "\\1", sc); t0 <- as.numeric(file.info(file.path(pd, "02_scripts", "00_run_all.R"))$mtime)
+  ft <- as.numeric(file.info(file.path(pd, "04_tables", paste0(ids, "_estimates.csv")))$mtime); secs <- ft - c(t0, ft[-length(ft)])
+  secs[!is.finite(secs) | secs < 0 | secs > 86400] <- NA_real_
+  df <- Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv"))[1]; k <- NA_integer_
+  if (!is.na(df)) k <- tryCatch({ d <- utils::read.csv(df, stringsAsFactors = FALSE); if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)
+  dir.create(file.path(pd, "03_console"), showWarnings = FALSE)
+  utils::write.csv(data.frame(method = ids, secs = round(secs, 2), k = k), file.path(pd, "03_console", "method_times.csv"), row.names = FALSE)
+  if (!is.null(study)) manifest_register(study, file.path("03_pairs", basename(pd), "03_console", "method_times.csv"), role = "method_times")
+  invisible(NULL)
+}
+.pair_timing <- function(pd) {
+  f <- file.path(pd, "03_console", "method_times.csv"); if (!file.exists(f)) return(NULL)
+  d <- utils::read.csv(f, stringsAsFactors = FALSE); d <- d[is.finite(d$secs), , drop = FALSE]; if (!nrow(d)) return(NULL)
+  list(k = suppressWarnings(as.integer(d$k[1])), secs = as.list(stats::setNames(as.numeric(d$secs), d$method)))
 }
 .pair_payload_build <- function(study, pair_folder) {
   pd <- file.path(study, "03_pairs", pair_folder)
@@ -719,6 +780,7 @@ p_resolution_mark <- function(est, dg) {
   out <- list(folder = pair_folder, estimates = unname(unlist(est, recursive = FALSE)), diagnostics = unname(unlist(dg, recursive = FALSE)), variants = vars, settings = pair_settings(study, pair_folder),
        replay = pair_replay(study, pair_folder))
   out$failed <- .pair_failed(study, pair_folder)   # Round 112
+  out$timing <- tryCatch(.pair_timing(file.path(study, "03_pairs", pair_folder)), error = function(e) NULL)   # Round 113: for the run time estimate
   if (exists("feasibility_results")) out$advice <- feasibility_results(out)   # rules that need results (R25 to R27)
   out
 }

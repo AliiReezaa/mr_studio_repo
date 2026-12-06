@@ -94,11 +94,11 @@ emit_master_script <- function(method_files) {
     "# Each method runs on its own: if one stops with an error, the error is shown and the others still run.",
     "if (!dir.exists(\"01_data\") || !dir.exists(\"02_scripts\"))",
     "  stop(\"Wrong working directory. To check these results in R, open VERIFY_IN_R.R in the pair folder and click Source.\")",
-    "dir.create(\"03_console\", showWarnings = FALSE); unlink(file.path(\"03_console\", \"failed_scripts.txt\"))",
+    "dir.create(\"03_console\", showWarnings = FALSE); unlink(file.path(\"03_console\", c(\"failed_scripts.txt\", \"failed_messages.txt\")))",
     unlist(lapply(method_files, function(f) { q <- encodeString(f, quote = "\""); c(
       sprintf("cat(\"\\n=== %s ===\\n\")", f),
       sprintf("tryCatch(source(file.path(\"02_scripts\", %s), echo = FALSE, print.eval = FALSE),", q),
-      sprintf("  error = function(e) { message(\"FAILED %s: \", conditionMessage(e)); cat(%s, \"\\n\", sep = \"\", file = file.path(\"03_console\", \"failed_scripts.txt\"), append = TRUE) })", f, q)) })),
+      sprintf("  error = function(e) { message(\"FAILED %s: \", conditionMessage(e)); cat(%s, \"\\n\", sep = \"\", file = file.path(\"03_console\", \"failed_scripts.txt\"), append = TRUE); cat(%s, \"\\t\", gsub(\"[\\r\\n\\t]+\", \" \", conditionMessage(e)), \"\\n\", sep = \"\", file = file.path(\"03_console\", \"failed_messages.txt\"), append = TRUE) })", f, q, q)) })),
     "if (file.exists(file.path(\"03_console\", \"failed_scripts.txt\")))",
     "  stop(\"These method scripts stopped with an error (the others finished): \", paste(readLines(file.path(\"03_console\", \"failed_scripts.txt\")), collapse = \", \"), call. = FALSE)",
     ""), collapse = "\n"))

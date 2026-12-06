@@ -5,8 +5,8 @@
 # statistical step lives here beyond arithmetic on the packages' own results (Q minus df, I squared, excess reduction).
 # The primary analysis is never changed: the selected set drives a labelled, data-driven sensitivity analysis (FR-100).
 
-OUTLIER_DETECTORS <- c(presso = "MR-PRESSO", radial = "Radial IVW", radegger = "Radial MR-Egger", lasso = "MR-Lasso", cook = "Cook's distance", studres = "Studentized residuals")   # Round 109: cook, studres
-OUTLIER_FLAG_ROW <- c(presso = "presso_outliers", radial = "radial_outliers", radegger = "radial_outliers", lasso = "lasso_excluded", cook = "cook_outliers", studres = "studres_outliers")
+OUTLIER_DETECTORS <- c(presso = "MR-PRESSO", radial = "Radial IVW", radegger = "Radial MR-Egger", cook = "Cook's distance", studres = "Studentized residuals")   # Round 109: cook, studres
+OUTLIER_FLAG_ROW <- c(presso = "presso_outliers", radial = "radial_outliers", radegger = "radial_outliers", cook = "cook_outliers", studres = "studres_outliers")
 OUTLIER_CAP <- 0.20      # FR-95a; kept by the Round 32 calibration
 OUTLIER_FLOOR <- 5L      # FR-95b
 OUTLIER_TRIGGER <- 0.05  # FR-90; kept by the Round 32 calibration
@@ -263,7 +263,7 @@ draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (r
   op <- graphics::par(mar = c(4.4, 4.9, 0.8, 0.8), mgp = c(3.2, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
   graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), xlab = "Square root of weight (|beta exposure| / SE outcome)", ylab = "Ratio estimate x square root of weight", bty = "l")
   graphics::abline(h = 0, col = "grey75"); graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2)
-  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 0.7, col = "grey35"); graphics::points(xr[f], yr[f], pch = 16, cex = 0.95, col = "#d4874f")
+  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1, col = "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = 1.3, col = "#d4874f")   # Round 113: larger points
   r <- id %in% rm; if (any(r)) graphics::points(xr[r], yr[r], pch = 1, cex = 1.7, lwd = 1.3, col = "#2b3fc7")
   if (is.null(ol)) graphics::legend("bottomright", legend = sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), col = "#2b3fc7", lty = 1, lwd = 2, bty = "n", cex = 0.85) else
   graphics::legend("bottomright", legend = c(sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), "flagged by a detector", "removed in the adopted set"), col = c("#2b3fc7", "#d4874f", "#2b3fc7"),

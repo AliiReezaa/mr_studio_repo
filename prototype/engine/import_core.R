@@ -455,6 +455,8 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
     r2 <- suppressWarnings(as.numeric(facts$clump_r2 %||% 0.001)); kb <- suppressWarnings(as.numeric(facts$clump_kb %||% 10000))
     if (length(r2) != 1L || !is.finite(r2) || r2 <= 0 || r2 >= 1) err <- c(err, "The LD threshold r2 must be between 0 and 1.")
     if (length(kb) != 1L || !is.finite(kb) || kb < 1 || kb > 100000) err <- c(err, "The clumping window must be between 1 and 100,000 kb.")
+    cp <- suppressWarnings(as.numeric(facts[["clump_p"]] %||% 5e-8))   # Round 113 (exact name: facts$clump_p would match clump_pop)
+    if (length(cp) != 1L || !is.finite(cp) || cp <= 0 || cp > 1) err <- c(err, "The instrument P-value threshold must be between 0 and 1, for example 5e-8.")
     if (!(toupper(facts$clump_pop %||% facts$ancestry %||% "") %in% c("EUR", "EAS", "AFR", "AMR", "SAS"))) err <- c(err, "Choose the 1000 Genomes ancestry to clump with (European, East Asian, African, Admixed American or South Asian).")
   }
   bse <- if (all(c("beta", "se") %in% names(d))) !is.na(d$beta) & !is.na(d$se) & d$se > 0 else rep(TRUE, nr)   # Z scores waiting for panel frequencies
