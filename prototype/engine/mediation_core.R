@@ -149,7 +149,8 @@ MEDIATION_LIMITS_TEXT <- "The mediation estimates assume no interaction between 
 mediation_results_text <- function(res, spec) {
   if (is.null(res) || !nrow(res)) return(character())
   log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %.2f (%s CI %.2f to %.2f)", exp(r$estimate), "95%", exp(r$ci_lower), exp(r$ci_upper)) else sprintf("%.3f (%s CI %.3f to %.3f)", r$estimate, "95%", r$ci_lower, r$ci_upper)
-  pc <- function(r) sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper)
+  tt0 <- res[res$quantity == "total", ][1, ]; weak <- isTRUE(tt0$ci_lower <= 0 && tt0$ci_upper >= 0)   # Round 116 (I-29)
+  pc <- function(r) if (weak) "not estimable" else sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper)
   g <- function(m, me, q) res[res$mediator == m & res$method == me & res$quantity == q, , drop = FALSE]
   out <- sprintf("Mediation of the effect of %s on %s. Total effect: %s.", spec$x_label, spec$y_label, f(res[res$quantity == "total", ][1, ]))
   for (m in setdiff(unique(res$mediator), c("(none)", "(all together)"))) {
@@ -160,7 +161,8 @@ mediation_results_text <- function(res, spec) {
   }
   if (any(res$mediator == "(all together)")) out <- c(out, sprintf("All mediators together: direct effect %s; proportion mediated %s (difference in coefficients).", f(g("(all together)", "MVMR", "direct")), pc(g("(all together)", "difference", "proportion mediated"))))
   tt <- res[res$quantity == "total", ][1, ]
-  if (tt$ci_lower <= 0 && tt$ci_upper >= 0) out <- c(out, "The total effect's confidence interval includes no effect, so the proportions mediated should not be interpreted.")
+  if (tt$ci_lower <= 0 && tt$ci_upper >= 0) out <- c(out, "The total effect's confidence interval includes no effect, so a proportion mediated is not estimable.")
+  if (log_or) out <- c(out, "For this binary outcome the total and direct effects are the main results; the indirect effects and proportions mediated are approximate, because odds ratios are not collapsible across paths [Burgess 2017].")   # Round 116 (I-22)
   out
 }
 

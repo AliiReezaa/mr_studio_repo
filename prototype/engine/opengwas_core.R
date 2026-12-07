@@ -145,6 +145,8 @@ ogw_friendly <- function(e) {
   if (grepl("\\b404\\b|not found", m, ignore.case = TRUE)) return("OpenGWAS does not know this dataset ID. Check the ID, or update the catalogue.")
   if (grepl("\\b5[0-9][0-9]\\b|bad gateway|unavailable|server error", m, ignore.case = TRUE))
     return("OpenGWAS is not answering properly at the moment (a server error on their side). Try again later. Imported files and saved studies still work.")
+  if (grepl("timed out|timeout", m, ignore.case = TRUE) && !grepl("resolve host|failed to connect|connection refused", m, ignore.case = TRUE))   # Round 116 (I-17)
+    return("OpenGWAS took too long to answer, so the request was stopped and nothing was saved. Its servers may be busy; proxy searches on a dataset with few variants (a genotyping array) are the slowest. Try again later, choose an imputed copy of the same GWAS, or turn proxies off to see how many instruments are found directly.")
   if (grepl("resolve host|could not resolve|timed out|timeout|failed to connect|connection (refused|reset)|ssl|certificate|curl|network|unreachable|cannot open the connection", m, ignore.case = TRUE))
     return(paste0("Cannot reach OpenGWAS. Check the internet connection (or a firewall or proxy) and try again. Imported files and saved studies still work.", detail))
   paste0("OpenGWAS returned an unexpected answer: ", substr(m, 1, 240))
@@ -203,15 +205,17 @@ ogw_search <- function(cat, query, population = "", min_n = 0, mr_only = TRUE, k
   hay <- tolower(paste(cat$id, cat$trait, cat$author, cat$consortium, cat$note, cat$pmid))
   ok <- rep(TRUE, nrow(cat)); for (w in words) ok <- ok & grepl(w, hay, fixed = TRUE)
   if (nzchar(population %||% "")) { map <- c(OGW_POP_LABELS, stats::setNames(names(OGW_POPS), names(OGW_POPS))); ok <- ok & (unname(map[cat$population]) %in% population) }
-  if (isTRUE(mr_only)) ok <- ok & (cat$mr %in% 1)
+  pre <- ok; if (isTRUE(mr_only)) ok <- ok & (cat$mr %in% 1)
+  hid_mr <- sum(pre & !ok)   # Round 116 (I-15): how many matches the "flagged for MR" filter hides (most have no flag at all, not a "no")
   if (is.finite(min_n) && min_n > 0) ok <- ok & (is.finite(cat$sample_size) & cat$sample_size >= min_n)
   if (kind %in% c("binary", "continuous")) ok <- ok & (ogw_kind(cat$ncase) == kind)
+  exact <- tolower(cat$id) == q; ok <- ok | exact   # an exact dataset ID is always shown, whatever the filters
   r <- cat[ok, , drop = FALSE]; total <- nrow(r)
   if (total) {
     tl <- tolower(r$trait %||% ""); score <- 4 * (r$id == query | tolower(r$id) == q) + 3 * (tl == q) + 2 * startsWith(tl, q)
     r <- r[order(-score, -ifelse(is.finite(r$sample_size), r$sample_size, 0)), , drop = FALSE]
   }
-  list(rows = utils::head(r, limit), total = total)
+  list(rows = utils::head(r, limit), total = total, hidden_mr = hid_mr)
 }
 ogw_search_payload <- function(res) {
   r <- res$rows
@@ -248,6 +252,9 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
 .ogw_write <- function(name, d, rec, root) {
   dest <- file.path(library_dir(root), name)
   p <- study_path_problem(library_dir(root)); if (!is.null(p)) stop(p, call. = FALSE)
+  vc <- values_check(d, identical(rec$facts$kind, "binary"))   # Round 116 (I-21): never save a table whose values cannot be right
+  if (length(vc$block)) stop("OpenGWAS returned values for ", rec$source$id %||% name, " that cannot be right, so nothing was saved. ", paste(vc$block, collapse = " "), " Choose another copy of this GWAS (the same study under another dataset ID) and try again.", call. = FALSE)
+  if (length(vc$review)) rec$warnings <- c(rec$warnings, as.list(vc$review))
   dir.create(dest, recursive = TRUE)
   out <- lib_table_write(d, dest, "standardised")
   rec$original$bytes <- file.size(out); rec$original$sha256 <- sha256_file(out)
@@ -255,6 +262,16 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
   rec
 }
 .ogw_same <- function(a, b) isTRUE(all.equal(unclass(a), unclass(b)))
+#' Round 116 (I-27): an outcome lookup in the Data library with the same content as `params` (all settings equal except the exposure's
+#' name; the exposure checksum must match), or NULL.
+.ogw_find_lookup <- function(id, params, root = studies_root()) {
+  if (is.null(params$exposure_sha256) || !nzchar(params$exposure_sha256 %||% "")) return(NULL)
+  strip <- function(p) { p <- unclass(p); p$exposure <- NULL; p }
+  for (r in tryCatch(library_list(root, hidden = NA), error = function(e) list())) {
+    if (identical(r$source$type, "opengwas") && identical(r$source$role, "outcome") && identical(r$source$id, id) && .ogw_same(strip(r$source$params), strip(params))) return(r)
+  }
+  NULL
+}
 
 #' Independent instruments for an exposure, clumped against the 1000 Genomes reference panel of the chosen ancestry, either on the
 #' OpenGWAS server (where = "server", ieugwasr::tophits with clump = 1) or on this computer (where = "local", Round 22): every variant
@@ -339,7 +356,7 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
               mapping = list(snp = "rsid", chr = "chr", pos = "position", ea = "ea", oa = "nea", eaf = "eaf", beta = "beta", se = "se", p = "p", n = "n"),
               original = list(file = paste0("OpenGWAS:", id)), rows_in_file = nrow(d), rows_kept = nrow(std), warnings = as.list(w), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               usable_as_exposure = TRUE, usable_as_outcome = FALSE, usable_in_runs = TRUE,
-              source = list(type = "opengwas", role = "exposure", id = id, trait = meta$trait, population = meta$population, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
+              source = list(type = "opengwas", role = "exposure", id = id, trait = meta$trait, population = meta$population, sex = meta$sex, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
                             consortium = meta$consortium, author = meta$author, year = meta$year, pmid = meta$pmid, unit = meta$unit, params = params, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
                             packages = .ogw_versions(), note = if (where == "local") "Every variant below the threshold was downloaded without clumping (ieugwasr::tophits, clump = 0) and clumped on this computer with PLINK against the 1000 Genomes reference panel of the chosen population. The Data library table candidates (candidates.parquet) holds the downloaded variants and instrument_selection (instrument_selection.parquet) the status of each." else if (where == "server_live") "Instruments clumped live on the OpenGWAS server (ieugwasr::tophits with force_server = TRUE) against the 1000 Genomes reference panel of the chosen population." else if (ogw_stored_clumps(params)) "Instruments taken from the stored, pre-computed clumps of OpenGWAS (ieugwasr::tophits with the default settings uses preclumped = 1), made against the 1000 Genomes reference panel of the chosen population." else "Instruments clumped on the OpenGWAS server (ieugwasr::tophits) against the 1000 Genomes reference panel of the chosen population."))
   if (!is.null(crec)) rec$clump <- crec
@@ -416,6 +433,9 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   ex_short <- clean_study_name(if (!is.null(suf) && suf %in% c("", " live clump", " clumped here")) paste0(substr(sid, 1L, 18L), suf) else substr(exposure_name, 1L, 22L))   # suf: NULL (user's own name) or a known suffix
   nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (identical(suf, "")) 38L else max(24L, 55L - nchar(ex_short))), " for ", ex_short) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   dest <- file.path(library_dir(root), nm)
+  # Round 116 (I-27): with no name given, an earlier lookup with the same content is reused whatever it is called: the same outcome
+  # dataset, the same exposure instruments (by checksum) and the same proxy settings (it saves minutes of proxy searches on OpenGWAS)
+  if ((is.null(name) || !nzchar(name)) && !dir.exists(dest)) { same <- .ogw_find_lookup(id, params, root); if (!is.null(same)) { same$reused <- TRUE; same$reused_from <- same$trait; return(same) } }
   if (dir.exists(dest)) {
     old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "outcome") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
@@ -431,7 +451,7 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
               original = list(file = paste0("OpenGWAS:", id)), rows_in_file = nrow(o), rows_kept = nrow(std), warnings = as.list(w), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               usable_as_exposure = FALSE, usable_as_outcome = TRUE, usable_in_runs = TRUE,
               lookup = list(requested = length(snps), found = found, direct = found - n_prox, by_proxy = n_prox, missing = length(missing), missing_why = if (!is.null(why)) stats::setNames(as.list(why$why), why$variant_id) else NULL, tie_alternatives = length(extra), tie_alternatives_found = sum(extra %in% std$snp)),
-              source = list(type = "opengwas", role = "outcome", id = id, trait = meta$trait, population = meta$population, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
+              source = list(type = "opengwas", role = "outcome", id = id, trait = meta$trait, population = meta$population, sex = meta$sex, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
                             consortium = meta$consortium, author = meta$author, year = meta$year, pmid = meta$pmid, unit = meta$unit, params = params, for_exposure = exposure_name, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
                             packages = .ogw_versions(), note = "Only the instruments of the exposure named in for_exposure were looked up (TwoSampleMR::extract_outcome_data, with proxies when proxies is true)."))
   .ogw_write(nm, std, rec, root)

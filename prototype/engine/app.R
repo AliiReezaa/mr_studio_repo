@@ -171,6 +171,20 @@ BG_ACTIONS$build_package <- function(h, a, ev) { t <- "build_package"
           ev("package_done", ok = TRUE, folder = r$folder, files = as.list(r$files), notes = as.list(r$notes), simulated = r$simulated, strobe = r$strobe, fonts = .fig_cairo())   # Round 91: whether the figure fonts are embedded
         }
 
+# Round 116 (I-1, I-2): whether both exposures of each pair have complete summary statistics, and what can be downloaded
+mv_overlap_full <- function(pairs) lapply(pairs %||% list(), function(pr) { pr <- unlist(pr)
+  s <- tryCatch(full_gwas_status(pr[1], pr[2]), error = function(e) list(ok = FALSE, why = "instruments"))
+  list(key = .mvo_key(pr[1], pr[2]), ok = isTRUE(s$ok), why = s$why %||% "", need = s$need %||% list()) })
+BG_ACTIONS$validate <- function(h, a, ev) {
+  pairs <- lapply(a$pairs %||% list(), function(p) list(ex = unlist(p$ex), out = unlist(p$out), med = p$med))
+  r <- tryCatch(study_validate(h, pairs), error = function(e) e)
+  if (inherits(r, "error")) { ev("validation", rows = list(), msg = conditionMessage(r)); return() }
+  ev("validation", rows = lapply(seq_len(nrow(r)), function(i) as.list(r[i, , drop = FALSE])), msg = "")
+}
+BG_ACTIONS$mv_corr <- function(h, a, ev) {
+  r <- tryCatch(mv_corr_compute(h, a$a, a$b), error = function(e) e)
+  ev("mv_overlap", ov = mv_overlap_get(h), full = mv_overlap_full(a$pairs), corr_key = .mvo_key(a$a, a$b), msg = if (inherits(r, "error")) conditionMessage(r) else "")
+}
 BG_ACTIONS$ldsc <- function(h, a, ev) { t <- "ldsc"
           req(h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(h$con, "pairs") %||% list()); if (is.null(p)) return()
           res <- if (identical(t, "ldsc_get")) ldsc_pair_read(h, p) else {
@@ -190,6 +204,8 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       if (mvp && !inherits(inp, "error")) inp <- tryCatch({ inp$input <- mv_with_cov(h, a$ex, inp$input); inp }, error = function(e) e)   # Round 55
       if (inherits(inp, "error")) { pair_done(i = a$i, ok = FALSE, msg = conditionMessage(inp)); return() }
       meths <- unlist(a$methods); prm <- run_params(a$params); ci <- prm$ci_level
+      mvids <- if (!is.null(a$med)) { m <- a$med; if (identical(m$role, "direct")) c(m$x, m$m) else if (identical(m$role, "joint")) c(m$x, unlist(m$ms)) else NULL } else if (mvp) unlist(a$ex) else NULL
+      if (length(mvids) > 1) { prm <- tryCatch(mv_corr_params(h, mvids, prm), error = function(e) e); if (inherits(prm, "error")) { pair_done(i = a$i, ok = FALSE, msg = conditionMessage(prm)); return() } }   # Round 116 (I-2)
       sx_auto <- simex_auto(meths, inp$input$data); meths <- sx_auto$methods   # Round 109: MR-Egger with SIMEX added for this pair when its I2GX is below 0.9
       live_reset(); .say(sprintf("Pair %s: %s → %s, %d instruments; preparing the analysis data and writing one R script per method", a$i + 1L, inp$exposure_label, inp$outcome_label, sum(inp$input$data$mr_keep %in% TRUE)), "The scripts and the data are saved in the pair folder, so every result can be rerun in R and checked.")
       # The contract slugs labels to 30 characters, so two different traits can share a folder name. The pair number keeps them apart.
@@ -198,6 +214,7 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       sti <- if (any(c("steiger", "ivw_steiger") %in% meths)) steiger_input(inp, list(x = a$prev$x, y = a$prev$y)) else NULL   # prevalence the analyst entered for a binary trait
       r <- tryCatch(studio_run(h, inp$exposure_label, inp$outcome_label, inp$input, meths, ci, idx = idx, params = prm, steiger_in = sti), error = function(e) e)
       if (inherits(r, "error")) { pair_done(i = a$i, ok = FALSE, msg = conditionMessage(r)); return() }
+      if (!is.null(attr(prm, "mv_r_source"))) tryCatch({ writeLines(attr(prm, "mv_r_source"), file.path(r$pair_dir, "mv_correlation_source.txt")); manifest_register(h$dir, file.path("03_pairs", r$pair_folder, "mv_correlation_source.txt"), role = "mv_correlation_source") }, error = function(e) NULL)
       bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
       # Round 70c: each method runs on its own; the pair fails only when no method finished, otherwise it is saved and the failures are named
       if (length(bad) && length(bad) == length(r$results)) { pair_done(i = a$i, ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }
@@ -386,6 +403,7 @@ mr_server <- function(engine_dir) {
           if (a$key == "studies_root") ev("set_ok", settings = s, root = studies_root())
         },
         speed_save = tryCatch(speed_write(a$r, a$seen), error = function(e) NULL),
+        eaf_fill_panel = { r <- library_fill_eaf_panel(a$trait); ev("eaf_filled", trait = a$trait, filled = r$filled, rows = r$rows, pop = r$pop, note = r$note, items = library_list(), catalogue = catalogue_all()) },   # Round 116 (I-26)
         settings_info = {
           root <- studies_root(); b <- if (dir.exists(root)) folder_size_bytes(root) else 0
           ev("settings_info", info = list(size = fmt_bytes(b))); ogw_ev()
@@ -405,6 +423,13 @@ mr_server <- function(engine_dir) {
           for (it in a$items) overlap_set(rv$h, it$ex, it$out, it$answer, it$pct, it$note %||% "")
           ev("overlap", overlap = overlap_get(rv$h))
         },
+        mv_overlap_save = {   # Round 116 (I-1, I-2): answers per pair of exposures of a multivariable model
+          req(rv$h); for (it in a$items) mv_overlap_set(rv$h, it$a, it$b, it$answer)
+          ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs))
+        },
+        mv_overlap_status = { req(rv$h); ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs)) },
+        mv_corr = bg_go("mv_corr", a),
+        validate = bg_go("validate", a),   # Round 116 (I-23)
         plan_update = { req(rv$h); study_plan_save(rv$h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg))) },
         study_open = {
           close_study()
@@ -598,7 +623,7 @@ mr_server <- function(engine_dir) {
           cat <- ogw_catalogue_read()
           if (is.null(cat)) { ev("ogw_results", q = a$q, total = 0L, rows = list(), nocat = TRUE); return() }
           res <- ogw_search(cat, a$q %||% "", a$pop %||% "", as.numeric(a$min_n %||% 0), !identical(a$mr_only, FALSE), a$kind %||% "any")
-          pl <- ogw_search_payload(res); ev("ogw_results", q = a$q, total = pl$total, rows = pl$rows, nocat = FALSE)
+          pl <- ogw_search_payload(res); ev("ogw_results", q = a$q, total = pl$total, rows = pl$rows, nocat = FALSE, hidden_mr = res$hidden_mr %||% 0L)
         },
         # Round 111: Check instruments, before anything is saved; the download that follows uses the same result
         ogw_check_exposure = {

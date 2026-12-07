@@ -274,9 +274,14 @@ demo_catalogue <- function() {
   if (identical(st, "opengwas_vcf") || identical(f$scope, "genomewide")) return(list(txt = "Complete GWAS: any exposure; genome-wide methods", lvl = "ok"))
   list(txt = "Selected variants only: an exposure's instruments must be among them", lvl = "note")
 }
+#' Round 116 (I-28): the unit of a dataset's effects as its source states it ("year", "SD (kg/m^2)", "log odds"), or "" when unknown.
+dataset_unit <- function(r) { u <- as.character(r$source$unit %||% r$facts$unit %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
+#' "per year", "per SD", or "per unit" when the unit is not known.
+unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u)) return("per unit"); if (grepl("^SD\\b|standard deviation", u, ignore.case = TRUE)) return("per SD")
+  if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
 library_catalogue <- function(root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list())
-  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = if (!is.null(r$facts$n) && nzchar(as.character(r$facts$n))) format(as.numeric(r$facts$n), big.mark = ",") else "unknown", anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)))   # Round 89: what the dataset is ready for
+  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = if (!is.null(r$facts$n) && nzchar(as.character(r$facts$n))) format(as.numeric(r$facts$n), big.mark = ",") else "unknown", anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
   list(exposures = lapply(Filter(function(r) isTRUE(r$usable_as_exposure), recs), mk, role = "exposure"),
        outcomes = lapply(Filter(function(r) isTRUE(r$usable_as_outcome), recs), mk, role = "outcome"))
 }
@@ -354,7 +359,9 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   if (!isTRUE(ex$recipe$usable_as_exposure)) stop("\"", ex$recipe$trait, "\" is neither marked as a set of independent instruments nor set to be clumped on this computer, so it cannot be an exposure. Import it again and answer the question about independent variants. Import a file that holds only clumped, genome-wide significant variants and answer \"Yes\" to the question about independent variants.")
   if (!isTRUE(ou$recipe$usable_as_outcome)) stop("\"", ou$recipe$trait, "\" was imported as an exposure only.")
   fe <- ou$recipe$source$for_exposure
-  if (!is.null(fe) && !identical(fe, ex$recipe$trait)) stop("\"", ou$recipe$trait, "\" was downloaded only for the instruments of \"", fe, "\", so it cannot be paired with \"", ex$recipe$trait, "\". Download this outcome again for the exposure you want (Data library).")
+  # Round 116 (I-27): an outcome looked up for another copy of the same instruments (same checksum) pairs with this exposure too
+  same_inst <- nzchar(ou$recipe$source$params$exposure_sha256 %||% "") && identical(ou$recipe$source$params$exposure_sha256, ex$recipe$original$sha256)
+  if (!is.null(fe) && !identical(fe, ex$recipe$trait) && !same_inst) stop("\"", ou$recipe$trait, "\" was downloaded only for the instruments of \"", fe, "\", so it cannot be paired with \"", ex$recipe$trait, "\". Download this outcome again for the exposure you want (Data library).")
   kx <- .vkey(ex$data); ky <- .vkey(ou$data)
   if (!identical(kx$kind, ky$kind)) stop("One dataset identifies variants by rsID and the other only by chromosome and position, so they cannot be matched. Import both with the same kind of ID.")
   X <- ex$data; X$key <- kx$key; Y <- ou$data; Y$key <- ky$key
@@ -440,6 +447,13 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   led$dropped_mismatch <- sum(d$harmonise_action == "dropped_allele_mismatch"); led$kept <- sum(d$mr_keep); led$threshold <- pthr; led$id_kind <- kx$kind
   led$strand <- if (fwd) "forward" else "unknown"; led$harmonise_action <- act_used; led$action_chosen <- !is.null(action)
   led$kept_palindromic <- sum(H$palindromic[match(d$variant_id, H$SNP)] %in% TRUE & d$mr_keep)
+  # Round 116 (I-26): why each palindromic variant was dropped. Without an allele frequency in the exposure (or the outcome) the strand cannot
+  # be told, so every palindromic variant goes; with both, only those whose frequency is too close to 50% (TwoSampleMR: MAF above 0.42).
+  dp <- d$variant_id[d$harmonise_action == "dropped_palindromic"]
+  if (length(dp)) { ex_f <- if ("eaf" %in% names(X)) X$eaf[match(dp, X$key)] else rep(NA_real_, length(dp)); ou_f <- if ("eaf" %in% names(Y)) Y$eaf[match(dp, Y$key)] else rep(NA_real_, length(dp))
+    led$pal_no_eaf_x <- sum(!is.finite(ex_f)); led$pal_no_eaf_y <- sum(is.finite(ex_f) & !is.finite(ou_f)); led$pal_maf <- sum(is.finite(ex_f) & is.finite(ou_f)) }
+  else { led$pal_no_eaf_x <- 0L; led$pal_no_eaf_y <- 0L; led$pal_maf <- 0L }
+  led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel"))
   # Round 109: minimum minor allele frequency (MAF = min(EAF, 1 - EAF)), from the exposure EAF, else the outcome EAF; a variant with neither is kept
   # and counted as not checked. Rare variants give unstable associations and are poorly tagged by the reference panel.
   mf <- maf_filter(d, maf_min); d <- mf$d; led$maf <- mf$led; led$kept <- sum(d$mr_keep)
@@ -503,6 +517,27 @@ steiger_readiness <- function(p) {
   v <- ADAPTER_STEIGER_V11$check(probe, list())
   list(bin_x = !is.null(p$binary$x), bin_y = !is.null(p$binary$y),
        why = if (identical(v$status, "block")) paste(v$messages, collapse = " ") else "")
+}
+
+#' Round 116 (I-26): fill the missing effect allele frequencies of a Data library dataset from the 1000 Genomes panel of its ancestry, matched
+#' by rsID and alleles (as for imports, Round 77). Palindromic variants get a panel frequency only when the file is on the forward strand
+#' (OpenGWAS harmonises its files to the forward strand of the reference genome, or the analyst declared it). The choice is kept in the recipe.
+library_fill_eaf_panel <- function(trait, root = studies_root()) {
+  ds <- library_dataset(trait, root); d <- ds$data; rec <- ds$recipe
+  if ("eaf" %in% names(d) && any(is.finite(suppressWarnings(as.numeric(d$eaf))))) stop("\"", trait, "\" already has effect allele frequencies.", call. = FALSE)
+  pop <- ld_pop_for(rec$facts$ancestry)
+  if (is.na(pop)) stop("The ancestry of \"", trait, "\" (", rec$facts$ancestry %||% "not stated", ") is not one of the five 1000 Genomes ancestries, so panel frequencies cannot be used.", call. = FALSE)
+  if (is.na(plink_bin()) || !file.exists(file.path(ld_panel_dir(), paste0(pop, ".bed")))) stop("The 1000 Genomes ", pop, " reference panel is not installed. Install it in Settings (LD reference panel), then try again.", call. = FALSE)
+  fq <- ld_panel_freq_cached(ds$dir, d$snp, pop); i <- match(d$snp, fq$SNP); ea <- toupper(d$ea); oa <- toupper(d$oa)
+  f <- ifelse(!is.na(i) & ea == fq$A1[i] & oa == fq$A2[i], fq$MAF[i], ifelse(!is.na(i) & ea == fq$A2[i] & oa == fq$A1[i], 1 - fq$MAF[i], NA_real_))
+  fwd <- identical(rec$facts$strand, "forward") || isTRUE(rec$source$type %in% c("opengwas", "opengwas_vcf"))
+  pal <- (ea == "A" & oa == "T") | (ea == "T" & oa == "A") | (ea == "C" & oa == "G") | (ea == "G" & oa == "C")
+  if (!fwd) f[pal] <- NA_real_
+  d$eaf <- f; lib_table_write(d, ds$dir, "standardised")
+  note <- sprintf("Effect allele frequencies taken from the 1000 Genomes %s panel for %s of %s variants (matched by rsID and alleles%s), because the source has none.", pop, format(sum(!is.na(f)), big.mark = ","), format(nrow(d), big.mark = ","), if (fwd) "; palindromic variants included, the file being on the forward strand" else "; palindromic variants left without a frequency")
+  rec$facts$eaf_fill <- "panel"; rec$eaf_panel <- list(pop = pop, filled = sum(!is.na(f)), rows = nrow(d), palindromic = fwd); rec$changes <- c(rec$changes, note)
+  atomic_write_text(file.path(ds$dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  list(trait = trait, filled = sum(!is.na(f)), rows = nrow(d), pop = pop, note = note)
 }
 
 #' One pair as the methods need it, from the simulated catalogue or from imported datasets (never a mixture).
@@ -1390,4 +1425,59 @@ studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "e
   lab <- sprintf("%s [harmonisation: action %d]", inp$exposure_label, action)
   r <- studio_run(h, lab, inp$outcome_label, inp$input, methods, ci_level, idx = idx, params = params)
   L <- inp$ledger; r$kept <- kept; r$label <- lab; r$counts <- list(flipped = L$flipped, dropped_palindromic = L$dropped_palindromic, dropped_mismatch = L$dropped_mismatch, kept = L$kept); r
+}
+
+# ---- Round 116 (I-23): validation of a study before it runs ------------------------------------------------------------------
+# The datasets of the study (dataset_validate, cached next to each dataset until its data file changes) and the study-level checks:
+# the same GWAS as exposure and outcome, sex and ancestry of the datasets, sample overlap answered (exposure-outcome for every pair,
+# every pair of exposures of a multivariable model), a valid correlation matrix, near-collinear exposures, mediator roles.
+dataset_validate_cached <- function(name, root = studies_root()) {
+  dir <- file.path(library_dir(root), basename(name)); fs <- c(lib_table_path(dir, "standardised"), file.path(dir, "standardised.csv"), file.path(dir, "recipe.json"))
+  fs <- fs[file.exists(fs)]; sig <- paste(vapply(fs, function(f) paste(file.size(f), format(file.mtime(f), "%Y%m%d%H%M%OS3")), ""), collapse = ";")
+  cf <- file.path(dir, "validation.json"); c0 <- if (file.exists(cf)) tryCatch(jsonlite::fromJSON(cf), error = function(e) NULL) else NULL
+  if (!is.null(c0) && identical(c0$sig, sig)) { r <- as.data.frame(c0$rows, stringsAsFactors = FALSE); if (!nrow(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE); return(r) }
+  ds <- library_dataset(name, root); f <- ds$recipe$facts %||% list(); f$unit <- ds$recipe$source$unit %||% f$unit
+  r <- dataset_validate(ds$data, f); rm(ds)
+  tryCatch(atomic_write_text(cf, jsonlite::toJSON(list(sig = sig, checked_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), rows = r), auto_unbox = TRUE, dataframe = "rows")), error = function(e) NULL)
+  r
+}
+.v_sex <- function(rec) { s <- tolower(rec$source$sex %||% "")
+  if (!nzchar(s) && identical(rec$source$type, "opengwas")) s <- tolower(tryCatch({ ct <- ogw_catalogue_read(); x <- if (is.null(ct)) "" else ct$sex[ct$id == rec$source$id][1]; if (is.na(x)) "" else x }, error = function(e) ""))   # the saved catalogue only, never a network call
+  if (grepl("female", s)) "female" else if (grepl("male", s)) "male" else if (nzchar(s)) "both" else "" }
+study_validate <- function(h, pairs = NULL, root = studies_root()) {
+  pairs <- pairs %||% (ui_state_get(h$con, "pairs") %||% list()); rows <- list()
+  add <- function(..., dataset = "") { r <- .vrow(...); r$dataset <- dataset; rows[[length(rows) + 1L]] <<- r }
+  ids <- unique(unlist(lapply(pairs, function(p) c(unlist(p$ex), unlist(p$out))))); lib <- ids[startsWith(ids, "lib:")]
+  rec <- lapply(stats::setNames(lib, lib), function(i) tryCatch(library_recipe(sub("^lib:", "", i), root), error = function(e) NULL))
+  nm <- function(i) sub("^lib:", "", i)
+  for (i in lib) { v <- tryCatch(dataset_validate_cached(sub("^lib:", "", i), root), error = function(e) .vrow("BLOCK", "A1", "Dataset", conditionMessage(e), "Import or download it again."))
+    if (nrow(v)) { v$dataset <- nm(i); rows[[length(rows) + 1L]] <- v[, c(VALID_COLS, "dataset")] } }
+  if (length(setdiff(ids, lib))) add("INFO", "H32", "Simulated traits", "The simulated traits are built without errors; their checks pass by construction.")
+  same_gwas <- function(a, b) { ra <- rec[[a]]; rb <- rec[[b]]; if (identical(a, b)) return(TRUE); if (is.null(ra) || is.null(rb)) return(FALSE)
+    (identical(ra$source$type, "opengwas") && identical(ra$source$id, rb$source$id) && !is.null(ra$source$id)) || (!is.null(ra$original$sha256) && identical(ra$original$sha256, rb$original$sha256)) }
+  ov <- tryCatch(overlap_get(h), error = function(e) list()); mvo <- tryCatch(mv_overlap_get(h), error = function(e) list())
+  for (p in pairs) { ex <- unlist(p$ex); out <- unlist(p$out); lab <- sprintf("%s -> %s", paste(vapply(ex, nm, ""), collapse = " + "), nm(out))
+    if (!all(c(ex, out) %in% lib)) next
+    for (e in ex) if (same_gwas(e, out)) add("BLOCK", "G27", "Same GWAS on both sides", sprintf("%s: the exposure %s and the outcome are the same GWAS.", lab, nm(e)), "Choose a different GWAS for the outcome.", dataset = lab)
+    sx <- vapply(c(ex, out), function(i) .v_sex(rec[[i]]), "")
+    if (any(sx == "female") && any(sx == "male")) add("BLOCK", "G29", "Sex of the samples", sprintf("%s mixes a female-only and a male-only GWAS.", lab), "Use GWAS of the same sex, or sex-combined ones.", dataset = lab)
+    else if (any(sx %in% c("female", "male")) && any(sx == "both")) add("REVIEW", "G29", "Sex of the samples", sprintf("%s combines a sex-specific GWAS with a sex-combined one.", lab), "Effects may differ by sex; say so in the limitations.", dataset = lab)
+    an <- unique(stats::na.omit(vapply(c(ex, out), function(i) toupper(rec[[i]]$facts$ancestry %||% NA_character_), "")))
+    if (length(an) > 1) add("REVIEW", "G28", "Ancestry", sprintf("%s uses GWAS of different ancestries (%s).", lab, paste(an, collapse = ", ")), "Two-sample MR assumes one population; report it as a limitation.", dataset = lab)
+    if (is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", sprintf("%s: not answered.", lab), "Answer the sample overlap question on the Check screen.", dataset = lab)
+    if (length(ex) > 1) {
+      miss <- Filter(function(pr) is.null(mvo[[.mvo_key(pr[1], pr[2])]]), mv_overlap_pairs(ex))
+      if (length(miss)) add("BLOCK", "G30", "Sample overlap between exposures", sprintf("%s: %d pair%s of exposures not answered (%s).", lab, length(miss), if (length(miss) == 1) "" else "s", paste(vapply(miss, function(pr) paste(nm(pr[1]), "and", nm(pr[2])), ""), collapse = "; ")), "Answer for every pair of exposures on the Check screen.", dataset = lab)
+      e <- tryCatch({ mv_corr_params(h, ex, list()); "" }, error = function(err) conditionMessage(err)); if (nzchar(e)) add("BLOCK", "H33", "Correlation matrix", e, "Check the overlap answers.", dataset = lab)
+      inp <- tryCatch(mv_pair_input(ex, out), error = function(err) NULL)
+      if (!is.null(inp)) { d <- inp$input$data; d <- d[d$mr_keep %in% TRUE, , drop = FALSE]; bx <- as.matrix(d[, grep("^beta_x_[0-9]+$", names(d)), drop = FALSE])
+        if (ncol(bx) > 1 && nrow(bx) > 3) { cm <- suppressWarnings(stats::cor(bx)); hi <- which(abs(cm) > 0.9 & upper.tri(cm), arr.ind = TRUE)
+          if (nrow(hi)) add("REVIEW", "H33", "Near-collinear exposures", sprintf("%s: the genetic associations of %s are correlated above 0.9.", lab, paste(sprintf("%s and %s (r = %.2f)", nm(ex[hi[, 1]]), nm(ex[hi[, 2]]), cm[hi]), collapse = "; ")), "Direct effects of near-collinear exposures are imprecise; consider dropping one.", dataset = lab) } } }
+    if (!is.null(p$med)) { m <- p$med; if (any(c(m$m, unlist(m$ms)) %in% c(m$x, m$y))) add("BLOCK", "H34", "Mediator", sprintf("%s: a mediator is also the exposure or the outcome.", lab), "Choose a different mediator.", dataset = lab) }
+  }
+  r <- if (length(rows)) do.call(rbind, rows) else data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), dataset = character(), stringsAsFactors = FALSE)
+  r <- r[!duplicated(r[, c("level", "code", "found", "dataset")]), , drop = FALSE]; r <- r[order(match(r$level, c("BLOCK", "REVIEW", "INFO"))), , drop = FALSE]; rownames(r) <- NULL
+  if (!is.null(h$dir)) tryCatch({ rel <- "02_datasets/validation_summary.csv"; dir.create(file.path(h$dir, "02_datasets"), showWarnings = FALSE, recursive = TRUE)
+    utils::write.csv(r, file.path(h$dir, rel), row.names = FALSE); manifest_register(h$dir, rel, role = "validation_summary") }, error = function(e) NULL)
+  r
 }

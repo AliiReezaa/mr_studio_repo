@@ -134,9 +134,11 @@ pair_outcome_for <- function(ex_id, out_id, jwt, offline = FALSE, root = studies
 }
 ogw_ensure_outcome <- function(src, label, exposure_name, py, jwt, offline, root, get_outcome = ogw_get_outcome) {
   ky <- c("proxies", "rsq", "maf_threshold")
-  hit <- Filter(function(r) identical(r$source$type, "opengwas") && identical(r$source$id, src$id) && identical(r$source$for_exposure, exposure_name) && .same_params(r$source$params, py, ky), .lib_recipes(root))
-  if (length(hit)) { .say(sprintf("%s looked up for %s is already in the Data library, so it is reused", src$trait %||% label, exposure_name)); return(list(name = names(hit)[1], note = "")) }
-  .say(sprintf("Looking up the instruments of %s in %s (%s) on OpenGWAS, with proxies where one is missing", exposure_name, src$trait %||% label, src$id), "Each instrument's effect on the outcome is needed; a proxy is a nearby variant in strong linkage (r² of at least 0.8) used when the instrument itself is missing.")
+  # Round 116 (I-27): reused when the lookup has the same content, also under another exposure name (same exposure instruments by checksum)
+  xsha <- tryCatch(library_recipe(exposure_name, root)$original$sha256 %||% "", error = function(e) "")
+  hit <- Filter(function(r) identical(r$source$type, "opengwas") && identical(r$source$id, src$id) && .same_params(r$source$params, py, ky) &&
+    (identical(r$source$for_exposure, exposure_name) || (nzchar(xsha) && identical(r$source$params$exposure_sha256 %||% "", xsha))), .lib_recipes(root))
+  if (length(hit)) { .say(sprintf("%s looked up for %s is already in the Data library (\"%s\"), so it is reused", src$trait %||% label, exposure_name, names(hit)[1])); return(list(name = names(hit)[1], note = sprintf("reused \"%s\" (the same lookup)", names(hit)[1]))) }   # Round 116 (I-27): one log line per step (get_outcome says what it looks up)
   full <- sprintf("%s for %s", src$trait %||% label, exposure_name)   # Round 98: a long exposure name is shortened to its dataset tag, not cut mid-word
   if (nchar(full) > 60L) { tag <- sub("^.*\\(([^()]+)\\)", "\\1", exposure_name); if (!identical(tag, exposure_name)) { alt <- sprintf("%s (%s) for %s", src$trait %||% label, src$id, tag); full <- if (nchar(alt) <= 60L) alt else sprintf("%s for %s", src$trait %||% label, tag) } }
   ny <- .free_name(.word_cut(full, 60L), root)

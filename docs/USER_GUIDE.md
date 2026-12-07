@@ -163,7 +163,8 @@ Give the study a name and choose what you want to find out:
 | Does the effect act through something else? | Mediation: the total effect split into a direct part and parts through one or more mediators |
 | Which way does the effect go? | Bidirectional MR: every pair in both directions |
 
-The question decides which methods the study offers.
+The question decides which methods the study offers. Analyses planned for later versions (drug-target analyses with SMR, cis-MR and
+colocalisation; MR-BMA; XMR) are not shown.
 
 ### 2. Data
 
@@ -187,6 +188,13 @@ exposure an outcome download was made for does not matter.
 
 The app checks every pair before you choose methods, and shows each result with what it means:
 
+- **Data validation** (first card): every dataset of the study and the study as a whole, checked before every run: required columns,
+  impossible values (P outside 0 to 1, allele frequencies outside 0 to 1, zero standard errors), effects, standard errors and P values
+  that do not agree, odds ratios stored as effects of a binary trait, repeated variants, alleles, sample size, units, the same GWAS as
+  exposure and outcome, female-only with male-only GWAS, different ancestries, unanswered overlap questions, near-collinear exposures and
+  mediators that are also the exposure or the outcome. **BLOCK** stops the study until it is fixed, **REVIEW** is reported as a
+  limitation, **INFO** is reported. **Show all checks** lists everything; the list is saved in `02_datasets/validation_summary.csv` and
+  goes into the publication package. The result of a dataset is kept next to it and checked again when the dataset changes.
 - **Instrument strength** (F statistics), and how many instruments each pair has. F = (beta / SE)^2 is given for every exposure. The
   F from the variance explained (R2 from EAF) assumes the exposure is in SD units: for another unit R2 comes from beta, SE and N,
   and for a binary exposure it is not given.
@@ -195,6 +203,16 @@ The app checks every pair before you choose methods, and shows each result with 
 - **Ancestry** of each GWAS, as OpenGWAS lists it or as you declared it.
 - **Sample overlap**: whether the two GWAS share participants. This cannot be calculated from instruments alone, so you answer it
   (**Answer now**); the answer is reported in the draft text.
+- **Overlap between the exposure studies** (multivariable studies and the multivariable steps of mediation): for every pair of
+  exposures you answer whether their GWAS share participants, with **No, different cohorts** or **Yes, some people are in both**. You
+  cannot continue until every pair is answered. With "No" the correlation between their association estimates is 0. With "Yes" MR
+  Studio calculates it from the complete GWAS of both exposures: the LD score regression cross-trait intercept when LDSC can run (the
+  LD scores and GenomicSEM installed), otherwise the correlation of the z-scores of variants with P above 0.5 in both GWAS, corrected
+  for that selection, with a standard error from a block jackknife. When a complete GWAS is missing, the window offers to download it
+  from OpenGWAS (or asks you to import it), and the calculation starts by itself when both are there. The correlations are used by the
+  conditional F statistics, Q_A and the methods that allow for overlap, and the draft text says how each was obtained. Studies made
+  before this version keep the correlations typed then, reported as entered by hand, until the question is answered and the value
+  calculated.
 - **Units** and other data problems.
 
 Items marked REVIEW do not stop the study. Each is reported as a limitation in the draft text. A pair with a data problem does not run.
@@ -216,7 +234,8 @@ hidden.
 MR-PRESSO, radial MR, Cook's distance and Studentized residuals, the outlier detectors of the instrument review on Results, are not in the set; tick them when you want that review. (MR-Lasso is an estimation method, not an outlier detector.)
 
 Each rests on a different assumption about pleiotropy. Add others as needed. **Customise** on a card changes its settings; the
-settings are written into the script and the report.
+settings are written into the script and the report. The correlations between the exposures of a multivariable model are not typed in
+Customise: they come from the overlap answers on the Check screen. A new study always starts from the default settings.
 
 A few methods use the full GWAS of both traits instead of instruments (LHC-MR, MRlap, MR-APSS, CAUSE). They run from the Results
 page; see [below](#analyses-that-need-full-summary-statistics).

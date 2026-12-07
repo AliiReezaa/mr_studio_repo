@@ -69,7 +69,13 @@ strobe_rows <- function(ctxs, txt, plan = list(), items = character()) {
   r <- function(item, status, provides, where = "") list(item = item, status = status, provides = provides, where = where)
   M <- "Draft text, Methods"; R <- "Draft text, Results"; Lm <- "Draft text, Limitations"
   ests <- c(ivw_mre = "IVW", divw = "debiased IVW", raps = "MR-RAPS", conmix = "contamination mixture", lasso = "MR-Lasso", egger_simex = "MR-Egger with SIMEX correction", egger = "MR-Egger", wm = "weighted median", smed = "simple median", mode = "weighted mode", smode = "simple mode", presso = "MR-PRESSO", radial = "radial IVW", radegger = "radial MR-Egger")
-  robust <- intersect(c("egger", "wm", "smed", "mode", "smode", "raps", "conmix", "lasso", "egger_simex"), used); detect <- intersect(c("presso", "radial", "radegger"), used)
+  detect <- intersect(c("presso", "radial", "radegger"), used)
+  # Round 116 (I-9): every method other than the primary estimators counts as a sensitivity analysis, univariable and multivariable alike,
+  # named as in the report (the short list above covered only some univariable methods)
+  nm1 <- function(m) { v <- ests[m]; if (!is.na(v)) return(unname(v)); v <- tryCatch(.short[[m]], error = function(e) NULL); if (is.null(v) && exists(".short_mv", mode = "function")) v <- tryCatch(.short_mv(m), error = function(e) NULL); if (is.null(v) || is.na(v) || !nzchar(v)) m else v }
+  ests <- c(ests, stats::setNames(vapply(setdiff(used, names(ests)), nm1, ""), setdiff(used, names(ests))))
+  robust <- setdiff(used, c("ivw_mre", "mvivw", "steiger", "loo", detect))
+  mvs <- any(vapply(ctxs, function(cx) isTRUE(cx$mv), TRUE)); medi <- any(vapply(ctxs, function(cx) !is.null(cx$p$med), TRUE))
   rows <- list(
     r("1", "AUTHOR", "Name the design, for example 'a two-sample Mendelian randomization study', in the title and abstract."),
     r("2", "AUTHOR", "Rationale and why MR suits the question are the authors' to write."),
@@ -80,8 +86,10 @@ strobe_rows <- function(ctxs, txt, plan = list(), items = character()) {
     r("4d", "PARTLY", sprintf("Traits as named in the data sources (%s), effect sizes per unit of the exposure%s. Add the definitions of the traits and, for a disease, the case criteria.", each(function(cx) sprintf("%s; %s", cx$p$exName, cx$p$outName)), if (any(vapply(ctxs, function(cx) any(cx$ce$scale == "log_or"), TRUE))) ", log odds ratios for a binary outcome" else ""), M),
     r("4e", "AUTHOR", "Summary statistics only were used. State that the source studies had ethics approval and consent, citing them."),
     r("5", "AUTHOR", "State the three instrumental variable assumptions (relevance, independence, exclusion restriction) and any added for the sensitivity analyses. MR Studio does not write this sentence."),
-    r("6a", "FILLED", "Effects are per unit of the exposure as provided by the source GWAS (log odds ratios for a binary outcome). Each method combines the variant-level ratio estimates (outcome effect divided by exposure effect) as described in its methods sentence.", M),
-    r("6b", "FILLED", "Variants were combined by inverse-variance weighting of their ratio estimates; the weights of every method are stated in its methods sentence and in its script.", paste0(M, "; scripts (02_scripts)")),
+    r("6a", "FILLED", paste0("Effects are per unit of the exposure as provided by the source GWAS (log odds ratios for a binary outcome). Each univariable method combines the variant-level ratio estimates (outcome effect divided by exposure effect) as described in its methods sentence.",
+      if (mvs) " The multivariable models estimate the direct effect of each exposure by a weighted regression of the variant-outcome associations on the associations with all exposures together." else "",
+      if (medi) " The mediation analysis combines the steps into indirect effects by the product and by the difference of coefficients, with delta-method intervals." else ""), M),
+    r("6b", "FILLED", paste0("Univariable estimates combine the variants by inverse-variance weighting of their ratio estimates", if (mvs) "; multivariable estimates by inverse-variance weighted multivariable regression (MVMR-IVW) and its robust extensions" else "", "; the weights of every method are stated in its methods sentence and in its script."), paste0(M, "; scripts (02_scripts)")),
     r("6c", "FILLED", sprintf("Estimators: %s, with their settings, confidence intervals and P values.", paste(ests[intersect(names(ests), used)], collapse = ", ")), M),
     r("6d", "PARTLY", { miss <- trimws(each(function(cx) { L <- cx$ledger; if (is.null(L)) "" else sprintf("%d instruments absent from the outcome%s", as.integer(L$missing_in_outcome), if (!is.null(L$by_proxy) && L$by_proxy > 0) sprintf(" (%d more found through proxies)", as.integer(L$by_proxy)) else "") }))
       paste0(if (nzchar(miss)) paste0("Missing variants: ", miss, ". ") else "No instrument was missing from the outcome data. ", "Effects or standard errors that are missing are never imputed; such variants are left out and counted. Add anything specific to your data.") }, M),

@@ -54,7 +54,15 @@ study_create <- function(study_dir) {
 }
 
 pair_folder_name <- function(index, exposure_label, outcome_label) {
-  sprintf("P%02d_%s__to__%s", as.integer(index), slugify(exposure_label, 30L), slugify(outcome_label, 30L))
+  sprintf("P%02d_%s__to__%s", as.integer(index), exposure_slug(exposure_label), slugify(outcome_label, 30L))
+}
+#' Round 116: a multivariable model ("A + B + C") is named MV- and a short part of every exposure, so the folder shows all of them
+#' (before, the joined label was cut at 30 characters and only the first exposure showed).
+exposure_slug <- function(label) {
+  parts <- strsplit(as.character(label), " + ", fixed = TRUE)[[1]]
+  if (length(parts) < 2L) return(slugify(label, 30L))
+  w <- max(4L, floor((30L - 3L) / length(parts)) - 1L)
+  paste0("MV-", paste(vapply(parts, function(x) slugify(x, w), ""), collapse = "-"))
 }
 
 # ---- atomic writes and the manifest (C9, FR-56) --------------------------------

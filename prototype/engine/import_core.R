@@ -420,6 +420,73 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
 }
 
 #' Read the mapped columns completely and report what is wrong. errors block the import; warnings are passed on to the user.
+#' Round 116 (I-21): values that cannot be right in a summary statistics table. block: the table must not be used; review: shown and
+#' reported. Used for imports and for every OpenGWAS download or lookup before it is saved. P outside 0 to 1, frequencies outside 0 to
+#' 1, a binary trait whose effects look like odds ratios (all positive around 1), and effects whose z = beta / SE disagrees with the
+# ---- Round 116 (I-23): one validator for every dataset, whatever its source ----------------------------------------------------
+# Used for imported files, OpenGWAS downloads and lookups, complete GWAS, the joint sets and the simulated traits, at the Check step
+# before every run (the result of a dataset is cached next to it and recomputed when its data file changes). Levels: BLOCK (the
+# run cannot start), REVIEW (reported as a limitation), INFO (reported). Each row says what was found, why it matters and what to do.
+VALID_COLS <- c("level", "code", "what", "found", "action")
+.vrow <- function(level, code, what, found, action = "") data.frame(level = level, code = code, what = what, found = found, action = action, stringsAsFactors = FALSE)
+dataset_validate <- function(d, facts = list(), label = "") {
+  out <- list(); add <- function(...) out[[length(out) + 1L]] <<- .vrow(...); fm <- function(x) format(x, big.mark = ",", scientific = FALSE)
+  binary <- identical(facts$kind, "binary") || identical(facts$scale, "log_or")
+  if (!is.data.frame(d) || !nrow(d)) { add("BLOCK", "A2", "Empty table", "The dataset has no rows.", "Import or download it again."); return(do.call(rbind, out)) }
+  need <- c("ea", "oa", "beta", "se"); miss <- setdiff(need, names(d)); if (!("snp" %in% names(d)) && !all(c("chr", "pos") %in% names(d))) miss <- c(miss, "variant ID (rsID or chromosome and position)")
+  if (length(miss)) add("BLOCK", "A1", "Required columns", sprintf("Missing: %s.", paste(miss, collapse = ", ")), "Map the columns again when importing.")
+  num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
+  b <- num("beta"); se <- num("se"); n <- num("n"); f <- num("eaf")
+  for (k in intersect(c("beta", "se"), names(d))) { x <- num(k); if (all(!is.finite(x))) add("BLOCK", "A1", "Required columns", sprintf("The %s column has no numbers.", k), "Map the right column.")
+    else if (length(unique(x[is.finite(x)])) == 1L && sum(is.finite(x)) > 10) add("BLOCK", "A2", "Constant column", sprintf("Every %s value is %s.", k, format(x[is.finite(x)][1])), "Map the right column.") }
+  if ("chr" %in% names(d)) { ch <- sub("^chr", "", toupper(as.character(d$chr))); bad <- sum(!(ch %in% c(as.character(1:22), "X", "Y", "MT", "M", "23", "24", "25", "26")) & !is.na(d$chr))
+    if (bad) add("REVIEW", "A3", "Chromosome names", sprintf("%s variants have a chromosome that is not 1 to 22, X, Y or MT.", fm(bad)), "Check the chromosome column.") }
+  if ("snp" %in% names(d)) { rs <- mean(grepl("^rs[0-9]+$", as.character(d$snp)))
+    if (rs < 0.5) add("INFO", "A3", "Variant IDs", sprintf("%.0f%% of the variant IDs are rsIDs.", 100 * rs), "Clumping on this computer and proxies need rsIDs.")
+    dup <- sum(duplicated(d$snp) & !is.na(d$snp)); if (dup) add("REVIEW", "A4", "Repeated variants", sprintf("%s variant IDs appear more than once (multi-allelic or repeated rows); the first row of each is used.", fm(dup)), "Check the file if this is unexpected.") }
+  if (all(c("ea", "oa") %in% names(d))) { ea <- toupper(as.character(d$ea)); oa <- toupper(as.character(d$oa))
+    indel <- sum(!(grepl("^[ACGT]$", ea) & grepl("^[ACGT]$", oa))); same <- sum(ea == oa, na.rm = TRUE); pal <- sum(paste0(ea, oa) %in% c("AT", "TA", "CG", "GC"))
+    if (same) add("BLOCK", "A5", "Alleles", sprintf("%s variants have the same effect and other allele.", fm(same)), "Map the two allele columns again.")
+    if (indel) add("INFO", "A5", "Alleles", sprintf("%s variants are not single-letter SNPs (insertions, deletions); they are left out of harmonisation.", fm(indel)))
+    if (pal) add("INFO", "A5", "Palindromic variants", sprintf("%s A/T or C/G variants; they need allele frequencies to be aligned.", fm(pal))) }
+  vc <- values_check(d, binary)
+  for (x in vc$block) add("BLOCK", "B11", "Impossible or inconsistent values", x, "Choose another copy of this GWAS or fix the columns.")
+  for (x in vc$review) add("REVIEW", "B11", "Effect, SE and P agreement", x, "Check the columns; a few disagreements can come from rounding.")
+  if (!is.null(se)) { bad <- sum(!is.finite(se) | se <= 0); if (bad) add(if (bad > 0.01 * length(se)) "BLOCK" else "REVIEW", "B7", "Standard errors", sprintf("%s standard errors are missing, zero or negative.", fm(bad)), "Those variants cannot be used.") }
+  if (!is.null(b) && binary) { big <- sum(abs(b) > 5, na.rm = TRUE); if (big) add("REVIEW", "B8", "Very large log odds ratios", sprintf("%s variants have |log OR| above 5 (odds ratio above 148).", fm(big)), "Check that the effects are log odds ratios.") }
+  if (is.null(f) || all(!is.finite(f))) add("INFO", "B9", "Allele frequencies", "The dataset has no effect allele frequencies.", "Palindromic variants cannot be aligned by frequency, and R2 and power use the panel or are not available.")
+  else { mf <- sum(!is.finite(f)); if (mf) add("INFO", "B9", "Allele frequencies", sprintf("%s variants have no allele frequency.", fm(mf))) }
+  if (!is.null(n)) { bad <- sum(is.finite(n) & n <= 0); if (bad) add("BLOCK", "B10", "Sample size", sprintf("%s variants have a sample size of 0 or less.", fm(bad)), "Map the right column or give the total sample size.")
+    ok <- n[is.finite(n) & n > 0]; if (length(ok) > 10 && stats::quantile(ok, 0.95) > 2 * stats::quantile(ok, 0.05)) add("REVIEW", "B10", "Sample size per variant", sprintf("N per variant ranges from %s to %s (median %s).", fm(round(min(ok))), fm(round(max(ok))), fm(round(stats::median(ok)))), "Variants measured in fewer people have weaker associations; methods that use N per variant take this into account.")
+    if (!is.null(se) && !is.null(f) && !binary) { k <- is.finite(se) & se > 0 & is.finite(f) & f > 0.01 & f < 0.99 & is.finite(n) & n > 0
+      if (sum(k) > 50) { sdy <- se[k] * sqrt(2 * f[k] * (1 - f[k]) * n[k]); md <- stats::median(sdy); spread <- stats::IQR(sdy) / md
+        if (spread > 0.5) add("REVIEW", "C13", "One unit across variants", sprintf("The trait standard deviation implied by SE, frequency and N varies a lot between variants (median %.2f, interquartile range %.0f%% of it).", md, 100 * spread), "The effects may not all be on one scale; check the source.")
+        else if (grepl("sd|standard deviation", tolower(facts$unit %||% "")) && (md < 0.5 || md > 2)) add("REVIEW", "C13", "Per SD units", sprintf("The unit is per SD but the implied trait SD is %.2f, not near 1.", md), "Check the unit of the effects.") } } }
+  if (!nzchar(facts$unit %||% "") && !binary) add("INFO", "C12", "Units", "The unit of the effects is not recorded.", "Estimates are reported per unit of the exposure as stored.")
+  r <- do.call(rbind, out); if (is.null(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE)
+  if (nzchar(label) && nrow(r)) r$dataset <- label; r
+}
+#' stated P (by more than a factor of 10, for more than 5% of the variants; this catches swapped or broken columns).
+values_check <- function(d, binary = FALSE) {
+  blk <- character(); rev <- character(); fm <- function(x) format(x, big.mark = ",")
+  num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
+  p <- num("p"); b <- num("beta"); se <- num("se"); f <- num("eaf")
+  if (!is.null(p)) { bad <- sum(is.finite(p) & (p < 0 | p > 1)); if (bad) blk <- c(blk, sprintf("%s of %s P values are outside 0 to 1 (largest %s), which is impossible for a P value.", fm(bad), fm(sum(is.finite(p))), format(signif(max(p, na.rm = TRUE), 3)))) }
+  if (!is.null(f)) { bad <- sum(is.finite(f) & (f < 0 | f > 1)); if (bad) blk <- c(blk, sprintf("%s allele frequencies are outside 0 to 1.", fm(bad))) }
+  if (!is.null(b) && isTRUE(binary)) { ok <- is.finite(b); if (sum(ok) >= 10 && all(b[ok] > 0) && stats::median(b[ok]) > 0.5 && stats::median(b[ok]) < 2) blk <- c(blk, sprintf("The effects of this binary trait are all positive and centred near 1 (median %s), which looks like odds ratios rather than log odds ratios.", format(signif(stats::median(b[ok]), 3)))) }
+  if (!is.null(p) && !is.null(b) && !is.null(se)) {
+    ok <- is.finite(p) & p > 0 & p <= 1 & is.finite(b) & is.finite(se) & se > 0
+    if (sum(ok) >= 3) {
+      pz <- 2 * stats::pnorm(-abs(b[ok] / se[ok])); lpz <- log10(pmax(pz, 1e-300)); lp <- log10(p[ok])
+      off <- abs(lpz - lp) > 1 & !(pz > 0.1 & p[ok] > 0.1)
+      # Round 116: one or two disagreeing variants (rounding) are for review, not a block
+      if (mean(off) > 0.05 && sum(off) >= 3L) { ex <- utils::head(which(off), 3); ids <- if ("snp" %in% names(d)) as.character(d$snp[ok][ex]) else as.character(ex)
+        blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), format(signif(pz[ex[1]], 3)))) }
+      else if (any(off)) rev <- c(rev, sprintf("For %s of %s variants the effect and SE give a P value more than 10 times different from the stated one.", fm(sum(off)), fm(sum(ok))))
+    }
+  }
+  list(block = blk, review = rev)
+}
 import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) {
   err <- character(); warn <- character(); mp <- mapping[nzchar(unlist(mapping))]
   err <- c(err, import_missing(mp, facts))
@@ -442,6 +509,7 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
     if (length(f) > 100 && max(f) <= 0.5 + 1e-9 && identical(facts$frq, "eaf")) warn <- c(warn, "All frequencies are 0.5 or less, which suggests a minor allele frequency, but you said it is the effect allele frequency. A minor allele frequency cannot be used as effect allele frequency. Please check.")
     if (identical(facts$frq, "maf")) warn <- c(warn, "You said the frequency column is a minor allele frequency. It will not be used as an effect allele frequency.")
   }
+  vc <- values_check(d, identical(facts$kind, "binary")); err <- c(err, vc$block); warn <- c(warn, vc$review)   # Round 116 (I-21)
   if (pal > 0 && !("eaf" %in% names(d) && identical(facts$frq, "eaf"))) warn <- c(warn, sprintf("%s palindromic variants (A/T or C/G) and no usable effect allele frequency. %s", format(pal, big.mark = ","), if (identical(facts$strand, "forward")) "You declared the forward strand: they will be kept when the other file of a pair is declared forward strand too, and left out otherwise." else "Palindromic variants cannot be aligned to another dataset by alleles alone, so they will be left out when the datasets are harmonised, unless both files are declared to be on the forward strand."))
   one <- function(x) { v <- if (is.null(x)) NA_real_ else num(x); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
   cases_ok <- isTRUE(one(facts$ncase) >= 1 && one(facts$ncontrol) >= 1)
