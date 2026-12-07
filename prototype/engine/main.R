@@ -5,6 +5,9 @@
 #   {"ready": true, "port": <n>, "pid": <n>}
 
 args_dir <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])))
+# Round 116 (I-38): a UTF-8 locale before anything is read, as in the background jobs; without one (no LANG) names such as Doenertas
+# with accents were saved as "D<U+00F6>nerta<U+015F>" (Windows R uses UTF-8 already)
+if (.Platform$OS.type == "unix" && !isTRUE(l10n_info()[["UTF-8"]])) for (lc in c("en_US.UTF-8", "C.UTF-8", "UTF-8")) if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", lc)))) break
 source(file.path(args_dir, "gate.R"))
 
 con <- file("stdin", open = "r")

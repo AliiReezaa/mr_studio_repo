@@ -112,6 +112,16 @@ clean_study_name <- function(x) {
   substr(x, 1L, 60L)
 }
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
+#' Round 116 (I-38): text saved in a non-UTF-8 locale holds "<U+00F6>" for each character it could not keep; put the characters back.
+#' Works on a character vector or, recursively, on a list (a recipe).
+fix_uesc <- function(x) {
+  if (is.list(x)) { for (i in seq_along(x)) if (!is.null(x[[i]])) x[[i]] <- fix_uesc(x[[i]]); return(x) }
+  if (!is.character(x) || !length(x)) return(x)
+  w <- which(!is.na(x) & grepl("<U+", x, fixed = TRUE)); if (!length(w)) return(x)
+  x[w] <- vapply(x[w], function(s) { m <- gregexpr("<U\\+[0-9A-Fa-f]{4,6}>", s)[[1]]; if (m[1] < 0) return(s)
+    h <- regmatches(s, list(m))[[1]]; regmatches(s, list(m)) <- list(vapply(h, function(u) intToUtf8(strtoi(substr(u, 4L, nchar(u) - 1L), 16L)), "")); enc2utf8(s) }, "", USE.NAMES = FALSE)
+  x
+}
 
 #' Round 115: hidden = TRUE lists the studies removed from MR Studio whose folders were kept.
 studies_list <- function(root = studies_root(), hidden = FALSE) {

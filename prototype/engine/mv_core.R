@@ -280,20 +280,28 @@ mv_with_cov <- function(h, ex, input) {
 }
 .is_ogw_instruments <- function(r) identical(r$source$type, "opengwas") && isTRUE(r$usable_as_exposure) && !isTRUE(r$usable_as_outcome)
 #' The library name of the multivariable set for these exposures and outcome (NULL when none is prepared yet).
+# Round 116 (I-37): a set is matched by content, so the same exposure data under another library name, or the exposures in another
+# order, reuse it. attr "perm" gives, for each requested exposure, its column in the stored set.
+.mv_key <- function(e, root) { h <- tryCatch(library_recipe(e, root)$original$sha256 %||% "", error = function(z) "?"); if (nzchar(h)) h else paste0("name:", e) }
 ogw_mv_find <- function(exp_ids, out_id, root = studies_root()) {
   ex <- sub("^lib:", "", unlist(exp_ids)); ou <- sub("^lib:", "", out_id)
+  want <- unname(vapply(ex, .mv_key, "", root = root)); osha <- .mv_key(ou, root)
+  if (any(want == "?")) return(NULL)
   for (nm in list.dirs(library_dir(root), recursive = FALSE, full.names = FALSE)) {
     r <- tryCatch(jsonlite::fromJSON(file.path(library_dir(root), nm, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
-    if (!is.null(r) && identical(r$source$type, "opengwas_mv") && identical(unname(unlist(r$source$exposure_names)), unname(ex)) && identical(r$source$outcome_name, ou) &&
-        identical(unname(unlist(r$source$exposure_sha)), unname(vapply(ex, function(e) tryCatch(library_recipe(e, root)$original$sha256 %||% "", error = function(z) "?"), ""))) &&
-        !is.null(r$source$exposure_proxies)) return(nm)   # Round 116 (I-18): a set built before exposures were looked up through proxies is built again
+    if (is.null(r) || !identical(r$source$type, "opengwas_mv") || is.null(r$source$exposure_proxies)) next   # Round 116 (I-18): a set built before exposures were looked up through proxies is built again
+    hn <- unname(unlist(r$source$exposure_names)); hs <- unname(unlist(r$source$exposure_sha)); if (length(hs) != length(hn)) next
+    have <- ifelse(nzchar(hs), hs, paste0("name:", hn))
+    same_out <- if (!is.null(r$source$outcome_sha)) identical(r$source$outcome_sha, osha) else identical(r$source$outcome_name, ou)
+    if (same_out && length(have) == length(want) && !anyDuplicated(want) && identical(sort(have), sort(want))) return(structure(nm, perm = match(want, have)))
   }
   NULL
 }
 ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_root(), backend = ogw_backend(), panel = NULL) {
   .ogw_need(jwt, offline)
   ex <- sub("^lib:", "", unlist(exp_ids)); ou <- sub("^lib:", "", out_id); K <- length(ex)
-  have <- ogw_mv_find(exp_ids, out_id, root); if (!is.null(have)) return(list(name = have, reused = TRUE))
+  have <- ogw_mv_find(exp_ids, out_id, root)
+  if (!is.null(have)) { .say(sprintf("\"%s\" is already in the Data library with the same exposure and outcome data, so it is reused", have), "A joint set is matched by the data it was made from, not by names or the order of the exposures."); return(list(name = as.character(have), reused = TRUE)) }   # Round 116 (I-37)
   ds <- lapply(ex, function(e) library_dataset(e, root)); od <- library_dataset(ou, root)
   for (k in seq_len(K)) if (!.is_ogw_instruments(ds[[k]]$recipe)) stop("\"", ex[k], "\" is not an OpenGWAS exposure download.", call. = FALSE)
   if (!identical(od$recipe$source$type, "opengwas") || is.null(od$recipe$source$id)) stop("The outcome \"", ou, "\" must come from OpenGWAS too, so that it can be looked up at the joint instruments.", call. = FALSE)
@@ -345,7 +353,7 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
               facts = list(name = nm, kind = od$recipe$facts$kind %||% "continuous", ancestry = ds[[1]]$recipe$facts$ancestry, n = od$recipe$facts$n),
               original = list(sha256 = digest::digest(d, algo = "sha256")), rows_kept = nrow(d), ledger = led,
               source = list(type = "opengwas_mv", exposure_proxies = prx_on, exposures = as.list(ids), exposure_names = as.list(ex), exposure_sha = as.list(vapply(ds, function(x) x$recipe$original$sha256 %||% "", "")),
-                            outcome = oid, outcome_name = ou, params = op, clumping = led$clumped_where, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), packages = .ogw_versions()))
+                            outcome = oid, outcome_name = ou, outcome_sha = .mv_key(ou, root), params = op, clumping = led$clumped_where, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), packages = .ogw_versions()))
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
   list(name = nm, reused = FALSE, ledger = led)
 }
@@ -353,7 +361,9 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
 ogw_mv_input <- function(exp_ids, out_id, root = studies_root()) {
   nm <- ogw_mv_find(exp_ids, out_id, root)
   if (is.null(nm)) stop("The multivariable data for these OpenGWAS downloads is not prepared yet. Open the Check step again to prepare it.", call. = FALSE)
-  s <- library_dataset(nm, root); d <- s$data; ex <- unlist(s$recipe$source$exposure_names); od <- library_dataset(s$recipe$source$outcome_name, root)
+  s <- library_dataset(nm, root); d <- s$data; ex <- sub("^lib:", "", unlist(exp_ids)); od <- library_dataset(sub("^lib:", "", out_id), root)
+  pm <- attr(nm, "perm"); if (!is.null(pm) && !identical(pm, seq_along(pm))) { cols <- c("beta_x_%d", "se_x_%d", "n_x_%d"); o <- d   # Round 116 (I-37): the stored set in the requested exposure order
+    for (k in seq_along(pm)) for (cc in cols) if (sprintf(cc, pm[k]) %in% names(o)) d[[sprintf(cc, k)]] <- o[[sprintf(cc, pm[k])]] }
   ds <- lapply(ex, function(e) library_dataset(e, root))
   list(exposure_label = paste(ex, collapse = " + "), outcome_label = od$recipe$trait, simulated = FALSE, gpop_x = .gwas_pop(ds[[1]]$recipe), gpop_y = .gwas_pop(od$recipe), anc_x = ds[[1]]$recipe$facts$ancestry %||% "?", anc_y = od$recipe$facts$ancestry %||% "?",
        exposure_labels = ex, ledger = list(mv = s$recipe$ledger), from_opengwas = TRUE,
@@ -434,7 +444,7 @@ mv_corr_nullz <- function(d1, d2, pmin = 0.5, blocks = 200L) {
 }
 
 #' Calculate the correlation for one pair of exposures (both with complete summary statistics in the Data library) and save it.
-mv_corr_compute <- function(h, a, b, root = studies_root(), ldsc_dir = ldsc_ref_dir()) {
+mv_corr_compute <- function(h, a, b, root = studies_root(), ldsc_dir = ldsc_ref_dir(), accept = NULL) {
   ov <- mv_overlap_get(h); k <- .mvo_key(a, b); e <- ov[[k]]
   if (is.null(e) || !identical(e$answer, "some")) stop("Answer Yes, some people are in both, first.")
   ids <- full_gwas_ids(c(e$a, e$b), root); st <- full_gwas_status(e$a, e$b, root)
@@ -448,7 +458,7 @@ mv_corr_compute <- function(h, a, b, root = studies_root(), ldsc_dir = ldsc_ref_
     if (!requireNamespace("GenomicSEM", quietly = TRUE)) stop("GenomicSEM is not installed in this runtime")
     nm <- vapply(ds, function(x) x$recipe$trait %||% "", "")
     p <- list(ex = e$a, out = e$b, exName = nm[1], outName = nm[2], folder = sprintf("XX_%s__%s", slugify(nm[1], 25L), slugify(nm[2], 25L)))
-    res <- ldsc_pair_run(h, p, NULL, root = root, dir = ldsc_dir)
+    res <- ldsc_pair_run(h, p, NULL, root = root, dir = ldsc_dir, accept = accept)   # Round 116 (I-41): the panel and tick from the overlap window
     ci <- res[res$quantity == "cross_trait_intercept", , drop = FALSE][1, ]
     list(ldsc_r = ci$estimate, ldsc_se = ci$se, ldsc_snps = res$snps[1], ldsc_folder = p$folder)
   }, error = function(err) list(ldsc_why = conditionMessage(err)))

@@ -626,7 +626,7 @@ library_list <- function(root = studies_root(), hidden = FALSE) {
   ld <- library_dir(root); if (!dir.exists(ld)) return(list())
   d <- list.dirs(ld, recursive = FALSE, full.names = TRUE); d <- d[file.exists(file.path(d, "recipe.json"))]
   if (!is.na(hidden) && exists("hidden_read", mode = "function")) { hn <- hidden_read("library", root); h <- basename(d) %in% hn; if (isTRUE(hidden)) h <- basename(d) %in% setdiff(hn, rm_pending_trash("library")); d <- d[if (isTRUE(hidden)) h else !h] }
-  recs <- lapply(d, function(x) tryCatch(jsonlite::fromJSON(file.path(x, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL))
+  recs <- lapply(d, function(x) tryCatch(recipe_read(file.path(x, "recipe.json")), error = function(e) NULL))   # Round 116 (I-38, I-45)
   Filter(Negate(is.null), recs)
 }
 
@@ -665,5 +665,13 @@ library_dataset <- function(trait, root = studies_root()) {
 library_recipe <- function(trait, root = studies_root()) {
   rf <- file.path(library_dir(root), basename(trait), "recipe.json")
   if (!file.exists(rf)) stop("The dataset \"", trait, "\" is not in the Data library any more.")
-  jsonlite::fromJSON(rf, simplifyVector = FALSE)
+  recipe_read(rf)   # Round 116 (I-38, I-45)
+}
+#' Round 116 (I-45): read a recipe.json as UTF-8; text saved as "<U+00F6>" (a non-UTF-8 locale) is repaired in the file itself, once,
+#' by replacing only those escapes in the JSON text (the structure and numbers stay exactly as saved).
+recipe_read <- function(rf) {
+  txt <- rawToChar(readBin(rf, "raw", file.info(rf)$size)); Encoding(txt) <- "UTF-8"
+  if (grepl("<U+", txt, fixed = TRUE)) {   # as JSON escapes (\u00f6), so even a quote or a backslash stays valid JSON; beyond U+FFFF as the character
+    fx <- fix_uesc(gsub("<U\\+([0-9A-Fa-f]{4})>", "\\\\u\\1", txt)); if (!identical(fx, txt)) { txt <- fx; try(atomic_write_text(rf, txt), silent = TRUE) } }
+  jsonlite::fromJSON(txt, simplifyVector = FALSE)
 }

@@ -184,7 +184,7 @@ mediation_prepare <- function(x, ms, y, jwt = NULL, offline = FALSE, root = stud
       r <- ogw_ensure_outcome(src, rm$trait, rx$trait, ry$source$params %||% list(proxies = TRUE, rsq = 0.8, maf_threshold = 0.42), jwt, offline, root, get_outcome); m_out[i] <- paste0("lib:", r$name); notes <- c(notes, r$note)
     } else { m_out[i] <- ms[i]
       r <- ogw_ensure_exposure(src, rm$trait, rx$source$params, jwt, offline, root, get_exposure); m_inst[i] <- paste0("lib:", r$name); notes <- c(notes, r$note) } }
-  for (i in seq_along(ms)) { r <- ogw_mv_build(c(x, m_inst[i]), y, jwt, offline, root, backend, panel); if (!isTRUE(r$reused)) notes <- c(notes, sprintf("prepared \"%s\"", r$name)) }
-  if (length(ms) > 1) { r <- ogw_mv_build(c(x, m_inst), y, jwt, offline, root, backend, panel); if (!isTRUE(r$reused)) notes <- c(notes, sprintf("prepared \"%s\"", r$name)) }
+  for (i in seq_along(ms)) { r <- ogw_mv_build(c(x, m_inst[i]), y, jwt, offline, root, backend, panel); notes <- c(notes, sprintf(if (isTRUE(r$reused)) "reused \"%s\"" else "prepared \"%s\"", r$name)) }
+  if (length(ms) > 1) { r <- ogw_mv_build(c(x, m_inst), y, jwt, offline, root, backend, panel); notes <- c(notes, sprintf(if (isTRUE(r$reused)) "reused \"%s\"" else "prepared \"%s\"", r$name)) }
   list(m_out = as.list(m_out), m_inst = as.list(m_inst), y_tot = yt$out, notes = notes[nzchar(notes)])
 }

@@ -174,7 +174,7 @@ ogw_cache_file <- function() file.path(settings_dir(), "opengwas_catalogue.rds")
 #' Keep only what the search shows (no personal data is in the catalogue), with every column present and typed.
 ogw_tidy_catalogue <- function(d) {
   d <- as.data.frame(d, stringsAsFactors = FALSE)
-  for (k in OGW_COLS_CHR) d[[k]] <- if (k %in% names(d)) as.character(d[[k]]) else NA_character_
+  for (k in OGW_COLS_CHR) d[[k]] <- if (k %in% names(d)) fix_uesc(enc2utf8(as.character(d[[k]]))) else NA_character_   # Round 116 (I-38)
   for (k in OGW_COLS_NUM) d[[k]] <- if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NA_real_
   d <- d[!is.na(d$id) & nzchar(d$id), c(OGW_COLS_CHR, OGW_COLS_NUM), drop = FALSE]
   d <- d[!duplicated(d$id), , drop = FALSE]; rownames(d) <- NULL; d
@@ -184,7 +184,10 @@ ogw_catalogue_status <- function() {
   x <- tryCatch(readRDS(f), error = function(e) NULL); if (is.null(x)) return(list(have = FALSE))
   list(have = TRUE, n = nrow(x$data), fetched = x$fetched, age_days = round(as.numeric(difftime(Sys.time(), as.POSIXct(x$fetched, tz = "UTC"), units = "days")), 1))
 }
-ogw_catalogue_read <- function() { f <- ogw_cache_file(); if (!file.exists(f)) return(NULL); x <- tryCatch(readRDS(f), error = function(e) NULL); if (is.null(x)) NULL else x$data }
+ogw_catalogue_read <- function() { f <- ogw_cache_file(); if (!file.exists(f)) return(NULL); x <- tryCatch(readRDS(f), error = function(e) NULL); if (is.null(x)) return(NULL)
+  d <- x$data; ch <- FALSE; for (k in intersect(OGW_COLS_CHR, names(d))) { v <- fix_uesc(d[[k]]); if (!identical(v, d[[k]])) { d[[k]] <- v; ch <- TRUE } }   # Round 116 (I-38)
+  if (ch) try({ x$data <- d; tmp <- paste0(f, ".tmp"); saveRDS(x, tmp); file.rename(tmp, f) }, silent = TRUE)   # Round 116 (I-45): the repaired catalogue is saved once
+  d }
 #' Download the list of all public datasets (about 50 000 rows) and keep it on this computer, so searching is instant and works offline.
 ogw_catalogue_update <- function(jwt, offline = FALSE, backend = ogw_backend()) {
   .ogw_need(jwt, offline)
@@ -387,6 +390,11 @@ ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = 
   .ogw_need(jwt, offline)
   if (!is.finite(rsq) || rsq < 0.5 || rsq > 1) stop("The proxy r² must be between 0.5 and 1.", call. = FALSE)
   if (!is.finite(maf) || maf <= 0 || maf > 0.5) stop("The allele frequency limit for palindromic proxies must be above 0 and at most 0.5.", call. = FALSE)
+  # Round 116 (I-44): a complete GWAS holds millions of variants, not instruments; it is refused from its recipe, before its table is read
+  rx <- tryCatch(library_recipe(exposure_name, root), error = function(e) NULL)
+  if (!is.null(rx) && (isTRUE(rx$complete_gwas) || identical(rx$facts$scope, "genomewide") || identical(rx$source$type, "opengwas_vcf")))
+    stop(sprintf("\"%s\" is a complete GWAS (%s variants), not a set of instruments. Choose an instrument download of this exposure (Use as exposure in the Data library), or select its instruments on the Data step first.",
+                 exposure_name, if (is.numeric(rx$rows_kept)) format(rx$rows_kept, big.mark = ",", scientific = FALSE) else "millions of"), call. = FALSE)
   ex <- library_dataset(exposure_name, root)
   if (!isTRUE(ex$recipe$usable_as_exposure)) stop("\"", exposure_name, "\" is not a set of independent instruments, so there is nothing to look up.", call. = FALSE)
   snps <- unique(ex$data$snp[!is.na(ex$data$snp) & grepl("^rs[0-9]+$", ex$data$snp)])

@@ -353,8 +353,8 @@ ldref_resolve <- function(recs, method, accept = NULL, dir = ldsc_ref_dir(), pan
   pop <- if (i$fixed || is.null(accept$pop)) i$pop else toupper(as.character(accept$pop))
   if (!pop %in% names(LDREF_PEOPLE)) stop("Choose one of the 1000 Genomes panels (EUR, EAS, AFR, AMR, SAS).", call. = FALSE)
   if (i$needs_accept && !isTRUE(as.logical(accept$ok %||% FALSE)))
-    stop(sprintf("%s: there is no LD reference for %s ancestry. Choose a panel and tick \"I accept this and take responsibility for it\" to run %s.",
-                 paste(vapply(i$unknown, function(x) sprintf("\"%s\" is labelled %s", x$trait, x$label), ""), collapse = "; "), if (length(i$unknown) == 1) i$unknown[[1]]$label else "these", i$name), call. = FALSE)
+    stop(sprintf("%s: there is no LD reference for %s. Choose a panel and tick \"I accept this and take responsibility for it\" to run %s.",   # Round 116 (I-41): "these ancestries"
+                 paste(vapply(i$unknown, function(x) sprintf("\"%s\" is labelled %s", x$trait, x$label), ""), collapse = "; "), if (length(i$unknown) == 1) paste(i$unknown[[1]]$label, "ancestry") else "these ancestries", i$name), call. = FALSE)
   av <- i$avail[[pop]]
   if (i$needs$scores && !av$scores) stop(sprintf("LD scores for %s have not been computed yet. Compute them in the LD score regression section (about 30 minutes, once for this computer).", pop), call. = FALSE)
   if (i$needs$panel && !av$panel) stop(sprintf("%s clumps with PLINK and the 1000 Genomes %s panel; install that panel first (Settings, LD reference panel).", i$name, pop), call. = FALSE)

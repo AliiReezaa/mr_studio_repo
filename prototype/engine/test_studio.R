@@ -2066,7 +2066,7 @@ local({
       "global.send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } sent.push(t); };",
       "global.handle = (m) => { if (m.t === 'pair_done') { S.run.done++; S.payloads[m.folder] = 1; } if (m.t === 'run_queue_done') { S.run.state = 'done'; send('mediation'); } render(); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
-      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('route') + grab('applyStudy'));",
+      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('route') + grab('applyStudy'));",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running', done: 0, total: 2 }; S.ldsc = { P01: { rows: ['A'] } };",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} }); const freshB = S.name === 'B' && !S.run && !Object.keys(S.ldsc).length;",
       "drawn = 0; route({ t: 'pair_done', _study: 'A', folder: 'P01' }); route({ t: 'run_queue_done', _study: 'A' }); const quietB = S.name === 'B' && !S.payloads.P01 && sent.length === 0;",
@@ -2211,7 +2211,7 @@ local({
          grepl("was downloaded from OpenGWAS only for the instruments of \"BMI\"", d) && grepl("choose the outcome's complete GWAS or import it", d) && identical(e$out, "lib:My CHD"))
   app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   expect("Round 88: the engine prepares a two-sample study's outcomes on request, the study's own outcomes preferred",
-         grepl("out_prepare = {", app, fixed = TRUE) && grepl("prefer = pref", app, fixed = TRUE) && grepl('ev("out_ready", rows = rows)', app, fixed = TRUE))
+         grepl("out_prepare = {", app, fixed = TRUE) && grepl("prefer = pref", app, fixed = TRUE) && grepl('ev("out_ready", sid = a$sid, rows = rows)', app, fixed = TRUE))
   if (nzchar(Sys.which("node"))) {
     f <- tempfile(fileext = ".js"); on.exit(unlink(f), add = TRUE)
     writeLines(c(sprintf("const src = require('fs').readFileSync(%s, 'utf8');", deparse(normalizePath(file.path(args_dir, "ui", "studio.js")))),
@@ -2273,7 +2273,7 @@ local({
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
       "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => 0;",
       "global.S = { lives: {}, _pin: {}, _top: {} };",
-      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));",
+      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running' }; liveOpen('run'); liveAdd('Method 5 of 7: MR-PRESSO', '', 'run_all');",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} });",
       "S._quiet = false; inStudy('A', () => liveAdd('MR-PRESSO is still running (45 s so far)', '', 'run_all'));",
@@ -3192,7 +3192,7 @@ const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j
 const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0;
-eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));
+eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));
 applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
 const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
 eval(arr('DETECTORS') + grab('detInfo'));
@@ -3477,4 +3477,104 @@ const card = !/set them in Customise/.test(src) && /btn\('mvo_goto', 'Change the
 console.log([ask, both, free, card].join(' '));)---", f)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
   ok <- identical(o, paste(rep("true", 4), collapse = " ")); if (!ok) message(o); ok })
+if (nzchar(Sys.which("node"))) expect("Round 116 (I-39, I-40): Methods says the data are not checked yet; preparation results stay with their study", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+const line = (p) => src.split('\n').find((l) => l.startsWith(p)) + '\n';
+global.S = { facts: null, factErr: [], parked: {} };
+eval(grab('notChecked') + grab('methodState') + grab('prepReset') + grab('handle') + line('const PREP_EVS') + line('const sidNow').replace('const ', 'global.sidNow = ').replace('sidNow = () =>', '() =>'));
+const ms = methodState({ id: 'egger', built: true, min: 3 }); const locked = ms.st === 'locked' && /not checked yet/.test(ms.why);
+const panel = /'Not checked yet' : 'What the engine found for '/.test(src) && /nc \? '' : '<div style="font-size:12px;color:var\(--mute\);padding:12px;border-radius:12px;background:var\(--panel2\)">Estimated run time/.test(src) && /nc \? '\u2026' : fc\.some/.test(src);
+S.study = { name: 'B' }; S.parked = { A: { mvBusy: true, facts: [1] } }; S.revNote = ['x'];
+const r = handle({ t: 'mv_ready', sid: 'A', rows: [{ ok: true, note: 'reused' }] }); const dropped = r === undefined && S.revNote.length === 1 && S.parked.A.mvBusy === false && S.parked.A.facts === null;
+S.facts = [1]; S.factErr = ['e']; S.revFailed = [1]; S.revBusy = true; prepReset(); const reset = S.facts === null && !S.factErr.length && !S.revFailed.length && !S.revNote.length && !S.revBusy;
+const wired = /function freshSettings\(\) \{ prepReset\(\);/.test(src) && /if \(!S\.study \|\| S\.study\.name !== m\.name\) prepReset\(\);/.test(src) && /'factErr', 'revErr', 'revNote', 'revFailed', 'feas', 'oprepBusy'/.test(src) && src.includes("'bidir_prepare'].indexOf(t) >= 0 ? { sid: S.study ? S.study.name : '' } : {}");
+console.log([locked, panel, dropped, reset, wired].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ap <- readLines(file.path(args_dir, "app.R"))
+  ok <- identical(o, paste(rep("true", 5), collapse = " ")) && sum(grepl("sid = a$sid", ap, fixed = TRUE)) == 6L; if (!ok) message(o); ok })
+if (nzchar(Sys.which("node"))) expect("Round 116 (I-41, I-42): the overlap window offers the LD panel and the tick, with one full stop; the outcome lookup lists only instrument datasets", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+const line = (p) => src.split('\n').find((l) => l.startsWith(p)) + '\n';
+global.S = {}; global.esc = (x) => String(x); global.ghost = (l, a, v) => '<button data-a="' + a + '" data-v="' + v + '">' + l + '</button>';
+eval(grab('mvoLdAcc') + grab('instrLib') + line('const POPN').replace('const POPN', 'global.POPN'));
+const h = mvoLdAcc('a & b', 'x is labelled Mixed: there is no LD reference for these ancestries. Choose a panel and tick "I accept this and take responsibility for it" to run LDSC.');
+const offer = /data-a="mvo_pop"/.test(h) && /data-a="mvo_acc"/.test(h) && /data-a="mvo_calc"/.test(h) && mvoLdAcc('a & b', 'GenomicSEM is not installed') === '';
+const stop1 = src.includes("esc(String(e.ldsc_why).replace(") && src.includes("+ '. The null-variant value is used.</div>' + mvoLdAcc(pr.k, e.ldsc_why)") && src.includes("accept: { pop: acc.pop, ok: true }");
+const lst = [{ usable_as_exposure: true, facts: { scope: 'genomewide' } }, { usable_as_exposure: true, source: { type: 'opengwas_vcf' } }, { usable_as_exposure: true, source: { type: 'opengwas' } }, { usable_as_exposure: true, complete_gwas: true }, { usable_as_exposure: false }].filter(instrLib).length === 1;
+const used = (src.match(/libNewest\(\(S\.lib \|\| \[\]\)\.filter\(instrLib\)\)/g) || []).length === 2;
+console.log([offer, stop1, lst, used].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  lc <- readLines(file.path(args_dir, "ldsc_core.R")); ap <- readLines(file.path(args_dir, "app.R"))
+  ok <- identical(o, paste(rep("true", 4), collapse = " ")) && any(grepl('"these ancestries"', lc, fixed = TRUE)) && any(grepl("mv_corr_compute(h, a$a, a$b, accept = a$accept)", ap, fixed = TRUE)); if (!ok) message(o); ok })
+# ---- Round 116 (I-37): a joint set is reused by content (another exposure order, another library name) ----
+local({ root <- file.path(tempfile("ogwmv37"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE)
+  set.seed(37); snps <- sprintf("rs%d", 1:30); truth <- list(`ieu-x1` = rnorm(30, 0, .05), `ieu-x2` = rnorm(30, 0, .05)); truth$`ieu-y` <- 0.3 * truth$`ieu-x1` + rnorm(30, 0, .002)
+  mkx <- function(name, id, rows, sha) { dd <- file.path(library_dir(root), name); dir.create(dd)
+    lib_table_write(data.frame(snp = snps[rows], ea = "A", oa = "C", eaf = .3, beta = truth[[id]][rows], se = .002, p = 1e-12 / seq_along(rows), stringsAsFactors = FALSE), dd, "standardised")
+    atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = name, usable_as_exposure = TRUE, usable_as_outcome = FALSE, facts = list(ancestry = "EUR", n = 1e5, kind = "continuous"),
+      original = list(sha256 = sha), source = list(type = "opengwas", role = "exposure", id = id, params = list(pval = 5e-8))), auto_unbox = TRUE)) }
+  mkx("X1", "ieu-x1", 1:15, "h1"); mkx("X2", "ieu-x2", 12:30, "h2"); mkx("X1 again", "ieu-x1", 1:15, "h1")
+  dd <- file.path(library_dir(root), "Y"); dir.create(dd); lib_table_write(data.frame(snp = "rs101", ea = "A", oa = "C", beta = 0, se = 1), dd, "standardised")
+  atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = "Y", usable_as_exposure = FALSE, usable_as_outcome = TRUE, facts = list(ancestry = "EUR", kind = "continuous"),
+    original = list(sha256 = "hy"), source = list(type = "opengwas", role = "outcome", id = "ieu-y", params = list(proxies = TRUE, rsq = 0.8, maf_threshold = 0.3))), auto_unbox = TRUE))
+  asked <- 0L; said <- character()
+  bk <- list(clump = function(snps, p, r2, kb, pop, jwt) snps,
+             outcome = function(q, id, proxies, rsq, maf, jwt) { asked <<- asked + 1L; i <- match(q, snps)
+               data.frame(SNP = q, effect_allele.outcome = "A", other_allele.outcome = "C", eaf.outcome = .3, beta.outcome = truth[[id]][i], se.outcome = .002, pval.outcome = .01, samplesize.outcome = 1e5, stringsAsFactors = FALSE) })
+  r1 <- ogw_mv_build(c("lib:X1", "lib:X2"), "lib:Y", "tok", root = root, backend = bk, panel = FALSE); n1 <- asked
+  op <- options(mrstudio.say = function(m, w) said <<- c(said, m)); on.exit(options(op))
+  r2 <- ogw_mv_build(c("lib:X2", "lib:X1"), "lib:Y", "tok", root = root, backend = bk, panel = FALSE)
+  r3 <- ogw_mv_build(c("lib:X1 again", "lib:X2"), "lib:Y", "tok", root = root, backend = bk, panel = FALSE)
+  a <- ogw_mv_input(c("lib:X1", "lib:X2"), "lib:Y", root = root)$input$data; b <- ogw_mv_input(c("lib:X2", "lib:X1"), "lib:Y", root = root)
+  expect("Round 116 (I-37): a joint set is reused for the exposures in another order or under another library name, with no new lookups, and the log says reused",
+         isTRUE(r2$reused) && isTRUE(r3$reused) && identical(r2$name, r1$name) && identical(r3$name, r1$name) && asked == n1 && length(list.dirs(library_dir(root), recursive = FALSE)) == 5L &&
+         sum(grepl("is reused", said)) == 2L)
+  expect("Round 116 (I-37): a reused set in another exposure order gives each column to the right exposure",
+         isTRUE(all.equal(b$input$data$beta_x_1, a$beta_x_2)) && isTRUE(all.equal(b$input$data$beta_x_2, a$beta_x_1)) && identical(b$exposure_labels, c("X2", "X1")))
+  mkx("X3", "ieu-x1", 1:15, "h3")
+  expect("Round 116 (I-37): different exposure data is not matched", is.null(ogw_mv_find(c("lib:X3", "lib:X2"), "lib:Y", root = root))) })
+# ---- Round 116 (I-38): names saved as "<U+00F6>" are shown with their characters; the engine starts in a UTF-8 locale ----
+local({ root <- file.path(tempfile("utf38"), "MR Studio"); dd <- file.path(library_dir(root), "Stroke 38"); dir.create(dd, recursive = TRUE)
+  writeLines('{"trait": "Stroke 38", "source": {"type": "opengwas", "author": "D<U+00F6>nerta<U+015F> HM", "year": 2021}}', file.path(dd, "recipe.json"))
+  a1 <- library_recipe("Stroke 38", root)$source$author; a2 <- library_list(root)[[1]]$source$author
+  want <- c(68L, 246L, 110L, 101L, 114L, 116L, 97L, 351L, 32L, 72L, 77L)
+  mn <- readLines(file.path(args_dir, "main.R"))
+  cat0 <- ogw_tidy_catalogue(data.frame(id = "x", author = "M<U+00FC>ller", stringsAsFactors = FALSE))
+  expect("Round 116 (I-38): a recipe or catalogue name saved as <U+00F6> is read back with its characters, and main.R sets a UTF-8 locale before the engine is read",
+         identical(utf8ToInt(a1), want) && identical(utf8ToInt(a2), want) && identical(utf8ToInt(cat0$author), c(77L, 252L, 108L, 108L, 101L, 114L)) &&
+         identical(fix_uesc(list(1, NULL, "plain")), list(1, NULL, "plain")) &&
+         any(grepl("Sys.setlocale(\"LC_CTYPE\", lc)", mn, fixed = TRUE)) && which(grepl("Sys.setlocale", mn))[1] < which(grepl("gate.R", mn, fixed = TRUE))[1]) })
+# ---- Round 116 (I-44, I-45): a complete GWAS is refused for an outcome lookup; a recipe with "<U+00F6>" is repaired in its file ----
+local({ root <- file.path(tempfile("r4445"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE)
+  dd <- file.path(library_dir(root), "LDL complete"); dir.create(dd)
+  lib_table_write(data.frame(snp = c("rs1", "rs2"), ea = "A", oa = "C", beta = 0.1, se = 0.01, p = 1e-9), dd, "standardised")
+  writeLines('{"trait": "LDL complete", "usable_as_exposure": true, "usable_as_outcome": true, "rows_kept": 2400000, "facts": {"scope": "genomewide"}, "source": {"type": "opengwas_vcf", "id": "ieu-a-300"}}', file.path(dd, "recipe.json"))
+  called <- FALSE; bk <- list(outcome = function(...) { called <<- TRUE; data.frame() }, info = function(...) data.frame())
+  e1 <- err_of(ogw_get_outcome("ieu-a-7", "LDL complete", tok_ok, root = root, backend = bk))
+  d3 <- file.path(library_dir(root), "BMI imported full"); dir.create(d3); lib_table_write(data.frame(snp = "rs1", ea = "A", oa = "C", beta = 0.1, se = 0.01, p = 1e-9), d3, "standardised")
+  writeLines('{"trait": "BMI imported full", "usable_as_exposure": true, "usable_as_outcome": true, "complete_gwas": true, "rows_kept": 9000000, "source": {"type": "import"}}', file.path(d3, "recipe.json"))
+  e3 <- err_of(ogw_get_outcome("ieu-a-7", "BMI imported full", tok_ok, root = root, backend = bk))
+  expect("Round 116 (I-44): the engine refuses a complete GWAS as the exposure of an outcome lookup, before any request, and says what to choose",
+         grepl("is a complete GWAS (2,400,000 variants), not a set of instruments", e1, fixed = TRUE) && grepl("instrument download", e1) && grepl("is a complete GWAS (9,000,000 variants)", e3, fixed = TRUE) && !called)
+  d2 <- file.path(library_dir(root), "Stroke 45"); dir.create(d2)
+  raw <- '{"trait": "Stroke 45", "rows_kept": 123456789.125, "list1": ["a"], "empty": {}, "source": {"author": "D<U+00F6>nerta<U+015F> HM", "q": "x<U+0022>y"}}'
+  writeLines(raw, file.path(d2, "recipe.json"))
+  r1 <- library_recipe("Stroke 45", root); txt <- paste(readLines(file.path(d2, "recipe.json"), warn = FALSE), collapse = "")
+  r2 <- jsonlite::fromJSON(file.path(d2, "recipe.json"), simplifyVector = FALSE); m1 <- file.mtime(file.path(d2, "recipe.json")); Sys.sleep(1.1); r3 <- library_recipe("Stroke 45", root)
+  expect("Round 116 (I-45): a recipe saved with <U+00F6> is repaired in the file once (JSON escapes, structure and numbers as saved), and read the same afterwards",
+         !grepl("<U+", txt, fixed = TRUE) && grepl("\\u00F6", txt, fixed = TRUE) && grepl("123456789.125", txt, fixed = TRUE) && grepl('"list1": ["a"]', txt, fixed = TRUE) &&
+         identical(utf8ToInt(r2$source$author), c(68L, 246L, 110L, 101L, 114L, 116L, 97L, 351L, 32L, 72L, 77L)) && identical(r2$source$q, "x\"y") && identical(r1, r2) && identical(r3, r2) &&
+         identical(file.mtime(file.path(d2, "recipe.json")), m1)) })
+if (nzchar(Sys.which("node"))) expect("Round 116 (I-43): the Data step readiness panel names the units of the chosen exposures, not per unit", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+global.S = { ex: ['lib:a', 'lib:b', 'lib:c'] }; global.perUnit = (i) => (i === 'lib:a' ? 'per year' : 'per unit');
+eval(grab('unitsNow'));
+const one = unitsNow() === 'per year, unit not stated'; S.ex = []; const none = unitsNow() === 'no exposure chosen yet';
+const wired = src.includes("rd('Units', esc(unitsNow()))") && src.includes("rd('Units', 'simulated')") && !src.includes('Units passport complete') && !src.includes("'as you declared'");
+console.log([one, none, wired].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
