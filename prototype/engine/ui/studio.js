@@ -953,8 +953,11 @@ function mvCovPanel() {
     body = '<div style="font-size:13px">From individual-level data: <span class="mono">' + esc(cur.source) + '</span>, ' + cur.people + ' people, ' + cur.variants + ' variants (exposure columns ' + esc((cur.exposure_cols || []).join(', ')) + '). The phenotypic correlation settings are not used.</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btn('mvc_choose', 'Replace file') + btn('mvc_clear', 'Use phenotypic correlations instead') + '</div>';
   } else {
-    body = '<div style="font-size:13px">Phenotypic correlations: set them in Customise for MVMR-IVW or MVMR Q-minimisation (0 means the exposure GWAS do not share participants). If the exposures were measured in the same people and you have their genotypes, the covariances can be computed from that individual-level data instead.</div>' +
-      '<div>' + btn('mvc_choose', 'Use individual-level data…') + '</div>';
+    const P = mvoPairs();   // Round 116 (I-33): the correlations come from the sample overlap answers on the Check screen
+    body = '<div style="font-size:13px">Correlations between the exposures come from your answers to the sample overlap question on the Check screen (0 for different cohorts, calculated from the complete GWAS when the studies share people).</div>' +
+      (P.length ? '<ul style="margin:0;padding-left:18px;font-size:13px;display:flex;flex-direction:column;gap:4px">' + P.map((pr) => '<li>' + esc(mvoLine(pr)) + '</li>').join('') + '</ul>' : '') +
+      '<div style="font-size:13px">If the exposures were measured in the same people and you have their genotypes, the covariances can be computed from that individual-level data instead.</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' + (P.length ? btn('mvo_goto', 'Change the overlap answers') : '') + btn('mvc_choose', 'Use individual-level data…') + '</div>';
   }
   return '<div style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:16px"><div style="font-size:12px;color:var(--mute)">Covariance of the exposure associations (conditional F, Q_A, Q-minimisation)</div>' + body +
     '<div style="font-size:12px;color:var(--mute)">Only the covariance table, which is summary-level, is saved in the study. The individual-level file is read once and not copied.</div></div>';
@@ -1263,7 +1266,7 @@ function vCheck() {
     '<div style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start"><section style="flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:10px">' + items + powerBox() + '</section>' +
     '<aside style="flex:1 1 300px;max-width:380px;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:20px"><div><div style="font-size:12px;color:var(--mute);margin-bottom:6px">Result of the check</div><div style="display:flex;align-items:baseline;gap:8px"><span class="mono" style="font-size:40px;font-weight:500;letter-spacing:-0.04em">' + passed + '</span><span style="color:var(--mute)">of ' + C6.length + ' passed</span></div><div style="margin-top:6px;color:' + (rev ? 'var(--warn)' : 'var(--accent)') + '">' + (rev ? rev + (rev === 1 ? ' item' : ' items') + ' to review.' : (nb ? 'Everything that can be tested is in order.' : 'Everything is in order.')) + '</div></div>' +
     (none ? '<div role="alert" style="font-size:12px;color:var(--warn);padding:12px;border-radius:12px;background:var(--panel2)">No pair can run yet. Fix the problem on the Data step: the next steps need at least one pair that passes.</div>' + cta('Back to data', 'nav', 'data')
-      : '<div style="font-size:12px;color:var(--mute);padding:12px;border-radius:12px;background:var(--panel2)">' + (S.factErr.length ? 'Pairs with a data problem will not run. The others can continue, and each open item will be reported as a limitation in your draft text.' : 'Nothing is blocked. You can continue, and each open item will be reported as a limitation in your draft text.') + '</div>' +
+      : '<div style="font-size:12px;color:var(--mute);padding:12px;border-radius:12px;background:var(--panel2)">' + checkGate() + '</div>' +
     cta('Continue to methods' + svg(IC.arrow, 16, 2.2), 'c_next')) + '</aside></div>' + DEMO_NOTE;
   const L = S.lives.check, lsum = L && !L.open && L.lines.length ? '<details style="box-sizing:border-box;padding:14px 18px;border-radius:14px;background:var(--panel2);font-size:13px"><summary style="cursor:pointer;font-weight:550">What the app did in the background (' + L.lines.length + ' step' + (L.lines.length === 1 ? '' : 's') + ', ' + mmss((L.end || Date.now()) - L.t0) + ')</summary><ol style="margin:10px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px">' +
     L.lines.map((x) => '<li>' + esc(x.msg) + (x.why ? '<div style="font-size:12px;color:var(--mute)">' + esc(x.why) + '</div>' : '') + '</li>').join('') + '</ol></details>' : '';
@@ -1337,6 +1340,13 @@ function vMvo() {
 }
 // Round 116 (I-23): one validator for every dataset and the study as a whole, run on the Check screen before every run
 function valAsk() { if (!S.study || !(S.pairs || []).length) return; S.validAsked = true; S.validBusy = true; send('validate', { pairs: (S.pairs || []).map((p) => ({ ex: p.ex, out: p.out, med: p.med || null })) }); }
+function checkGate() {   // Round 116 (I-34): the panel says what still stops the methods step
+  const need = [];
+  if (valRows('BLOCK').length) need.push('fix the data problems marked BLOCK in Data validation');
+  if (mvoPairs().length && !mvoReady()) need.push('answer the sample overlap question for every pair of exposures');
+  if (need.length) return 'Before the methods: ' + need.join(', and ') + '. Other open items will be reported as limitations in your draft text.';
+  return S.factErr.length ? 'Pairs with a data problem will not run. The others can continue, and each open item will be reported as a limitation in your draft text.' : 'Nothing is blocked. You can continue, and each open item will be reported as a limitation in your draft text.';
+}
 function valRows(lv) { return ((S.valid && S.valid.rows) || []).filter((r) => !lv || r.level === lv); }
 function valRow() {
   if (S.validBusy && !S.valid) return ['Data validation', 'Checking every dataset of the study (structure, impossible values, units, alleles) and the study as a whole. The first check of a complete GWAS reads the whole file.', 'NOT RUN'];
@@ -2460,6 +2470,7 @@ function onClick(e) {
     case 'val_open': S.validOpen = true; render(); break;
     case 'val_close': S.validOpen = false; render(); break;
     case 'val_close_bg': if (e.target === t) { S.validOpen = false; render(); } break;
+    case 'mvo_goto': S.mvoOpen = true; if (!S.mvoAsked) mvoAsk(); go('check'); break;   // Round 116 (I-33)
     case 'mvo_open': S.mvoOpen = true; if (!S.mvoAsked) mvoAsk(); render(); break;
     case 'mvo_close': S.mvoOpen = false; render(); break;
     case 'mvo_close_bg': if (e.target === t) { S.mvoOpen = false; render(); } break;

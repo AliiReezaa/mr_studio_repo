@@ -1434,6 +1434,7 @@ studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "e
 dataset_validate_cached <- function(name, root = studies_root()) {
   dir <- file.path(library_dir(root), basename(name)); fs <- c(lib_table_path(dir, "standardised"), file.path(dir, "standardised.csv"), file.path(dir, "recipe.json"))
   fs <- fs[file.exists(fs)]; sig <- paste(vapply(fs, function(f) paste(file.size(f), format(file.mtime(f), "%Y%m%d%H%M%OS3")), ""), collapse = ";")
+  sig <- paste0("rules-2;", sig)   # Round 116 (I-35): results saved under the earlier P value rule are checked again
   cf <- file.path(dir, "validation.json"); c0 <- if (file.exists(cf)) tryCatch(jsonlite::fromJSON(cf), error = function(e) NULL) else NULL
   if (!is.null(c0) && identical(c0$sig, sig)) { r <- as.data.frame(c0$rows, stringsAsFactors = FALSE); if (!nrow(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE); return(r) }
   ds <- library_dataset(name, root); f <- ds$recipe$facts %||% list(); f$unit <- ds$recipe$source$unit %||% f$unit

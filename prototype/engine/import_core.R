@@ -477,11 +477,12 @@ values_check <- function(d, binary = FALSE) {
   if (!is.null(p) && !is.null(b) && !is.null(se)) {
     ok <- is.finite(p) & p > 0 & p <= 1 & is.finite(b) & is.finite(se) & se > 0
     if (sum(ok) >= 3) {
-      pz <- 2 * stats::pnorm(-abs(b[ok] / se[ok])); lpz <- log10(pmax(pz, 1e-300)); lp <- log10(p[ok])
-      off <- abs(lpz - lp) > 1 & !(pz > 0.1 & p[ok] > 0.1)
+      # Round 116 (I-35): log10 P from z on the log scale (no underflow); a stated P at a floor (OpenGWAS keeps 1e-200) with a smaller computed P agrees
+      lpz <- (log(2) + stats::pnorm(-abs(b[ok] / se[ok]), log.p = TRUE)) / log(10); pz <- 10^lpz; lp <- log10(p[ok])
+      off <- abs(lpz - lp) > pmax(1, 0.1 * abs(lp)) & !(pz > 0.1 & p[ok] > 0.1) & !(lp <= -15 & lpz <= lp)
       # Round 116: one or two disagreeing variants (rounding) are for review, not a block
       if (mean(off) > 0.05 && sum(off) >= 3L) { ex <- utils::head(which(off), 3); ids <- if ("snp" %in% names(d)) as.character(d$snp[ok][ex]) else as.character(ex)
-        blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), format(signif(pz[ex[1]], 3)))) }
+        blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), if (lpz[ex[1]] < -300) sprintf("about 1e%d", round(lpz[ex[1]])) else format(signif(pz[ex[1]], 3)))) }
       else if (any(off)) rev <- c(rev, sprintf("For %s of %s variants the effect and SE give a P value more than 10 times different from the stated one.", fm(sum(off)), fm(sum(ok))))
     }
   }

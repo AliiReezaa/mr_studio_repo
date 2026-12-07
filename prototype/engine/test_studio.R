@@ -3460,4 +3460,21 @@ const gate = /case 'c_next': if \(!mvoReady\(\)\)/.test(src) && /!\/\^mv_r_\\d_\
 console.log([three, none, waits, hand, calc, planned, gate].join(' '));)---", f)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f)
   ok <- identical(o, paste(rep("true", 7), collapse = " ")); if (!ok) message(o); ok })
+local({ d <- data.frame(snp = paste0("rs", 1:6), beta = c(0.5, 0.6, 0.7, 0.1, 0.2, 0.05), se = c(0.015, 0.01, 0.012, 0.01, 0.02, 0.01), p = c(1e-200, 1e-200, 1e-200, 1e-22, 1e-23, 5.7e-7))
+  a <- values_check(d); w <- d; w$p <- c(0.5, 0.6, 0.7, 0.8, 0.9, 0.4); w$beta[1] <- 0.9; w$se[1] <- 0.02; b <- values_check(w)
+  expect("Round 116 (I-35): P values at the OpenGWAS floor of 1e-200 and z beyond the double range agree with the effect and SE; wrong P columns are still refused",
+         !length(a$block) && !length(a$review) && length(b$block) == 1L && grepl("do not match the stated P", b$block) && grepl("about 1e-", b$block) &&
+         grepl('paste0("rules-2;", sig)', paste(deparse(dataset_validate_cached), collapse = "\n"), fixed = TRUE)) })
+if (nzchar(Sys.which("node"))) expect("Round 116 (I-33, I-34): the Check panel names what still stops the methods step, and the covariance card points to the overlap answers instead of Customise", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+global.S = { pairs: [{ mv: true, ex: ['lib:a', 'lib:b'], out: 'lib:y' }], params: {}, cat: { exposures: [] }, factErr: [], valid: { rows: [] } };
+eval(grab('mvoName') + grab('mvoPairs') + grab('mvoHand') + grab('mvoState') + grab('mvoReady') + grab('valRows') + grab('checkGate'));
+const ask = /^Before the methods: answer the sample overlap/.test(checkGate());
+S.valid.rows = [{ level: 'BLOCK' }]; const both = /BLOCK in Data validation, and answer the sample overlap/.test(checkGate());
+S.valid.rows = []; S.mvov = { 'lib:a & lib:b': { answer: 'none' } }; const free = /^Nothing is blocked/.test(checkGate());
+const card = !/set them in Customise/.test(src) && /btn\('mvo_goto', 'Change the overlap answers'\)/.test(src) && /case 'mvo_goto': S\.mvoOpen = true;/.test(src);
+console.log([ask, both, free, card].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, paste(rep("true", 4), collapse = " ")); if (!ok) message(o); ok })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
