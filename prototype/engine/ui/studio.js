@@ -145,9 +145,15 @@ const h1pair = (a, b) => { const sp = 'min-width:0;overflow:hidden;text-overflow
 const h1 = (t) => '<h1 style="margin:0 0 8px;font-size:32px;line-height:1.15;letter-spacing:-0.025em;font-weight:650">' + t + '</h1>';
 const sub = (t) => '<p style="margin:0;color:var(--mute)">' + t + '</p>';
 const num = (x, d) => (x == null || isNaN(x)) ? '' : Number(x).toPrecision(d || 3).replace(/\.?0+$/, (m) => m.indexOf('e') >= 0 ? m : '').replace(/^(-?)0\.0+(\d)/, '$1' + '0.' + '$2');
-const fx = (x, d) => { if (x == null || isNaN(x)) return ''; const a = Math.abs(x); if (a !== 0 && (a < 0.001 || a >= 1e5)) return Number(x).toExponential(2); return Number(x).toFixed(d == null ? (a < 0.1 ? 4 : 3) : d); };
+// Round 117 (I-55, I-62): effects in fixed notation with at least two significant digits (-0.00069, not -6.92e-4; 0.00030, never 0.000);
+// scientific notation only below 1e-8 or from 1e5. P values keep their own format (fp).
+const fxDig = (a, d) => (a === 0 || !isFinite(a)) ? d : Math.min(8, Math.max(d, 1 - Math.floor(Math.log10(a))));
+const fx = (x, d) => { if (x == null || isNaN(x)) return ''; const a = Math.abs(x); if (a !== 0 && (a < 1e-8 || a >= 1e5)) return Number(x).toExponential(2); return Number(x).toFixed(fxDig(a, d == null ? (a < 0.1 ? 4 : 3) : d)); };
 // Round 110a: a confidence interval as text; a method without one (PPMR) reads 'no CI' (exp(null) was 1, so it read 1.00 to 1.00).
-const CI = (lo, hi, d, ex, fixed) => { const ok = (v) => v != null && v !== '' && isFinite(Number(v)); if (!ok(lo) || !ok(hi)) return 'no CI'; const t = (v) => { const w = ex ? Math.exp(Number(v)) : Number(v); return fixed ? w.toFixed(d) : fx(w, d); }; return t(lo) + ' to ' + t(hi); };
+const CI = (lo, hi, d, ex, fixed) => { const ok = (v) => v != null && v !== '' && isFinite(Number(v)); if (!ok(lo) || !ok(hi)) return 'no CI'; const w = (v) => ex ? Math.exp(Number(v)) : Number(v);
+  // Round 117 (I-55): both bounds with the same number of decimals, enough for the smaller one
+  const dd = fixed ? d : Math.max(fxDig(Math.abs(w(lo)), d == null ? 3 : d), fxDig(Math.abs(w(hi)), d == null ? 3 : d)), big = (v) => { const a = Math.abs(w(v)); return a !== 0 && (a < 1e-8 || a >= 1e5); };
+  const t = (v) => big(v) ? fx(w(v), d) : w(v).toFixed(dd); return t(lo) + ' to ' + t(hi); };
 const fp = (p) => p == null || isNaN(p) ? '' : p > 1 || p < 0 ? 'invalid' : (p < 1e-300 ? '< 1e-300' : p < 1e-3 ? Number(p).toExponential(2) : Number(p).toFixed(3));   // Round 91: an underflowed P is '< 1e-300', never 0.00e+0
 const fcol = (x) => { if (x == null || isNaN(x)) return ''; const a = Math.abs(x); if (a === 0) return '0'; if (a >= 0.001 && a < 1e5) return Number(x).toFixed(3); if (a >= 1e-6 && a < 1e5) return Number(x).toFixed(Math.min(8, 2 - Math.floor(Math.log10(a)))); return Number(x).toExponential(2); };   // Round 91: a table column stays in decimals (0.000109, not 1.09e-4 among 0.016)
 // Round 103: bootstrap MR-Egger and pIVW give P as a share of bootstrap draws; below 1 / draws it reads "< 0.001", never "< 1e-300".
@@ -219,6 +225,16 @@ function fmtBytes(b) { b = Number(b) || 0; return b < 1024 ? b + ' bytes' : b < 
 function unitOf(id) { const r = (S.cat.exposures || []).concat(S.cat.outcomes || []).find((x) => x.id === id); return (r && r.unit) || ''; }
 // Round 116 (I-43): the units of the chosen exposures for the Data step readiness panel ("per year, per SD"), or that a unit is not stated
 function unitsNow() { const ids = [].concat(S.ex || []); if (!ids.length) return 'no exposure chosen yet'; return Array.from(new Set(ids.map((i) => { const u = perUnit(i); return u === 'per unit' ? 'unit not stated' : u; }))).join(', '); }
+// Round 117 (I-56): on the Results screen and its figures, the trait its GWAS source names, not the Data library label; two datasets of
+// the same trait in one pair keep their labels (without the dataset ID suffix) so they stay apart. The same rule as .ctx_display in R.
+function dispNm(n) { const m = /^(.+?) \((?:ieu|ebi|ukb|finn|bbj|met|prot|eqtl|ubm)-[A-Za-z0-9_.-]+\)(?: live clump| clumped here| stored clumps)?(?: for .+)?$/.exec(String(n || '')); return m ? m[1] : String(n || ''); }
+function trOf(id) { const r = ((S.cat && S.cat.exposures) || []).concat((S.cat && S.cat.outcomes) || []).find((x) => x.id === id); return (r && r.trait) || ''; }
+function dispPair(p) { if (!p) return p; const ids = [].concat(p.ex), names = p.exNames && p.exNames.length === ids.length ? p.exNames.slice() : ids.length > 1 ? String(p.exName || '').split(' + ') : [p.exName];
+  const tr = ids.map(trOf).concat([trOf(p.out)]), nz = tr.filter(Boolean), same = nz.length !== new Set(nz).size;
+  const ex = ids.map((id, i) => (!same && tr[i]) || dispNm(names[i])), out = (!same && tr[tr.length - 1]) || dispNm(p.outName);
+  return Object.assign({}, p, { exName: ex.join(' + '), exNames: ids.length > 1 ? ex : p.exNames, outName: out }); }
+// Round 117 (I-56): the outcome's unit as its source states it, after "units of <outcome>"
+function outUnitNote(id) { if (!isLib(id)) return ''; const u = unitOf(id); return u ? ' (' + u + ')' : ' (unit not stated by the outcome GWAS)'; }
 function perUnit(id) { const u = unitOf([].concat(id)[0]); if (!u) return 'per unit'; if (/^SD\b|standard deviation/i.test(u)) return 'per SD'; if (/log ?odds/i.test(u)) return 'per unit of log odds'; return 'per ' + u.replace(/\s*\(.*$/, '').replace(/s$/, ''); }
 function unitIn(id) { const w = perUnit(id).replace(/^per /, ''); return 'in ' + (/^[a-z]+$/i.test(w) && !/s$/.test(w) ? w + 's' : w); }   // Round 116 (I-36): "measured in years"
 function binName() { return /Windows/i.test(navigator.userAgent || '') ? 'Recycle Bin' : 'Trash'; }
@@ -573,11 +589,11 @@ function ogwDone(m) {
   if (!m.ok) { if (O.panel) O.panel.msg = m.msg; else S.notice = { kind: 'err', msg: m.msg }; render(); return; }
   const rec = m.rec, p = O.panel;
   if (rec && rec.role === 'exposure' && p && Number(rec.rows_kept) < OGW_FEW) {   // Round 109: too few instruments: the window stays open to search again with another cut point
-    S.lib = m.items || S.lib; S.tmpls = m.templates || S.tmpls; if (m.catalogue) S.cat = m.catalogue; p.replace = rec.trait; p.name = rec.trait;
+    S.lib = m.items || S.lib; S.tmpls = m.templates || S.tmpls; if (m.catalogue) S.cat = m.catalogue; p.replace = rec.trait; p.name = rec.trait; pendAdd(rec.trait, rec.role, S.backKey);
     p.msg = 'Only ' + rec.rows_kept + ' independent instrument' + (Number(rec.rows_kept) === 1 ? '' : 's') + ' passed P < ' + fmtThr(p.p) + '. Most MR methods need at least ' + OGW_FEW + '. Change the P cut point (for example 5e-6) and press Check instruments again: a new download replaces this one. Or close the window to keep it.'; p.check = null;
     render(); return; }
   O.panel = null; S.lib = m.items || S.lib; S.tmpls = m.templates || S.tmpls; if (m.catalogue) S.cat = m.catalogue;
-  if (S.back === 'data' && rec && rec.trait) (S.newFromStudy = S.newFromStudy || []).push('lib:' + rec.trait);   // Round 89: selected in the study when the analyst goes back
+  if (rec && rec.trait) pendAdd(rec.trait, rec.role, S.backKey);   // I-46: selected in the study's column for its role when its Data step is shown again
   let t;
   if (rec.role === 'exposure') t = (m.reused ? 'Already in your Data library: ' : 'Downloaded: ') + rec.trait + '. ' + (rec.clump ? rec.clump.candidates + ' variants below the threshold were clumped on this computer: ' + rec.clump.clumped + ' removed as correlated with a stronger variant, ' + rec.clump.not_in_panel + ' not in the reference panel (removed), ' + rec.rows_kept + ' independent instruments kept' + (rec.rows_in_file !== rec.clump.candidates ? ' (' + (rec.rows_in_file - rec.clump.candidates) + ' unusable rows dropped before clumping, see the warnings in the library)' : '') : rec.rows_kept + ' independent instruments' + (rec.rows_in_file !== rec.rows_kept ? ' (' + (rec.rows_in_file - rec.rows_kept) + ' dropped, see the warnings in the library)' : '')) + '. It is now offered as an exposure in a new study.';
   else { const l = rec.lookup || {}; t = (m.reused ? 'Already in your Data library: ' : 'Downloaded: ') + rec.trait + '. ' + l.found + ' of ' + l.requested + ' instruments found (' + l.direct + ' directly, ' + l.by_proxy + ' through proxies)' + (l.missing ? ', ' + l.missing + ' not available in this outcome' : '') + '. It is now offered as an outcome, for that exposure only.'; }
@@ -607,7 +623,7 @@ function liveEndAll(keep) { Object.keys(S.lives).forEach((g) => { if (g !== keep
 function runTrack(msg) { const r = S.run, a = /^Method (\d+) of (\d+): /.exec(msg);
   if (a) { r.mk = Number(a[1]); r.mn = Number(a[2]); r.ph = 'run'; r.mkT = Date.now(); if (r.mk === 1 || !r.m1t) r.m1t = Date.now(); return; }
   const fin = /\((\d+) of (\d+)\)\s*$/.exec(msg); if (fin && r.ph === 'run' && !/^Replay/.test(msg)) { r.fk = Number(fin[1]); r.fkT = Date.now(); }   // Round 116 (I-4): methods finished so far
-  if (/^Replay check/.test(msg)) { if (r.ph !== 'replay') { r.ph = 'replay'; r.rk = 0; } const b = /\((\d+) of (\d+)\)\s*$/.exec(msg) || /method (\d+) of (\d+)/.exec(msg); if (b) { r.rk = Number(b[1]); r.rn = Number(b[2]); } } }
+  if (/^Replay check/.test(msg)) { if (r.ph !== 'replay') { r.ph = 'replay'; r.rk = 0; r.rpT = Date.now(); r.rpTot = null; } const b = /\((\d+) of (\d+)\)\s*$/.exec(msg) || /method (\d+) of (\d+)/.exec(msg); if (b) { r.rk = Number(b[1]); r.rn = Number(b[2]); } } }
 function liveAdd(msg, why, act) { const g = LIVE_GROUP[act] || 'other';
   if (act === 'run_all' && S.run && S.run.state === 'running' && typeof runTrack === 'function') runTrack(String(msg || ''));
   const L = (S.lives[g] && S.lives[g].open) ? S.lives[g] : liveOpen(g);   // news after a box closed starts a new box and clock
@@ -942,8 +958,9 @@ function looSwitch() {
 // What the Check step left open, repeated on Methods (now the last screen before Run), with a way back.
 function checkSummary() {
   const C = checks(); if (!C.length) return '';
-  const rev = C.filter((c) => c[2] === 'REVIEW'), ok = C.filter((c) => c[2] === 'PASS').length;
+  const rev = C.filter((c) => c[2] === 'REVIEW'), ok = C.filter((c) => c[2] === 'PASS').length, lo = C.filter((c) => c[2] === 'PAIR LEFT OUT');   // Round 117 (I-60)
   return '<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--panel2);border:1px solid ' + (rev.length ? 'var(--warn)' : 'var(--line)') + '"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="font-size:12px;color:var(--mute)">Check (step 3)</span><span class="mono" style="font-size:12px;color:' + (rev.length ? 'var(--warn)' : 'var(--accent)') + '">' + ok + ' of ' + C.length + ' passed</span></div>' +
+    (lo.length ? '<div style="font-size:12px;color:var(--warn)">' + esc(lo.map((c) => c[0]).join(', ')) + '.</div>' : '') +
     (rev.length ? '<div style="font-size:12px;color:var(--text)">To review: ' + esc(rev.map((c) => c[0]).join(', ')) + '. Open items are reported as limitations in your draft text.</div>' : '<div style="font-size:12px;color:var(--mute)">Nothing to review.</div>') +
     '<button type="button" data-a="to_check" style="align-self:flex-start;border:0;padding:0;background:transparent;color:var(--accent);font-weight:550;font-size:12px;text-decoration:underline">Back to the check</button></div>';
 }
@@ -1010,7 +1027,7 @@ function vMethods() {
     '<aside style="flex:1 1 300px;max-width:380px;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:20px"><div><div style="font-size:12px;color:var(--mute);margin-bottom:6px">Selected</div><div style="display:flex;align-items:baseline;gap:8px"><span class="mono" style="font-size:40px;font-weight:500;letter-spacing:-0.04em">' + sel.length + '</span><span style="color:var(--mute)">of ' + avail.length + ' available methods</span></div></div>' +
     '<button type="button" data-a="preset" style="height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-weight:550;font-size:14px">Use the standard publication set</button>' +
     '<button type="button" data-a="select_all" style="height:44px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550;font-size:14px">Select every available method</button>' +
-    '<div style="font-size:11px;color:var(--mute);margin-top:6px">' + (S.kind === 'multi' ? 'MVMR-IVW, MVMR-Egger and MVMR median.' : S.kind === 'mediation' ? 'IVW, MR-Egger, weighted median and weighted mode for each single step; MVMR-IVW, MVMR-Egger and MVMR median for the direct effects (mediation needs IVW and MVMR-IVW).' : 'IVW with the direction test and leave-one-out, MR-Egger, weighted median, weighted mode and MR-PRESSO: each rests on a different assumption about pleiotropy.') + '</div>' +
+    '<div style="font-size:11px;color:var(--mute);margin-top:6px">' + esc(presetText(S.kind)) + '</div>' +
     '<div style="border-top:1px solid var(--line);padding-top:16px;display:flex;flex-direction:column;gap:12px"><div style="font-size:12px;color:var(--mute)">' + (nc ? 'Not checked yet' : 'What the engine found for ' + head) + '</div><div style="display:flex;justify-content:space-between"><span>Instruments</span><span class="mono">' + rng('instruments') + '</span></div><div style="display:flex;justify-content:space-between"><span>Mean F-statistic</span><span class="mono">' + rng('mean_f', 1) + '</span></div><div style="display:flex;justify-content:space-between"><span>Ancestry match</span><span class="mono">' + (fc.length ? esc(Array.from(new Set(fc.map((x) => (x.gpop_x || x.anc_x) + ' · ' + (x.gpop_y || x.anc_y)))).join(', ')) : '…') + '</span></div><div style="display:flex;justify-content:space-between"><span>Sample overlap</span><span class="mono">' + (nc ? '…' : fc.some((x) => !x.simulated) ? ovSummary(fc) : 'None (simulated)') + '</span></div></div>' +
     (nc ? '' : '<div style="font-size:12px;color:var(--mute);padding:12px;border-radius:12px;background:var(--panel2)">Estimated run time for your selection: <span class="mono" style="color:var(--text)">about ' + (secs >= 90 ? Math.round(secs / 60) + ' min' : secs + ' sec') + '</span>. Each pair is saved as soon as it finishes, so a closed laptop never loses finished work.</div>') +
     mvCovPanel() + studyNotes() + checkSummary() +
@@ -1191,7 +1208,7 @@ function powerBox() {
     (P.msg ? '<div role="alert" style="font-size:12px;color:var(--warn)">' + esc(P.msg) + '</div>' : '') + (r ? '<div style="font-size:13px">Power ' + Math.round(100 * r.power) + '% ' + String.fromCharCode(183) + ' NCP ' + fx(r.ncp, 2) + (r.f != null ? ' ' + String.fromCharCode(183) + ' F ' + fx(r.f, 1) : '') + (r.n_needed != null ? ' ' + String.fromCharCode(183) + ' N for ' + Math.round(100 * r.power_target) + '% power: ' + Number(r.n_needed).toLocaleString() : '') + '<div style="font-size:12px;color:var(--mute);margin-top:4px">' + esc(r.text) + ' This sentence goes into the draft Methods.</div></div>' : '') + '</div>';
 }
 function checks() {
-  const fc = S.facts || []; if (!fc.length) return S.factErr.length ? [['Data problem', S.factErr.join(' '), 'REVIEW']] : [];
+  const fc = S.facts || []; if (!fc.length) return S.factErr.length ? [[leftOutTitle(), S.factErr.join(' ') + ' ' + (S.factErr.length === 1 ? 'This pair does' : 'These pairs do') + ' not run.', 'PAIR LEFT OUT']] : [];   // Round 117 (I-60)
   const minI = Math.min.apply(null, fc.map((x) => x.instruments)), weak = fc.reduce((a, x) => a + x.n_weak, 0), meanF = fc.reduce((a, x) => a + x.mean_f, 0) / fc.length, pal = fc.reduce((a, x) => a + x.palindromic, 0);
   const imp = fc.some((x) => !x.simulated), two = (x) => (x.gpop_x || x.anc_x) === (x.gpop_y || x.anc_y);   // Round 80: the GWAS populations where known
   const led = fc.filter((x) => x.ledger).map((x) => { const l = x.ledger, c = l.clump;
@@ -1202,10 +1219,10 @@ function checks() {
         (v.missing_by_exposure ? ' Not found' + (v.exposure_proxies ? ' even through a proxy' : '') + ': ' + Object.keys(v.missing_by_exposure).map((k) => k + ' ' + v.missing_by_exposure[k]).join(', ') + '.' : '') +
         (v.found_by_proxy && [].concat(v.found_by_proxy).some((n) => n > 0) ? ' Found only through a proxy (r² of at least ' + (v.proxy_rsq || 0.8) + '): ' + ex.map((e, i) => e + ' ' + ([].concat(v.found_by_proxy)[i] || 0)).join(', ') + '.' : ''); }
     return x.exposure + ' → ' + x.outcome + ': ' + (c ? l.below_threshold + ' variants under P ' + fmtThr(l.threshold) + ' in the exposure file, clumped on this computer with PLINK and the 1000 Genomes ' + c.pop + ' panel (r² < ' + c.r2 + ' within ' + Number(c.kb).toLocaleString() + ' kb): ' + c.clumped + ' removed as correlated with a stronger variant, ' + c.not_in_panel + ' not in the reference panel (LD unknown, removed), ' + c.kept + ' independent instruments; then ' : (l.instruments != null && l.instruments < l.candidates ? l.candidates + ' variants in the exposure file, ' + l.instruments + ' of them under P ' + fmtThr(l.threshold) + ', ' : l.candidates + ' variants under P ' + fmtThr(l.threshold) + ' in the exposure file, ')) + l.missing_in_outcome + ' not found in the outcome' + (l.by_proxy ? ' (' + l.by_proxy + (l.by_proxy === 1 ? ' more was' : ' more were') + ' found only through a proxy variant)' : '') + ', ' + l.dropped_palindromic + ' palindromic dropped (ambiguous strand), ' + l.dropped_mismatch + ' dropped (alleles do not match), ' + l.flipped + ' had their alleles aligned to the exposure (swapped, or on the opposite strand), ' + l.kept + ' kept.' + (x.maf_text ? ' ' + x.maf_text : '') + (tiesText(l.ties) ? ' ' + tiesText(l.ties) + (l.ties.regions > 0 ? ' A sensitivity analysis with the strongest variant can be run on the Instrument review screen.' : '') : ''); });
-  const out = [['Instrument strength', (weak === 0 ? (fc.length === 1 ? 'All variants have F above 10 (the pair has ' + minI + ' instruments)' : 'All variants in all ' + fc.length + ' pairs have F above 10 (each pair has at least ' + minI + ' instruments)') + '. Mean F is ' + meanF.toFixed(1) + ', so weak-instrument bias is unlikely.' : weak + ' variants have F below 10. Weak instruments bias estimates toward the null.') + fc.filter((x) => x.f_text).map((x) => ' ' + (fc.length > 1 ? x.exposure + ' ' + String.fromCharCode(8594) + ' ' + x.outcome + ': ' : '') + x.f_text).join(''), weak === 0 ? 'PASS' : 'REVIEW']];
+  const out = [['Instrument strength', (weak === 0 ? (fc.length === 1 ? 'All variants have F above 10 (the pair has ' + minI + (minI === 1 ? ' instrument)' : ' instruments)') : 'All variants in all ' + fc.length + ' pairs have F above 10 (each pair has at least ' + minI + (minI === 1 ? ' instrument)' : ' instruments)')) + '. Mean F is ' + meanF.toFixed(1) + ', so weak-instrument bias is unlikely.' : weak + (weak === 1 ? ' variant has' : ' variants have') + ' F below 10. Weak instruments bias estimates toward the null.') + fc.filter((x) => x.f_text).map((x) => ' ' + (fc.length > 1 ? x.exposure + ' ' + String.fromCharCode(8594) + ' ' + x.outcome + ': ' : '') + x.f_text).join(''), weak === 0 ? 'PASS' : 'REVIEW']];
   if (imp) out.push(['What happened to each instrument', led.join(' '), 'PASS']);
   const lowI2 = fc.filter((x) => x.i2gx != null && isFinite(x.i2gx) && x.i2gx < 0.9 && !(x.ledger && x.ledger.mv));   // Round 109: SIMEX is added by itself for these pairs when MR-Egger is chosen
-  if (lowI2.length) out.push(['Regression dilution of MR-Egger (I' + String.fromCharCode(178) + 'GX)', lowI2.map((x) => (fc.length > 1 ? x.exposure + ' ' + String.fromCharCode(8594) + ' ' + x.outcome + ': ' : '') + 'I' + String.fromCharCode(178) + 'GX = ' + Number(x.i2gx).toFixed(2)).join('; ') + ', below 0.9: the uncertainty in the variant-exposure associations dilutes MR-Egger toward the null (NOME violation). If you choose MR-Egger or radial MR-Egger, MR-Egger with SIMEX correction is added for ' + (lowI2.length === 1 ? 'this pair' : 'these pairs') + ' by itself.', 'REVIEW']);
+  if (lowI2.length) out.push(['Regression dilution of MR-Egger (I' + String.fromCharCode(178) + 'GX)', lowI2.map((x) => (fc.length > 1 ? x.exposure + ' ' + String.fromCharCode(8594) + ' ' + x.outcome + ': ' : '') + 'I' + String.fromCharCode(178) + 'GX = ' + Number(x.i2gx).toFixed(2) + ', below 0.9: ' + i2gxBias((S.overlap[ovKey(x)] || {}).answer)).join('. ') + ' (NOME violation; Bowden 2016' + (lowI2.some((x) => ['some', 'unknown'].indexOf((S.overlap[ovKey(x)] || {}).answer) >= 0) ? '; Burgess, Davies and Thompson 2016' : '') + '). If you choose MR-Egger or radial MR-Egger, MR-Egger with SIMEX correction is added for ' + (lowI2.length === 1 ? 'this pair' : 'these pairs') + ' by itself.', 'REVIEW']);
   out.push(imp ? ['Ancestry match', fc.map((x) => x.exposure + ' ' + ancTxt(x.anc_x, x.gpop_x, x.og_x) + ', ' + x.outcome + ' ' + ancTxt(x.anc_y, x.gpop_y, x.og_y)).join('; ') + '. This app does not verify ancestry.', fc.every(two) ? 'PASS' : 'REVIEW'] : ['Ancestry match', 'Both traits are declared European. Ancestry is not tested for simulated traits.', 'PASS']);
   if (!imp) out.push(['Sample overlap', 'The simulated traits are independent, so there is no overlap. Real data will be checked.', 'PASS']);
   else {
@@ -1232,7 +1249,7 @@ function checks() {
     : imp ? palRow(fc, pal) : ['Ambiguous variants', pal + ' palindromic variant' + (pal === 1 ? '' : 's') + ' found. Allele frequency is used to resolve them when real data are loaded.', 'PASS']);
   const eafRow = eafCheckRow(fc); if (eafRow) out.push(eafRow);   // Round 33
   out.push(steigerCheckRow());
-  if (S.factErr.length) out.unshift(['Data problem', S.factErr.join(' ') + ' Pairs with this problem will not run.', 'REVIEW']);   // Round 31: also when other pairs pass
+  if (S.factErr.length) out.unshift([leftOutTitle(), S.factErr.join(' ') + ' ' + (S.factErr.length === 1 ? 'This pair does' : 'These pairs do') + ' not run; the other pairs continue.', 'PAIR LEFT OUT']);   // Round 31: also when other pairs pass; Round 117 (I-60): not an item to review
   if ((S.revNote || []).length) out.push(['Prepared from OpenGWAS', (S.revNote.some((n) => /downloaded/.test(n)) ? 'Data the study needs was downloaded with the settings of your own downloads. ' : '') + S.revNote.join(' '), 'PASS']);   // Round 88: the download sentence only when something was downloaded   // Round 72c
   return out;
 }
@@ -1251,15 +1268,40 @@ function revFailNote() {
 }
 // Round 116 (I-26): the real reason each palindromic variant was dropped, per pair, and the option to take the exposure's missing allele
 // frequencies from the 1000 Genomes panel (off by default; the choice is kept in the dataset's recipe and reported).
+// Round 117 (I-50): the direction of the MR-Egger bias when I\u00b2GX is low, by the sample overlap answer; the same sentence as i2gx_bias_text in R
+// Round 117 (I-52): the standard publication set, one list for the button and for the text under it, by study kind
+const PRESET_NAMES = { ivw_mre: 'IVW', egger: 'MR-Egger', wm: 'weighted median', mode: 'weighted mode', smode: 'simple mode', mvivw: 'MVMR-IVW', mvegger: 'MVMR-Egger', mvmedian: 'MVMR median' };
+const PRESET_UNI = ['ivw_mre', 'egger', 'wm', 'mode', 'smode'], PRESET_MV = ['mvivw', 'mvegger', 'mvmedian'];
+function presetSet(kind) { return kind === 'multi' ? PRESET_MV.slice() : kind === 'mediation' ? PRESET_UNI.concat(PRESET_MV) : PRESET_UNI.slice(); }
+function presetText(kind) { const nm = (ids) => { const n = ids.map((i) => PRESET_NAMES[i]); return n.length < 3 ? n.join(' and ') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]; };
+  const uni = nm(PRESET_UNI).replace(/^IVW/, 'IVW with the direction test and leave-one-out');
+  if (kind === 'multi') return nm(PRESET_MV) + '. Other multivariable methods can be added by hand.';
+  if (kind === 'mediation') return uni + ' for each single step; ' + nm(PRESET_MV) + ' for the direct effects (mediation needs IVW and MVMR-IVW). MR-PRESSO, radial MR and MR-Lasso can be added by hand.';
+  return uni + ': each rests on a different assumption about pleiotropy. MR-PRESSO, radial MR and MR-Lasso can be added by hand.'; }
+// Round 117 (I-53): the Results header says what the Method agreement card says: with a null IVW (CI includes 0) how many methods also
+// show no clear effect; otherwise how many agree with IVW on direction. Never a direction claim the estimates do not support.
+function agreeText(nullIv, same, n) {
+  if (n < 2) return 'only one method was run';
+  if (nullIv) return same === n ? 'all ' + n + ' methods show no clear effect (confidence interval includes 0)' : same + ' of ' + n + ' methods show no clear effect (confidence interval includes 0)';
+  return same === n ? 'all ' + n + ' methods agree with IVW on direction' : same + ' of ' + n + ' methods agree with IVW on direction'; }
+function i2gxBias(a) {
+  if (a === 'some' || a === 'unknown') return 'the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations and, because the GWAS may share participants, also pulled toward the observational association between exposure and outcome, in proportion to the share of participants in both (a few shared cohorts is close to no overlap)';
+  if (a === 'all' || a === 'full' || a === 'one_sample') return 'the GWAS share their participants, so the MR-Egger estimate is pulled toward the observational association between exposure and outcome by the uncertainty in the variant-exposure associations';
+  return 'the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations';
+}
+// Round 117 (I-60): the card of pairs whose data could not be prepared names them ("Pair left out: eGFR -> BMI"); it is not an item to review
+function leftOutTitle() { const nm = (S.factErr || []).map((e) => { const m = /^(.+?) (?:->|→) (.+?): /.exec(String(e)); return m ? m[1] + ' ' + String.fromCharCode(8594) + ' ' + m[2] : null; }).filter(Boolean);
+  const n = (S.factErr || []).length; return n === 1 ? 'Pair left out' + (nm.length ? ': ' + nm[0] : '') : n + ' pairs left out' + (nm.length ? ': ' + nm.join('; ') : ''); }
 function palRow(fc, pal) {
   const sum = (k) => fc.reduce((a, x) => a + ((x.ledger || {})[k] || 0), 0), drop = sum('dropped_palindromic'), nx = sum('pal_no_eaf_x'), ny = sum('pal_no_eaf_y'), nm = sum('pal_maf');
   const kept = fc.reduce((a, x) => a + x.instruments, 0), noEaf = Array.from(new Set(fc.filter((x) => (x.ledger || {}).eaf_x_missing && !(x.ledger || {}).eaf_x_panel && x.ex_id && String(x.ex_id).indexOf('lib:') === 0).map((x) => String(x.ex_id).slice(4))));
   const parts = [];
-  if (nx) parts.push(nx + ' because the exposure has no allele frequencies, so their strand cannot be told (TwoSampleMR harmonisation, action 2)');
-  if (ny) parts.push(ny + ' because the outcome has no allele frequency for them');
-  if (nm) parts.push(nm + ' because their allele frequency is too close to 50% (minor allele frequency above 0.42) to tell the strand');
-  const txt = pal + ' palindromic variant' + (pal === 1 ? ' (A/T or C/G) is' : 's (A/T or C/G) are') + ' among the ' + kept + ' kept. ' + (drop ? drop + ' were dropped: ' + parts.join('; ') + '.' : 'None was dropped.') +
-    (nx && noEaf.length ? ' That costs ' + nx + ' instruments. You can take the missing frequencies of ' + noEaf.join(', ') + ' from the 1000 Genomes panel of its ancestry, matched by rsID and alleles; the choice is reported.' : '');
+  // Round 117 (I-49): singular and plural follow each count
+  if (nx) parts.push(nx + ' because the exposure has no allele frequencies, so ' + (nx === 1 ? 'its' : 'their') + ' strand cannot be told (TwoSampleMR harmonisation, action 2)');
+  if (ny) parts.push(ny + ' because the outcome has no allele frequency for ' + (ny === 1 ? 'it' : 'them'));
+  if (nm) parts.push(nm + ' because ' + (nm === 1 ? 'its' : 'their') + ' allele frequency is too close to 50% (minor allele frequency above 0.42) to tell the strand');
+  const txt = pal + ' palindromic variant' + (pal === 1 ? ' (A/T or C/G) is' : 's (A/T or C/G) are') + ' among the ' + kept + ' kept. ' + (drop ? drop + (drop === 1 ? ' was' : ' were') + ' dropped: ' + parts.join('; ') + '.' : 'None was dropped.') +
+    (nx && noEaf.length ? ' That costs ' + nx + (nx === 1 ? ' instrument.' : ' instruments.') + ' You can take the missing frequencies of ' + noEaf.join(', ') + ' from the 1000 Genomes panel of its ancestry, matched by rsID and alleles; the choice is reported.' : '');
   return ['Ambiguous variants', txt, nx ? 'REVIEW' : 'PASS', nx && noEaf.length ? 'eaf_panel' : null, nx && noEaf.length ? 'Use panel frequencies for ' + noEaf[0] : null, noEaf[0] || null];
 }
 function vCheck() {
@@ -1274,12 +1316,12 @@ function vCheck() {
   }
   if (!(S.pairs || []).length && (S.revFailed || []).length) return frame('study', 'check', '<header style="max-width:680px">' + eyebrow('STEP 3 OF 7 · CHECK') + h1('Check the data before choosing methods') + '</header>' + revFailNote());   // Round 78: nothing left to check
   const none = !!S.facts && !S.facts.length && S.factErr.length > 0;   // Round 31: every pair failed the data check
-  const C6 = checks(), passed = C6.filter((c) => c[2] === 'PASS').length, rev = C6.filter((c) => c[2] === 'REVIEW').length, nb = C6.filter((c) => c[2] === 'NOT BUILT' || c[2] === 'NOT RUN').length;
-  const items = C6.map((k) => { const w = k[2] === 'REVIEW', nbk = k[2] === 'NOT BUILT' || k[2] === 'NOT RUN';
+  const C6 = checks(), passed = C6.filter((c) => c[2] === 'PASS').length, rev = C6.filter((c) => c[2] === 'REVIEW').length, nb = C6.filter((c) => c[2] === 'NOT BUILT' || c[2] === 'NOT RUN').length, lo = S.factErr.length;   // Round 117 (I-60): pairs left out, counted apart
+  const items = C6.map((k) => { const w = k[2] === 'REVIEW' || k[2] === 'PAIR LEFT OUT', nbk = k[2] === 'NOT BUILT' || k[2] === 'NOT RUN';
     return '<div style="display:flex;gap:16px;align-items:flex-start;box-sizing:border-box;padding:18px 20px;border-radius:16px;background:var(--panel);border:1px solid ' + (w ? 'var(--warn)' : 'var(--line)') + '"><span style="flex:none;margin-top:6px;width:10px;height:10px;border-radius:50%;background:' + (w ? 'var(--warn)' : (nbk ? 'transparent' : 'var(--accent)')) + ';border:' + (nbk ? '2px solid var(--mute)' : 'none') + ';box-sizing:border-box"></span><div style="flex-grow:1;min-width:0"><div style="font-weight:600">' + k[0] + '</div><div style="color:var(--mute);margin-top:2px">' + esc(k[1]) + '</div>' + (k[3] ? '<button type="button" data-a="' + k[3] + '"' + (k[5] ? ' data-v="' + esc(k[5]) + '"' : '') + ' style="flex:none;height:36px;padding:0 14px;margin-top:-4px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550;font-size:13px">' + k[4] + '</button>' : '') + '</div><span class="mono" style="flex:none;font-size:11px;color:' + (w ? 'var(--warn)' : (nbk ? 'var(--mute)' : 'var(--accent)')) + '">' + k[2] + '</span></div>'; }).join('');
   const main = '<header style="max-width:680px">' + eyebrow('STEP 3 OF 7 · CHECK') + h1('Check the data before choosing methods') + sub('The app looked at your data and instruments for problems that could mislead the result. Anything unusual comes with a suggested fix. What it finds here decides which methods can run on the next step.') + '</header>' +
     '<div style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start"><section style="flex:999 1 520px;min-width:0;display:flex;flex-direction:column;gap:10px">' + items + powerBox() + '</section>' +
-    '<aside style="flex:1 1 300px;max-width:380px;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:20px"><div><div style="font-size:12px;color:var(--mute);margin-bottom:6px">Result of the check</div><div style="display:flex;align-items:baseline;gap:8px"><span class="mono" style="font-size:40px;font-weight:500;letter-spacing:-0.04em">' + passed + '</span><span style="color:var(--mute)">of ' + C6.length + ' passed</span></div><div style="margin-top:6px;color:' + (rev ? 'var(--warn)' : 'var(--accent)') + '">' + (rev ? rev + (rev === 1 ? ' item' : ' items') + ' to review.' : (nb ? 'Everything that can be tested is in order.' : 'Everything is in order.')) + '</div></div>' +
+    '<aside style="flex:1 1 300px;max-width:380px;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:20px"><div><div style="font-size:12px;color:var(--mute);margin-bottom:6px">Result of the check</div><div style="display:flex;align-items:baseline;gap:8px"><span class="mono" style="font-size:40px;font-weight:500;letter-spacing:-0.04em">' + passed + '</span><span style="color:var(--mute)">of ' + C6.length + ' passed</span></div><div style="margin-top:6px;color:' + (rev || lo ? 'var(--warn)' : 'var(--accent)') + '">' + (lo ? lo + (lo === 1 ? ' pair left out. ' : ' pairs left out. ') : '') + (rev ? rev + (rev === 1 ? ' item' : ' items') + ' to review.' : lo ? 'Nothing else to review.' : (nb ? 'Everything that can be tested is in order.' : 'Everything is in order.')) + '</div></div>' +
     (none ? '<div role="alert" style="font-size:12px;color:var(--warn);padding:12px;border-radius:12px;background:var(--panel2)">No pair can run yet. Fix the problem on the Data step: the next steps need at least one pair that passes.</div>' + cta('Back to data', 'nav', 'data')
       : '<div style="font-size:12px;color:var(--mute);padding:12px;border-radius:12px;background:var(--panel2)">' + checkGate() + '</div>' +
     cta('Continue to methods' + svg(IC.arrow, 16, 2.2), 'c_next')) + '</aside></div>' + DEMO_NOTE;
@@ -1418,11 +1460,16 @@ function calLearn(pay) { const T = pay && pay.timing; if (!T || !T.secs || typeo
 // A method not measured yet uses the median speed of the measured methods that take 2 s or more (the quick ones say little about speed)
 function calRate(m) { const C = calLoad(); if (C.r[m]) return C.r[m]; const v = Object.keys(C.r).filter((x) => methodBase(x, 30, 2) >= 2).map((x) => C.r[x]).sort((a, b) => a - b); return v.length >= 2 ? v[Math.floor(v.length / 2)] : 1; }
 function methodSecs(m, k, K) { return methodBase(m, k, K) * calRate(m); }
+// Round 117 (I-51): the replay check starts a new R process and loads the packages before it reruns the methods: a fixed time on top of
+// the methods' own, learned on this computer from every replay (kept as _replay, a multiple of 6 s, with the method speeds).
+function replayOver() { const v = Number(calLoad().r._replay); return 6 * (v > 0 ? v : 1); }
+function replayLearn(r) { if (!r || !r.rpT) return; const meas = (Date.now() - r.rpT) / 1000, over = meas - (r.rpTot || 0); r.rpT = null; r.rpTot = null; r.ph = null;
+  if (!(meas > 0) || meas > 3600) return; const C = calLoad(), v = Math.min(20, Math.max(0.02, Math.max(over, 0.5) / 6)); C.r._replay = C.r._replay ? 0.6 * C.r._replay + 0.4 * v : v; calSave(); }
 function estPairSecs(sel, p) { const kk = pairKK(p), k = kk.k, K = kk.K, use = pairMethods(sel, p);
   // Round 110a: GSMR and PPMR need the LD matrix of the instruments, built once per pair with PLINK before any method runs (38 s at 77
   // instruments, LDL on CAD, macOS Intel); without it the bar reached 95% while the data were still being prepared.
   const ld = use.some((m) => m === 'gsmr' || m === 'ppmr') ? 0.5 * k : 0;
-  return Math.max(5, Math.round(2 * use.reduce((a, m) => a + methodSecs(m, k, K), 0) + ld)); }
+  return Math.max(5, Math.round(2 * use.reduce((a, m) => a + methodSecs(m, k, K), 0) + ld + replayOver())); }
 // Seconds left in the run: the estimate of every pair not yet finished, scaled by how the finished pairs compared with their estimates.
 function runLeft() { const r = S.run, cur = r.t0 ? (Date.now() - r.t0) / 1000 : 0; let left = 0; for (let j = r.i + 1; j < r.total; j++) left += estPairSecs(S.methods, S.pairs[j]);
   const e = (r.ests || []).reduce((a, b) => a + b, 0), scale = r.times.length && e > 0 ? r.times.reduce((a, b) => a + b, 0) / e : 1, p = S.pairs[r.i];
@@ -1431,12 +1478,13 @@ function runLeft() { const r = S.run, cur = r.t0 ? (Date.now() - r.t0) / 1000 : 
   // that of the methods not yet run, scaled by how long the finished ones took against their estimate
   const ord = pairMethods(S.methods, p), kk = pairKK(p);
   if (r.mk && r.mn && ord.length === r.mn && r.m1t) { const per = ord.map((m) => methodSecs(m, kk.k, kk.K)), tot = per.reduce((a, b) => a + b, 0), since = (Date.now() - r.m1t) / 1000;
-    if (r.ph === 'replay') { const f = r.rn ? Math.min(1, (r.rk || 0) / r.rn) : 0, s1 = r.s1 || 1; here = tot * s1 * (1 - f); }
+    if (r.ph === 'replay') { const f = r.rn ? Math.min(1, (r.rk || 0) / r.rn) : 0, s1 = r.s1 || 1; if (r.rpTot == null) r.rpTot = tot * s1;   // Round 117 (I-51): with the start-up time
+      const estR = tot * s1 + replayOver(), elR = r.rpT ? (Date.now() - r.rpT) / 1000 : 0; here = f >= 1 ? 0 : Math.max(estR * (1 - f), estR - elR, 1); }
     else {   // Round 116 (I-4): the running method's own estimate minus its elapsed time; when it overruns, assume about half as long again
       const fk = Math.max(0, Math.min((r.fk || 0), r.mk ? r.mk - 1 : 0)), done = per.slice(0, fk).reduce((a, b) => a + b, 0), took = r.fkT && r.m1t ? (r.fkT - r.m1t) / 1000 : since;
       const s1 = done > 3 ? Math.min(4, Math.max(0.25, took / done)) : (r.s1 || 1); r.s1 = s1;
       const c = Math.max(1, r.mk || 1), estC = (per[c - 1] || 0) * s1, elC = r.mkT ? (Date.now() - r.mkT) / 1000 : 0, remC = elC < estC ? estC - elC : 0.5 * elC;
-      here = remC + per.slice(c).reduce((a, b) => a + b, 0) * s1 + tot * s1; } }   // the replay check reruns every method
+      here = remC + per.slice(c).reduce((a, b) => a + b, 0) * s1 + tot * s1 + replayOver(); } }   // the replay check reruns every method, after starting R
   return left * scale + Math.max(here, 0); }
 // Before the first pair finishes, the estimate counts down from the Methods screen's figure; after that, the measured time per pair is used.
 // Round 72e: share of the running pair done, from elapsed time against the estimate (measured time once pairs have finished); at most 95% until it is saved
@@ -1462,7 +1510,7 @@ function vRun() {
   const r = S.run, done = r.state === 'done', paused = r.paused && !done, proc = r.results.filter(Boolean).length, pct = done ? 100 : runPct();   // Round 116 (I-4): the same numbers as the time remaining
   const busy = r.busy !== false, stopped = done && r.stopped && r.done + r.failed < r.total;
   const title = done ? (stopped ? 'Analysis stopped' : r.failed ? 'Finished with problems' : 'Analysis finished') : (paused ? (busy ? 'Pausing after this pair' : 'Paused. Everything so far is saved.') : 'Running your analysis');
-  const subt = done ? (stopped ? r.done + ' of ' + r.total + ' pairs are saved, each with its scripts, data tables and replay check. The other pairs were not run and are not kept in the study; to add them, pick their traits again on the Data step and run.' : r.failed ? r.failed + ' pair' + (r.failed === 1 ? '' : 's') + ' did not finish. The activity log says why.' : 'Every pair is saved with its scripts, data tables and replay check.') : (paused ? (busy ? 'The pair being calculated finishes and is saved first; then the run waits for you.' : 'Press Resume whenever you are ready. Saved pairs are kept, and the run continues with the next pair.') : 'You can leave this screen. Each pair is saved as soon as it finishes. If you close MR Studio, the pair being calculated still finishes; run again later for the rest, and saved pairs are reused.');
+  const subt = done ? (stopped ? r.done + ' of ' + r.total + (r.total === 1 ? ' pair is' : ' pairs are') + ' saved, each with its scripts, data tables and replay check. The other pairs were not run and are not kept in the study; to add them, pick their traits again on the Data step and run.' : r.failed ? r.failed + ' pair' + (r.failed === 1 ? '' : 's') + ' did not finish. The activity log says why.' : 'Every pair is saved with its scripts, data tables and replay check.') : (paused ? (busy ? 'The pair being calculated finishes and is saved first; then the run waits for you.' : 'Press Resume whenever you are ready. Saved pairs are kept, and the run continues with the next pair.') : 'You can leave this screen. Each pair is saved as soon as it finishes. If you close MR Studio, the pair being calculated still finishes; run again later for the rest, and saved pairs are reused.');
   const btns = done ? cta('View results', 'to_results', '', 'height:44px;display:inline-flex') : '<div style="display:flex;gap:10px"><button type="button" class="cta" data-a="run_toggle" style="height:44px;padding:0 24px;border-radius:12px;border:0;background:var(--accent);color:var(--accentInk);font-weight:600;font-size:14px">' + (paused ? 'Resume' : 'Pause') + '</button><button type="button" data-a="run_stop" style="height:44px;padding:0 20px;border-radius:12px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550;font-size:14px">Stop and keep results</button></div>';
   const note = paused ? '<div style="display:flex;align-items:center;gap:14px;padding:14px 18px;border-radius:14px;background:var(--panel2);border:1px solid var(--line)"><span style="color:var(--warn);display:flex">' + svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8v5M12 16h.01', 20, 2) + '</span><span style="flex-grow:1">' + (busy ? 'Pausing: pair ' + (r.i + 1) + ' of ' + r.total + ' is being calculated. It finishes and is saved, then the run waits.' : 'Paused with ' + r.done + ' of ' + r.total + ' pairs saved. Pair ' + (r.i + 1) + ' starts when you press Resume.') + '</span></div>' : '';
   const rows = S.pairs.map((p, i) => { const res = r.results[i], state = res ? (res.ok ? 'SAVED' : 'FAILED') : (i === r.i && !done && busy ? (paused ? 'FINISHING' : 'RUNNING') : (stopped ? 'NOT RUN' : 'QUEUED')); const dn = state === 'SAVED', run = state === 'RUNNING', pa = state === 'FINISHING', bad = state === 'FAILED';
@@ -1784,13 +1832,16 @@ function hetOptions(pay, kind) {
   const est = (pay.estimates || []).filter((e) => e.estimand === (kind === 'mv' ? 'direct_effect' : 'causal_effect'));
   const main = kind === 'mv' ? 'mvivw' : 'ivw_mre', robust = kind === 'mv' ? ['mvegger', 'mvmedian', 'mvlasso', 'mvcml'] : ['egger', 'wm', 'mode', 'presso', 'conmix', 'raps', 'cml'];
   const ex = Array.from(new Set(est.map((e) => e.exposure_id))), agree = ex.map((id) => { const m = est.find((e) => e.method === main && e.exposure_id === id); if (!m) return null;
-    const r = est.filter((e) => robust.indexOf(e.method) >= 0 && e.exposure_id === id); return r.length ? [r.filter((e) => Math.sign(e.estimate) === Math.sign(m.estimate)).length, r.length] : null; }).filter(Boolean);
-  const ag = agree.length ? agree.reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]) : null;
+    const r = est.filter((e) => robust.indexOf(e.method) >= 0 && e.exposure_id === id); if (!r.length) return null;
+    // Round 117 (I-54): with a null main estimate (CI includes 0) its sign is noise, so agreement is judged on the confidence intervals
+    const inc0 = (e) => Number(e.ci_lower) <= 0 && Number(e.ci_upper) >= 0, nul = inc0(m);
+    return [nul ? r.filter(inc0).length : r.filter((e) => Math.sign(e.estimate) === Math.sign(m.estimate)).length, r.length, nul]; }).filter(Boolean);
+  const ag = agree.length ? agree.reduce((a, b) => [a[0] + b[0], a[1] + b[1], a[2] && b[2]], [0, 0, true]) : null, mainLab = kind === 'mv' ? 'MVMR-IVW' : 'IVW';
   const b = (lab, a, v) => '<button type="button" data-a="' + a + '"' + (v ? ' data-v="' + v + '"' : '') + ' style="height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550;font-size:12px">' + esc(lab) + '</button>';
   const item = (t, d, btn) => '<div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid var(--line)"><div style="flex:1 1 360px"><div style="font-weight:550">' + t + '</div><div style="font-size:12px;color:var(--mute)">' + d + '</div></div>' + (btn || '') + '</div>';
   return '<section style="box-sizing:border-box;padding:20px 24px;border-radius:20px;background:var(--panel);border:1px solid var(--line)"><h2 style="margin:0 0 4px;font-size:16px;font-weight:600">Options for the heterogeneity</h2>' +
     '<div style="font-size:13px;color:var(--mute);margin-bottom:6px">Cochran\'s Q P ' + pEq(dq.p) + '. Heterogeneity is information about the variants (usually pleiotropy), so it is reported, not removed. These are the ways to check whether it changes the conclusion.</div>' +
-    item('Compare the robust methods', (ag ? ag[0] + ' of ' + ag[1] + ' robust estimates agree in direction with ' + (kind === 'mv' ? 'MVMR-IVW' : 'IVW') + '. ' : '') + 'If methods that allow for pleiotropy agree, the heterogeneity does not change the conclusion.') +
+    item('Compare the robust methods', (ag ? (ag[2] ? mainLab + ' shows no clear effect (its CI includes 0), so the sign is not compared; ' + ag[0] + ' of ' + ag[1] + ' robust estimates also include 0. ' : ag[0] + ' of ' + ag[1] + ' robust estimates agree in direction with ' + mainLab + '. ') : '') + 'If methods that allow for pleiotropy agree, the heterogeneity does not change the conclusion.') +
     item('Find the variants that drive it and rerun without them', 'A sensitivity analysis shown next to the main result. Report both.', kind === 'mv' ? b('Show the variants', 'scroll_mvrev') : b('Find the outlying variants', 'to_outliers')) +
     item('Use a stricter instrument threshold', 'For example P < 5e-10 on the Data step, then compare with the main result. Stronger instruments are often less pleiotropic, but fewer of them give wider intervals.', b('Go to Data', 'nav', 'data')) +
     (kind === 'mv' ? item('Add the exposure that may carry the pleiotropy', 'A trait on the pathway that the variants share (for lipids, for example apolipoprotein B) can be added to the model; direct effects then hold it constant.', b('Go to Data', 'nav', 'data'))
@@ -1911,7 +1962,7 @@ function medSection() {
     '<div style="font-size:12px;color:var(--mute)">Product of coefficients: effect of the exposure on the mediator times the effect of the mediator on the outcome given the exposure (two-step MR). Difference: total minus direct effect. 95% intervals by the delta method, treating the estimates as independent (Carter et al. 2021).</div></section>';
 }
 function vResults() {
-  const pair = curPair(), pay = curPay();
+  const pair = dispPair(curPair()), pay = curPay();   // Round 117 (I-56): trait names
   if (pair && pay && pair.mv) return vResultsMV(pair, pay);   // Round 50
   if (!pair || !pay) return frame('study', 'results', '<header>' + eyebrow('STEP 6 OF 7 · RESULTS') + h1('No results yet') + sub('Run the analysis first.') + '</header>');
   const ce = causal(pay), iv = ce.find((e) => e.method === 'ivw_mre') || ce[0], dg = (pay.diagnostics || []).find((d) => d.method === 'ivw_mre' && d.name === 'cochran_q'), ic = (pay.estimates || []).find((e) => e.method === 'egger' && e.estimand === 'pleiotropy_intercept');   // Round 103: the card showed MR-GRIP's intercept as MR-Egger's
@@ -1922,7 +1973,7 @@ function vResults() {
   const big = (t) => '<div class="mono" style="font-size:34px;font-weight:500;letter-spacing:-0.04em;margin:6px 0 2px">' + t + '</div>';
   const tiles = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px">' +
     tile('Effect on ' + esc(pair.outName) + ', ' + esc(iv ? MSHORT(iv.method) : 'IVW') + (lor ? ' (log odds ratio ' + perUnit(pair.ex) + ')' : ' (beta ' + perUnit(pair.ex) + ')'), big(iv ? fx(iv.estimate, 3) : ''), iv ? '<div class="mono" style="font-size:12px;color:var(--mute)">' + (Math.round(iv.ci_level * 1000) / 10) + '% CI ' + CI(iv.ci_lower, iv.ci_upper, 3) + (lor ? ' · OR ' + fx(Math.exp(iv.estimate), 2) : '') + '</div>' : '') +
-    tile('Method agreement', big(same + ' / ' + ce.length), '<div style="font-size:12px;color:' + (same === ce.length ? 'var(--accent)' : 'var(--warn)') + '">' + (nullIv ? (same === ce.length ? 'all show no clear effect (CI includes 0)' : (ce.length - same) + ' show an effect, the rest do not') : (same === ce.length ? 'same direction' : 'mixed direction')) + '</div>') +
+    tile('Method agreement', big(same + ' / ' + ce.length), '<div style="font-size:12px;color:' + (same === ce.length ? 'var(--accent)' : 'var(--warn)') + '">' + (nullIv ? (same === ce.length ? 'all show no clear effect (CI includes 0)' : (ce.length - same) + ((ce.length - same) === 1 ? ' shows' : ' show') + ' an effect, the rest do not') : (same === ce.length ? 'same direction as IVW' : 'mixed direction')) + '</div>') +
     tile('Instruments', big(kept.length), '<div class="mono" style="font-size:12px;color:var(--mute)">mean F ' + (mf == null ? '' : mf.toFixed(1)) + '</div>') +
     tile('Heterogeneity', '<div style="font-size:20px;font-weight:600;margin:12px 0 2px;color:' + (het ? 'var(--warn)' : 'var(--accent)') + '">' + (dg ? (het ? 'Present' : 'Not detected') : 'Not reported') + '</div>', '<div style="font-size:12px;color:var(--mute)">' + (dg ? 'Cochran Q P ' + pEq(dg.p) + '. ' : '') + (ic ? 'Egger intercept P ' + pEq(ic.p) + (ic.p < 0.05 ? ': directional pleiotropy suggested.' : ': no directional pleiotropy suggested.') : '') + '</div>' +
       (het ? '<div style="font-size:12px;color:var(--mute);margin-top:6px">Heterogeneity is reported, not removed: check that the robust methods agree, then find the variants that drive it and rerun without them as a sensitivity analysis.</div><button type="button" data-a="to_outliers" style="margin-top:8px;height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--text);font-weight:550;font-size:12px">Find the outlying variants</button>' : ''), '', het ? 'var(--warn)' : '') + steigerTile(pay, tile, big) + looTile(pay, tile) + '</div>';
@@ -1930,7 +1981,7 @@ function vResults() {
   const R = [['Scripts that reproduce the run', 'READY', 1], ['Analysis data tables (CSV)', 'READY', 1], ['Replay check', rpOK ? 'IDENTICAL' : (rp ? 'REVIEW' : 'NOT RUN'), rpOK ? 1 : 0], ['Methods text', 'READY', 1], ['Figure legends filled with your numbers', 'READY', 1], ['Limitations paragraph', 'READY', 1], ['Pre-registration plan', S.prereg ? 'FOR YOU' : 'OFF', 0], ['Data availability statement', 'READY', 1]];
   const ready = R.map((k) => '<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;background:var(--panel2)"><span style="flex:none;width:8px;height:8px;border-radius:50%;background:' + (k[2] ? 'var(--accent)' : 'var(--warn)') + '"></span><span style="flex-grow:1">' + k[0] + '</span><span class="mono" style="font-size:11px;color:' + (k[2] ? 'var(--accent)' : 'var(--warn)') + '">' + k[1] + '</span></div>').join('');
   const nav = S.pairs.length > 1 ? '<div style="display:flex;flex-wrap:wrap;gap:8px">' + S.pairs.map((p, i) => '<button type="button" data-a="rpair" data-v="' + i + '" style="padding:6px 14px;border-radius:999px;font-size:13px;font-weight:550;color:' + (i === S.rp ? 'var(--accentInk)' : 'var(--text)') + ';background:' + (i === S.rp ? 'var(--accent)' : 'transparent') + ';border:1px solid ' + (i === S.rp ? 'var(--accent)' : 'var(--line)') + '">Pair ' + (i + 1) + '</button>').join('') + '</div>' : '';
-  const sentence = iv ? 'The ' + (iv.method === 'ivw_mre' ? 'IVW' : esc(MSHORT(iv.method)).toLowerCase()) + ' estimate is ' + fx(iv.estimate, 3) + ' (' + (Math.round(iv.ci_level * 1000) / 10) + '% CI ' + CI(iv.ci_lower, iv.ci_upper, 3) + ') ' + (lor ? 'log odds of ' + esc(pair.outName) + ' ' + perUnit(pair.ex) + ' of ' + esc(pair.exName) + ' (odds ratio ' + fx(Math.exp(iv.estimate), 2) + ')' : 'units of ' + esc(pair.outName) + ' ' + perUnit(pair.ex) + ' of ' + esc(pair.exName)) + '; ' + same + ' of ' + ce.length + ' methods agree on direction.' : '';
+  const sentence = iv ? 'The ' + (iv.method === 'ivw_mre' ? 'IVW' : esc(MSHORT(iv.method)).toLowerCase()) + ' estimate is ' + fx(iv.estimate, 3) + ' (' + (Math.round(iv.ci_level * 1000) / 10) + '% CI ' + CI(iv.ci_lower, iv.ci_upper, 3) + ') ' + (lor ? 'log odds of ' + esc(pair.outName) + ' ' + perUnit(pair.ex) + ' of ' + esc(pair.exName) + ' (odds ratio ' + fx(Math.exp(iv.estimate), 2) + ')' : 'units of ' + esc(pair.outName) + esc(outUnitNote(pair.out)) + ' ' + perUnit(pair.ex) + ' of ' + esc(pair.exName)) + '; ' + agreeText(nullIv, same, ce.length) + '.' : '';   // Round 117 (I-53): the same judgement as the Method agreement card
   const main = '<header style="min-width:0">' + eyebrow('STEP 6 OF 7 · RESULTS · PAIR ' + (S.rp + 1) + ' OF ' + S.pairs.length) + h1pair(pair.exName, pair.outName) + '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;justify-content:space-between"><div style="max-width:660px">' + sub(sentence) + '</div>' + '<div style="display:flex;flex-wrap:wrap;gap:10px">' + ghost('Review instruments', 'to_outliers') + ghost('Open in RStudio', 'open_rstudio', pair.folder) + cta('Export publication package', 'to_export', '', 'height:44px;padding:0 20px') + '</div></div></header>' + nav + cmpBanner(pay, pair) + cmpPanel(pair) + tiles + adviceBlock(pay) + hetOptions(pay, 'uni') + dirSection(pair, pay) + fullGwasSections(pair) +
     '<div style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start"><section style="flex:1 1 620px;min-width:0;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line)"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px"><h2 style="margin:0;font-size:16px;font-weight:600">Forest plot across methods</h2><span class="mono" style="font-size:11px;color:var(--mute)">' + ((causal(pay)[0] || {}).scale === 'log_or' ? 'log odds ratio ' + perUnit(pair.ex) + ' (OR = exp), linear scale' : 'beta ' + perUnit(pair.ex) + ', linear scale') + '</span></div>' + forest(pay) + '</section>' +
     '<section style="flex:1 1 440px;min-width:0;box-sizing:border-box;padding:24px;border-radius:20px;background:var(--panel);border:1px solid var(--line)"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px"><h2 style="margin:0;font-size:16px;font-weight:600">Scatter plot with fitted lines</h2><span class="mono" style="font-size:11px;color:var(--mute)">one line per method</span></div>' + scatter(pay) + '<div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;font-size:12px;color:var(--mute)">' + ce.filter((e) => e.method !== 'radegger').map((e) => e.method === 'ivw_mre' ? '<span style="display:flex;align-items:center;gap:6px"><span style="width:16px;height:3px;background:var(--accent)"></span>IVW</span>' : '<span style="display:flex;align-items:center;gap:6px"><span style="width:16px;height:0;border-top:3px ' + (e.method === 'egger' ? 'dashed' : 'dotted') + ' ' + MCOL[e.method] + '"></span>' + esc(MSHORT(e.method)) + '</span>').join('') + '<span>x: SNP effect on exposure · y: SNP effect on outcome, oriented to a positive exposure effect</span></div></section></div>' +
@@ -2284,13 +2335,23 @@ function view() {
 // Round 113: a redraw asked for while the mouse button is held waits for its release. A typed field reports its change when the
 // press on a button takes the focus away; redrawing then replaced the button between press and release, so the click was lost and a
 // second click was needed (Check instruments). A press held longer than 1.5 s (a drag) no longer holds redraws back.
+// Round 117 (I-49): singular after a count of 1 in every sentence on screen ("1 variant was dropped", "1 instrument"), as grammar_counts in R.
+// No lookbehind (older WebKit): the character before the 1 is captured and put back.
+const GC_ADJ = '((?:(?:palindromic|joint|independent|candidate|weak|robust|exposure-outcome|ambiguous|flagged|outlying|other|more|further|genetic) )*)';
+const GC_NOUN = '(variant|instrument|pair|method|SNP|item|dataset|estimate|exposure|mediator|cluster|row|value|cohort|trait)';
+const GC_VERB = { were: 'was', are: 'is', have: 'has', show: 'shows', agree: 'agrees', differ: 'differs', give: 'gives', lie: 'lies', remain: 'remains' };
+const GC_RX = Object.keys(GC_VERB).map((v) => [new RegExp('(^|[^0-9.,\\w])1 ' + GC_ADJ + GC_NOUN + 's ' + v + '\\b', 'g'), '$11 $2$3 ' + GC_VERB[v]]).concat([
+  [new RegExp('(^|[^0-9.,\\w])1 ' + GC_ADJ + GC_NOUN + 's\\b', 'g'), '$11 $2$3'],
+  [/(^|[^0-9.,\w])1 were\b/g, '$11 was'], [/(^|[^0-9.,\w])1 (because [^;.()<]*?)\btheir\b/g, '$11 $2its'], [/\bof 1 (candidate |independent |)(variant|instrument|pair|method)s\b/g, 'of 1 $1$2']]);
+function gramCounts(h) { let x = String(h); for (const [rx, to] of GC_RX) x = x.replace(rx, to); return x; }
 const PTR = { down: false, at: 0, pending: false };
 function render() {
   if (S._quiet) return;   // Round 83: a parked study's news is being filed
   if (PTR.down && Date.now() - PTR.at < 1500) { PTR.pending = true; return; }
+  if (S.screen === 'data' && S.study) pendApply();   // I-46: datasets saved on a trip away from this study's Data step
   const c = C(), r = $root(); if (!r) return;
   r.setAttribute('style', Object.keys(c).map((k) => '--' + k + ':' + c[k] + ';').join('') + 'display:flex;flex-wrap:wrap;min-height:100vh;background:var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.45');
-  r.innerHTML = view() + vDialog() + vRemove() + vHidden() + vProj() + vLost() + vFgPanel() + vVcfPanel();
+  r.innerHTML = gramCounts(view() + vDialog() + vRemove() + vHidden() + vProj() + vLost() + vFgPanel() + vVcfPanel());   // Round 117 (I-49)
   liveFollow();   // Round 80: keep the narration list where the user left it
   drawPly();   // Round 110: the interactive figures (plotly) are drawn into their boxes after every render
   const modal = r.querySelector('[aria-modal="true"]');
@@ -2305,6 +2366,7 @@ function go(screen) {
   if (S._quiet) return;
   S._nav = (S._nav || 0) + 1;
   if (STEPS.some((s) => s[1] === screen)) S._stepScreen = screen;   // Round 97: the step to return to in a study that is still loaded
+  if (['library', 'import', 'settings'].indexOf(screen) < 0) { S.back = null; S.backKey = null; }   // I-46: the trip from the Data step ends on any other screen
   S.screen = screen; S.notice = null; const i = STEPS.findIndex((s) => s[1] === screen); if (i > S.maxStep) S.maxStep = i;
   // Round 72c: a bidirectional study prepares its reverse pairs first (OpenGWAS downloads of each trait in the other role)
   const unprepared = (S.pairs || []).filter((p) => p.rev && !p.revReady);
@@ -2325,6 +2387,39 @@ function go(screen) {
 const err = (m) => { S.notice = { kind: 'err', msg: m }; render(); };
 // Round 72e: mediators: imported traits usable both ways, simulated traits, and OpenGWAS downloads in either role (exposure, or outcome
 // looked up at another exposure's instruments); mediation_prepare() downloads the other form a mediator needs.
+// I-46: datasets saved while the analyst is away from a study's Data step (a trip from the Data step, or from the sidebar Data library
+// while the study is at its Data step) are remembered per study with their role, and selected in the column of that role when the
+// study's Data step is shown again, by any route. Complete GWAS downloads are added when they finish.
+function pendCtx() { return S.study && S.study.name && (S.back === 'data' || S._stepScreen === 'data') ? 's:' + S.study.name : null; }
+// Kept in window storage, so they survive closing the app before the Data step is shown again.
+function pendLoad() { if (!S.pend) { let o = {}; try { o = JSON.parse(localStorage.getItem('mrs_pending_data') || '{}') || {}; } catch (e) { o = {}; } S.pend = o.pend || {}; S.fgFor = Object.assign(o.fgFor || {}, S.fgFor || {}); } return S.pend; }
+function pendSave() { try { localStorage.setItem('mrs_pending_data', JSON.stringify({ pend: S.pend || {}, fgFor: S.fgFor || {} })); } catch (e) { /* no window storage */ } }
+function pendPush(k, trait, role, hint, full) { if (!k || !trait) return; pendLoad(); const id = 'lib:' + trait;
+  S.pend[k] = (S.pend[k] || []).filter((x) => x.id !== id).concat([{ id: id, name: trait, role: role || 'either', hint: hint || null, full: !!full }]); pendSave(); }
+function pendAdd(trait, role, hint) { pendPush(pendCtx(), trait, role, hint, false); }
+function pendApply() {
+  S.back = null; S.backKey = null;
+  if (!S.study) return; pendLoad();
+  const k = 's:' + S.study.name, L = S.pend[k]; if (!L || !L.length) return; delete S.pend[k]; pendSave();
+  if (!S.med) S.med = [];
+  const med = S.kind === 'mediation', inEx = (id) => (S.cat.exposures || []).some((x) => x.id === id), inOut = (id) => (S.cat.outcomes || []).some((x) => x.id === id);
+  const ok = (c, id) => c === 'ex' ? inEx(id) : c === 'out' ? inOut(id) : c === 'med' ? med && (inEx(id) || inOut(id)) : false;
+  const added = { ex: [], out: [], med: [] }, notes = [];
+  L.forEach((p) => {
+    const h = p.hint === 'med' && !med ? null : p.hint;
+    let c = p.role === 'exposure' ? (h === 'med' ? 'med' : 'ex') : p.role === 'outcome' ? (h === 'med' ? 'med' : 'out') : (h || (inEx(p.id) ? 'ex' : 'out'));
+    if (!ok(c, p.id) && p.role !== 'exposure' && p.role !== 'outcome') c = ['ex', 'out', 'med'].find((x) => x !== c && ok(x, p.id)) || c;
+    if (!ok(c, p.id)) { notes.push(p.name + ' is in your Data library, but this study cannot use it' + (p.role === 'exposure' ? ' as an exposure' : p.role === 'outcome' ? ' as an outcome' : '') + ' (see its card in the Data library).'); return; }
+    if (S[c].indexOf(p.id) >= 0) return;
+    if (c === 'med' && (S.ex.indexOf(p.id) >= 0 || S.out.indexOf(p.id) >= 0)) { notes.push(p.name + ' is already the exposure or the outcome, so it was not added to the mediators.'); return; }
+    if (med && (c === 'ex' || c === 'out') && S[c].length) { notes.push(p.name + ' is listed under the ' + (c === 'ex' ? 'exposure' : 'outcome') + ', but this study already has one, so it was not selected.'); return; }
+    S[c] = S[c].concat([p.id]); added[c].push(p.name);
+  });
+  const lab = { ex: med ? 'the exposure' : 'the exposures', out: med ? 'the outcome' : 'the outcomes', med: 'the mediators' };
+  const said = ['ex', 'med', 'out'].filter((c) => added[c].length).map((c) => { const n = added[c]; return (n.length === 1 ? n[0] + ' was' : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1] + ' were') + ' added to ' + lab[c] + '.'; });
+  const msg = said.concat(notes).join(' ');
+  if (msg) S.notice = { kind: notes.length && !said.length ? 'err' : 'ok', msg: msg };
+}
 function medCandidates(ex, out) {
   const ok = (r) => S.ex.indexOf(r.id) < 0 && S.out.indexOf(r.id) < 0;
   const a = ex.filter((r) => ok(r) && (!isLib(r.id) || r.src === 'OpenGWAS' || S.cat.outcomes.some((o) => o.id === r.id)));
@@ -2364,7 +2459,8 @@ function runNext() {   // starts the queue (or continues it after Pause); the en
   runMark(r.i); render();
   const idx = []; for (let k = r.i; k < r.total; k++) idx.push(k);
   const ms = S.methods.concat(S.steiger ? ['steiger'] : []).concat(S.loo ? ['loo'] : []);   // Round 108: the whole design is kept with the study, so pairs not yet run come back after MR Studio is closed
-  send('run_all', { pairs: idx.map(pairSpec), study: S.name || '', total: r.total, design: S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params })) });
+  send('run_all', { pairs: idx.map(pairSpec), study: S.name || '', total: r.total, design: S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params })),
+    left_out: (S.revFailed || []).map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: !!p.med, exName: p.exName, outName: p.outName, why: String(p.revFail || '') })) });   // Round 117 (I-61): planned pairs whose data could not be prepared, for the package
 }
 function impNext() {
   const I = S.imp;
@@ -2461,13 +2557,9 @@ function onClick(e) {
       if (S.study) { send('plan_update', { aim: S.aim, prereg: S.prereg, kind: S.kind }); go('data'); } else { if (!S.name.trim()) { S.err = 'Give the study a name.'; render(); break; } send('study_create', { name: S.name, aim: S.aim, prereg: S.prereg, kind: S.kind, project: S.newPj || '' }); } break;
     case 'pick_ex': case 'pick_out': case 'pick_med': { if (!S.med) S.med = []; const k = a.slice(5), cur = S[k]; S[k] = cur.indexOf(v) >= 0 ? cur.filter((x) => x !== v) : cur.concat([v]); render(); break; }
     case 'pop': S.pop = v; render(); break;
-    case 'find_online': S.back = 'data'; S.backKey = v || null; S.newFromStudy = []; S.ogw.q = S.q.trim(); go('library'); if (S.ogw.q && S.ogw.token.set) ogwSearch(); break;   // Round 58: search online from the study and return
+    case 'find_online': S.back = 'data'; S.backKey = v || null; S.ogw.q = S.q.trim(); go('library'); if (S.ogw.q && S.ogw.token.set) ogwSearch(); break;   // Round 58: search online from the study and return
     case 'imp_from_data': S.back = 'data'; S.imp = impNew(); S.imp.fromKey = v; if (v === 'out') S.imp.facts.role = 'outcome'; else if (v === 'med') S.imp.facts.role = 'either'; go('import'); break;   // Round 89
-    case 'back_data': { const I = S.imp, rec = I && I.saved && I.saved.rec, k = I && (I.fromKey || S.backKey || (rec && (rec.role === 'outcome' ? 'out' : rec.role === 'exposure' ? 'ex' : null))); S.back = null;   // Round 99: an import reached through the Data library is selected by its role
-      if (rec && k && S[k]) { const id = 'lib:' + rec.trait, pool = k === 'out' ? (S.cat.outcomes || []) : (S.cat.exposures || []); if (pool.some((x) => x.id === id) && S[k].indexOf(id) < 0) S[k] = S[k].concat([id]); }
-      const k2 = S.backKey; if (k2 && S[k2] && (S.newFromStudy || []).length) { const pool = k2 === 'out' ? (S.cat.outcomes || []) : (S.cat.exposures || []); S.newFromStudy.forEach((id) => { if (pool.some((x) => x.id === id) && S[k2].indexOf(id) < 0) S[k2] = S[k2].concat([id]); }); }
-      S.backKey = null; S.newFromStudy = [];
-      if (I && I.saved) S.imp = null; go('data'); break; }
+    case 'back_data': { if (S.imp && S.imp.saved) S.imp = null; go('data'); break; }   // I-46: what was saved on the trip is selected by pendApply, whatever the way back
     case 'd_next': if (S.kind === 'mediation') { const bad = S.ex.length !== 1 ? 'Choose exactly one exposure.' : S.out.length !== 1 ? 'Choose exactly one outcome.' : !(S.med || []).length ? 'Choose at least one mediator.' : S.med.length > 5 ? 'Choose no more than five mediators.' : S.med.indexOf(S.ex[0]) >= 0 ? 'The exposure cannot also be a mediator.' : null; if (bad) { S.notice = { kind: 'err', msg: bad }; render(); break; } } if (S.kind === 'multi' && (S.ex.length < 2 || S.ex.length > 6)) { S.notice = { kind: 'err', msg: 'Multivariable MR needs two to six exposures. Choose ' + (S.ex.length < 2 ? 'at least one more.' : 'no more than six.') }; render(); break; } buildPairs(); S.facts = null; S.factsBusy = false; go('check'); break;
     case 'mfilter': S.mfilter = v; render(); break;
     case 'select_all': S.methods = kindMethods().filter((m) => m.built && methodState(m).st !== 'locked').map((m) => m.id); if (S.kind !== 'multi') { S.steiger = true; S.loo = true; } render(); break;   // Round 80: a full test without ticking every card
@@ -2476,7 +2568,7 @@ function onClick(e) {
       const ok = (S.facts || []).filter((x) => !x.simulated && !(x.ledger && x.ledger.mv)), x = ok[Math.min(P.i, ok.length - 1)]; if (!x) break; const pr = S.pairs.find((p) => p.exName === x.exposure && p.outName === x.outcome) || {};
       P.busy = true; P.msg = ''; P.res = null; render(); send('power', { ex: x.ex_id, out: x.out_id, effect: P.effect, bols: P.bols, alpha: P.alpha, target: P.target, pthr: pr.pthr || null }); break; }   // Round 109
     case 'preset': {   // the core set a two-sample MR paper reports: IVW, then estimators that each rest on a different pleiotropy assumption
-      const set = S.kind === 'multi' ? ['mvivw', 'mvegger', 'mvmedian'] : S.kind === 'mediation' ? ['ivw_mre', 'egger', 'wm', 'mode', 'smode', 'mvivw', 'mvegger', 'mvmedian'] : ['ivw_mre', 'egger', 'wm', 'mode', 'smode'];   // Round 109: the five methods most MR papers report (IVW, MR-Egger, weighted median, weighted mode, simple mode); MR-PRESSO, radial MR and MR-Lasso stay available by hand
+      const set = presetSet(S.kind);   // Round 109: the five methods most MR papers report; Round 117 (I-52): one list for the button and its text
       S.methods = set.filter((id) => { const m = METHODS.find((x) => x.id === id); return m && m.built && methodState(m).st !== 'locked'; });
       if (S.kind !== 'multi') { S.steiger = true; S.loo = true; } render(); break; }
     case 'customise': e.stopPropagation(); S.custom = v; render(); break;
@@ -2613,7 +2705,8 @@ function onClick(e) {
     case 'fg_close_bg': if (e.target === t && !(S.fg && S.fg.busy && S.fg.plan)) { S.fg = null; render(); } break;
     case 'fg_keep': if (S.fg) { const el = document.getElementById('fg_name'); if (el) S.fg.name = el.value; S.fg.keep = !S.fg.keep; render(); } break;
     case 'fg_go': { const F = S.fg; if (!F || !F.plan || F.busy) break; const el = document.getElementById('fg_name'); F.name = el ? el.value.trim() : F.plan.name; if (!F.name) { F.msg = 'Give the dataset a name.'; render(); break; }
-      F.busy = true; F.msg = ''; send('fullgwas_start', { id: F.id, name: F.name, keep: F.keep }); render(); break; }
+      F.busy = true; F.msg = ''; if (pendCtx()) { pendLoad(); S.fgFor[F.id] = { k: pendCtx(), hint: S.backKey || null }; pendSave(); }   // I-46: a complete GWAS is selected in the study once it is ready
+      send('fullgwas_start', { id: F.id, name: F.name, keep: F.keep }); render(); break; }
     case 'fg_cancel': send('fullgwas_cancel', { key: v }); break;
     case 'fg_resume': send('fullgwas_resume', { key: v }); break;
     case 'fg_discard': send('fullgwas_discard', { key: v }); break;
@@ -2744,7 +2837,7 @@ function handle(m) {
     case 'feas': S.feas = m.feas || null; if (S.screen === 'methods') render(); break;
     case 'pair_done': { const r = S.run; if (!r) break; const p = S.pairs[m.i]; if (!m.reused) { r.times.push(m.secs != null ? m.secs : (Date.now() - r.t0) / 1000); (r.ests = r.ests || []).push(estPairSecs(S.methods, p)); } r.results[m.i] = { ok: m.ok, finished: m.finished, secs: m.secs };   // Round 80: times measured by the engine
       if (Date.now() - (S._beat || Date.now()) > 5000) { const sl = clock24(new Date(S._beat)), wk = clock24(new Date()); r.asleep = 'The window was asleep (for example, the screen was locked) from ' + sl + ' to ' + wk + '. The engine carried on: ' + (r.asleepPairs = (r.asleepPairs || []).concat(['pair ' + (m.i + 1) + (m.ok ? ' finished at ' + m.finished : ' stopped at ' + m.finished)])).join(', ') + '.'; S._asleepUntil = Date.now() + 2000; } else if (S._asleepUntil && Date.now() < S._asleepUntil) { r.asleepPairs.push('pair ' + (m.i + 1) + (m.ok ? ' finished at ' + m.finished : ' stopped at ' + m.finished)); r.asleep = r.asleep.replace(/The engine carried on: .*$/, 'The engine carried on: ' + r.asleepPairs.join(', ') + '.'); }
-      if (m.ok) { p.folder = m.folder; S.payloads[m.folder] = m.payload; if (typeof calLearn === 'function') calLearn(m.payload); if (m.left_out) r.log.push('Pair ' + (m.i + 1) + ': ' + m.left_out); if (!p.ledger) { const fz = (S.facts || []).find((x) => x.ex_id === p.ex && x.out_id === p.out); if (fz && fz.ledger) p.ledger = fz.ledger; } /* Round 34: the instrument record right after a run, not only after reopening */ r.log.push((m.finished ? m.finished + '  ' : '') + 'Pair ' + (m.i + 1) + ': ' + (m.reused ? 'nothing changed, saved results reused' : 'done') + (m.payload.replay ? ', replay ' + m.payload.replay.status : '')); } else { r.failed++; r.log.push('Pair ' + (m.i + 1) + ' failed: ' + String(m.msg).replace(/\s+/g, ' ')); }
+      if (m.ok) { p.folder = m.folder; S.payloads[m.folder] = m.payload; if (typeof calLearn === 'function') calLearn(m.payload); if (!m.reused) replayLearn(r); else { r.rpT = null; r.ph = null; } if (m.left_out) r.log.push('Pair ' + (m.i + 1) + ': ' + m.left_out); if (!p.ledger) { const fz = (S.facts || []).find((x) => x.ex_id === p.ex && x.out_id === p.out); if (fz && fz.ledger) p.ledger = fz.ledger; } /* Round 34: the instrument record right after a run, not only after reopening */ r.log.push((m.finished ? m.finished + '  ' : '') + 'Pair ' + (m.i + 1) + ': ' + (m.reused ? 'nothing changed, saved results reused' : 'done') + (m.payload.replay ? ', replay ' + m.payload.replay.status : '')); } else { r.failed++; r.log.push('Pair ' + (m.i + 1) + ' failed: ' + String(m.msg).replace(/\s+/g, ' ')); }
       r.done = r.results.filter((x) => x && x.ok).length; r.busy = false; r.i = r.stopped ? r.total : m.i + 1; if (r.done) S.maxStep = Math.max(S.maxStep, 6); if (!r.stopped && !r.paused && r.i < r.total) runMark(r.i, m.finished); render(); break; }
     case 'run_queue_done': if (S.run) { if (m.stopped) S.run.stopped = true; if (!m.paused) runFinish(); } break;   // Round 75f
     case 'package_done': S.pkgBusy = false; liveEnd('publish'); S.pkg = m.ok ? { ok: true, fonts: !!m.fonts, folder: m.folder, files: m.files || [], notes: (m.notes || []).concat(m.strobe ? ['STROBE-MR checklist: ' + m.strobe.filled + ' items filled from your study, ' + m.strobe.partly + ' partly filled, ' + m.strobe.author + ' for you to write. Add page and line numbers before submission.'] : []), simulated: !!m.simulated } : { ok: false, msg: m.msg }; render(); break;
@@ -2766,7 +2859,7 @@ function handle(m) {
       I.head.notes = [].concat(m.notes || []); I.head.sheets = m.sheets ? [].concat(m.sheets) : null; I.head.sheet = m.sheet || null; render(); break; }
     case 'import_error': if (S.imp) S.imp.busy = false; S.notice = { kind: 'err', msg: m.msg }; render(); break;
     case 'import_report': if (S.imp) { S.imp.report = { ok: m.ok, errors: [].concat(m.errors || []), warnings: [].concat(m.warnings || []), changes: [].concat(m.changes || []), stats: m.stats || {} }; render(); } break;
-    case 'import_saved': if (S.imp) { S.imp.saving = false; S.imp.saved = { rec: m.rec, template: m.template }; } S.lib = m.items || []; S.tmpls = m.templates || []; if (m.catalogue) S.cat = m.catalogue; render(); break;
+    case 'import_saved': if (S.imp) { S.imp.saving = false; S.imp.saved = { rec: m.rec, template: m.template }; } if (m.rec && m.rec.trait) pendAdd(m.rec.trait, m.rec.role || (m.rec.facts || {}).role, (S.imp && S.imp.fromKey) || S.backKey); S.lib = m.items || []; S.tmpls = m.templates || []; if (m.catalogue) S.cat = m.catalogue; render(); break;
     case 'study_open_failed': S._opening = null; S.dialog = { title: 'This study could not be opened', body: m.msg + '\n\nNothing was changed. You can look at the folder yourself, or start a new study.', mono: S.root + '/' + m.name, danger: true, buttons: [{ label: 'Close', a: 'dialog_close' }, { label: 'Show folder', a: 'study_folder', v: m.name, primary: true }] }; render(); break;
     case 'bidir_cml': liveEnd('results'); S.bcml = m.rows || []; S.bcmlErr = m.errors || {}; render(); break;
     case 'ldsc': S.ldsc = S.ldsc || {}; S.ldsc[m.folder] = { rows: m.rows || [], msg: m.msg || '', text: m.text || '', anc: m.anc || null, ldref: m.ldref || null }; render(); break;
@@ -2795,6 +2888,7 @@ function handle(m) {
     case 'live_end': if (LIVE_PREP.indexOf(m.act) < 0 && m.act !== 'run_all') liveEnd(LIVE_GROUP[m.act] || 'other'); break;   // Round 80: the engine marks the end of every action
     case 'fullgwas_plan': if (S.fg && S.fg.id === m.id) { S.fg.busy = false; if (m.ok) S.fg.plan = m.plan; else S.fg.msg = m.msg; render(); } break;
     case 'fullgwas_jobs': { const before = (S.fgjobs || []).filter((j) => j.state === 'done').length; S.fgjobs = [].concat(m.jobs || []);
+      pendLoad(); S.fgjobs.forEach((j) => { const f = j.state === 'done' && S.fgFor[j.key]; if (f) { delete S.fgFor[j.key]; pendPush(f.k, j.name || j.trait, 'either', f.hint, true); } });   // I-46
       if (m.items) S.lib = m.items; if (m.catalogue) S.cat = m.catalogue;
       if (S.fgjobs.filter((j) => j.state === 'done').length !== before) { S.fullst = {}; if (!m.items) send('library', {}); }
       if (S.fgjobs.filter((j) => j.state === 'done').length !== before && mvoPairs().length) mvoAsk();   // Round 116: a finished download lets the correlation be calculated   // a finished complete GWAS can change what pairs can run

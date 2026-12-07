@@ -22,8 +22,18 @@ feas_rules <- local({
   a <- trimws(strsplit(applies, ",")[[1]])
   unique(unlist(lapply(a, function(x) switch(x, all = FEAS_METHODS, causal = FEAS_CAUSAL, if (x %in% FEAS_METHODS) x else character()))))
 }
-.fill <- function(msg, v) { for (k in names(v)) msg <- gsub(paste0("{", k, "}"), as.character(v[[k]]), msg, fixed = TRUE); gsub("= < 1e-300", "< 1e-300", msg, fixed = TRUE) }
+.fill <- function(msg, v) { for (k in names(v)) msg <- gsub(paste0("{", k, "}"), as.character(v[[k]]), msg, fixed = TRUE); msg <- gsub("= < 1e-300", "< 1e-300", msg, fixed = TRUE); gsub("I2GX", "I\u00b2GX", msg, fixed = TRUE) }   # Round 117 (I-50): I\u00b2GX
 
+#' Round 117 (I-50): one sentence for the direction of the MR-Egger bias when I2GX is low, by the sample overlap answer (Check screen, method
+#' cards, report). Without overlap the uncertainty in the variant-exposure associations dilutes MR-Egger toward the null [Bowden 2016]; with
+#' shared participants the bias also goes toward the observational association, in proportion to the share of participants in both GWAS
+#' [Burgess 2016, Genet Epidemiol]; a few shared cohorts is close to no overlap.
+i2gx_bias_text <- function(answer = NULL) {
+  a <- if (is.null(answer) || !length(answer)) "" else as.character(answer)[1]
+  if (a %in% c("some", "unknown")) "the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations and, because the GWAS may share participants, also pulled toward the observational association between exposure and outcome, in proportion to the share of participants in both (a few shared cohorts is close to no overlap)"
+  else if (a %in% c("all", "full", "one_sample")) "the GWAS share their participants, so the MR-Egger estimate is pulled toward the observational association between exposure and outcome by the uncertainty in the variant-exposure associations"
+  else "the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations"
+}
 #' I2GX of a set of instruments (Bowden 2016), with TwoSampleMR::Isq on the absolute exposure effects.
 feas_i2gx <- function(bx, sx) { ok <- is.finite(bx) & is.finite(sx) & sx > 0; if (sum(ok) < 2) NA_real_ else TwoSampleMR::Isq(abs(bx[ok]), sx[ok]) }
 
@@ -43,8 +53,7 @@ feas_i2gx <- function(bx, sx) { ok <- is.finite(bx) & is.finite(sx) & sx > 0; if
       if (is.finite(cn) && cn < thr) list(c = format(round(cn, 1), nsmall = 1), thr = thr) },
     i2gx_below = if (is.finite(f$i2gx %||% NA_real_) && f$i2gx < thr) {   # Round 35: with overlapping samples the bias goes toward the observational association
       o <- if (isTRUE(f$simulated)) NULL else ctx$overlap[[paste0(f$ex_id, " | ", f$out_id)]]
-      ov <- !is.null(o) && (identical(o$answer, "some") || identical(o$answer, "unknown"))
-      list(i2 = format(round(f$i2gx, 2), nsmall = 2), thr = thr, bias = if (ov) "the samples may overlap, so the MR-Egger estimate is pulled toward the observational association between exposure and outcome rather than diluted toward the null" else "the MR-Egger estimate is diluted toward the null") },
+      list(i2 = format(round(f$i2gx, 2), nsmall = 2), thr = thr, bias = i2gx_bias_text(o$answer)) },   # Round 117 (I-50)
     i2gx_near = { lo <- suppressWarnings(as.numeric(feas_rules()$threshold[feas_rules()$rule_id == "R24"]))   # Round 32: just above the R24 threshold
       if (is.finite(f$i2gx %||% NA_real_) && length(lo) == 1L && f$i2gx >= lo && f$i2gx < thr) list(i2 = format(round(f$i2gx, 2), nsmall = 2), lo = lo, thr = thr) },
     overlap = {

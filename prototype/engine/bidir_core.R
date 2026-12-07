@@ -66,7 +66,7 @@ BIDIR_CML_METHODS_TEXT <- "Effects in both directions were also estimated jointl
 bidir_cml_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(m, d) res[res$method == m & res$version == "S.DP" & res$direction == d, ][1, ]
-  f <- function(r) sprintf("%.3f (95%% CI %.3f to %.3f; P = %s)", r$estimate, r$ci_lower, r$ci_upper, format(signif(r$p, 2)))
+  f <- function(r) sprintf("%s (95%% CI %s to %s; P = %s)", .fnum(r$estimate), .fnum(r$ci_lower), .fnum(r$ci_upper), format(signif(r$p, 2)))   # Round 117 (I-62)
   sprintf("Bidirectional constrained maximum likelihood (%d variants): %s on %s %s, and %s on %s %s (BiDirMRcML); BiDirCDcML, which works on standardised effects (per SD of one trait on SD of the other), gave %s and %s.",
           res$variants[1], l[["x"]], l[["y"]], f(g("BiDirMRcML", "XtoY")), l[["y"]], l[["x"]], f(g("BiDirMRcML", "YtoX")), f(g("BiDirCDcML", "XtoY")), f(g("BiDirCDcML", "YtoX")))
 }

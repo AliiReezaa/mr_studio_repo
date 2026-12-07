@@ -256,7 +256,7 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
   dest <- file.path(library_dir(root), name)
   p <- study_path_problem(library_dir(root)); if (!is.null(p)) stop(p, call. = FALSE)
   vc <- values_check(d, identical(rec$facts$kind, "binary"))   # Round 116 (I-21): never save a table whose values cannot be right
-  if (length(vc$block)) stop("OpenGWAS returned values for ", rec$source$id %||% name, " that cannot be right, so nothing was saved. ", paste(vc$block, collapse = " "), " Choose another copy of this GWAS (the same study under another dataset ID) and try again.", call. = FALSE)
+  if (length(vc$block)) stop("OpenGWAS returned values for ", rec$source$id %||% name, " that cannot be right, so nothing was saved. ", paste(vc$block, collapse = " "), " On the Data step, choose another copy of this GWAS (the same study under another dataset ID) and prepare again; the other pairs of the study are not affected.", call. = FALSE)
   if (length(vc$review)) rec$warnings <- c(rec$warnings, as.list(vc$review))
   dir.create(dest, recursive = TRUE)
   out <- lib_table_write(d, dest, "standardised")

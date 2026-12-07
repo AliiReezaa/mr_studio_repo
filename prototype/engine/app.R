@@ -507,6 +507,7 @@ mr_server <- function(engine_dir) {
           rq$dir <- rv$h$dir; rq$name <- study_id(rv$h$dir); rq$pairs <- a$pairs; rq$k <- 1L; rq$pause <- FALSE; rq$stop <- FALSE; rq$ok <- 0L; rq$total <- as.integer(a$total %||% length(a$pairs)); rq$study <- a$study %||% ""
           if (identical(length(a$pairs), rq$total)) tryCatch(prune_pairs(rv$h$con, a$pairs), error = function(e) NULL)   # Round 101: a full run drops pairs no longer in the design
           if (length(a$design)) tryCatch(ui_state_set(rv$h$con, "design", a$design), error = function(e) NULL)   # Round 108: the pairs of this run, kept so a study reopened before they all finished still shows them
+          if (identical(length(a$pairs), rq$total)) tryCatch(ui_state_set(rv$h$con, "left_out", a$left_out %||% list()), error = function(e) NULL)   # Round 117 (I-61): planned pairs left out, for the package
           rq$done_before <- rq$total - length(a$pairs); later::later(run_queue_step, 0.05) },
         run_pause = { rq$pause <- isTRUE(a$on); if (!rq$pause && !is.null(rq$pairs)) later::later(run_queue_step, 0.05) },
         run_stop = { rq$stop <- TRUE; if (isTRUE(rq$pause) || is.null(rq$pairs)) { rq$pause <- FALSE; later::later(run_queue_step, 0.05) } },
@@ -598,7 +599,7 @@ mr_server <- function(engine_dir) {
         ogw_token_clear = { ogw_token_set(NULL); ev("ogw_token", ok = TRUE, token = ogw_token_info(NULL), msg = "Token removed.") },
         pair_figs = {   # Round 109: the package's extra figures of one pair, drawn for the Results screen (same code as the package)
           r <- tryCatch({ req(rv$h); pr <- Filter(function(x) identical(x$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (!length(pr)) stop("This pair has no saved results yet.")
-            mv <- isTRUE(pr[[1]]$mv); cx <- if (mv) mv_context(rv$h, pr[[1]]) else pair_context(rv$h, pr[[1]])   # Round 110: a multivariable pair too
+            mv <- isTRUE(pr[[1]]$mv); cx <- .ctx_display(if (mv) mv_context(rv$h, pr[[1]]) else pair_context(rv$h, pr[[1]]))   # Round 110: a multivariable pair too; Round 117 (I-56): trait names
             td <- tempfile("figs-"); dir.create(file.path(td, "figures"), recursive = TRUE); on.exit(unlink(td, recursive = TRUE), add = TRUE); cl <- (cx$ce$ci_level %||% 0.95)[1]
             xf <- if (mv) mv_extra_figures(cx, td, "P", 160, cl) else extra_figures(cx, td, "P", 160, cl)
             list(figs = lapply(xf, function(x) { s <- grep("[.]svg$", x$files, value = TRUE); list(key = x$key, caption = x$caption, svg = if (length(s)) paste(readLines(s[1], warn = FALSE, encoding = "UTF-8"), collapse = "\n") else "") }),

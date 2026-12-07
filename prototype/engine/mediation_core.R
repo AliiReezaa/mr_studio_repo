@@ -148,14 +148,14 @@ MEDIATION_METHODS_TEXT <- "Mediation was assessed with Mendelian randomization [
 MEDIATION_LIMITS_TEXT <- "The mediation estimates assume no interaction between the exposure and the mediator, linear effects, valid instruments for both the exposure and the mediator, and no overlap between the samples of the exposure, mediator and outcome GWAS; the delta-method intervals ignore the correlation between the estimates. A proportion mediated is hard to interpret when the total effect is small or its confidence interval includes zero, or when the direct and indirect effects have opposite signs."
 mediation_results_text <- function(res, spec) {
   if (is.null(res) || !nrow(res)) return(character())
-  log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %.2f (%s CI %.2f to %.2f)", exp(r$estimate), "95%", exp(r$ci_lower), exp(r$ci_upper)) else sprintf("%.3f (%s CI %.3f to %.3f)", r$estimate, "95%", r$ci_lower, r$ci_upper)
+  log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %s (%s CI %s to %s)", .fnum(exp(r$estimate), 2), "95%", .fnum(exp(r$ci_lower), 2), .fnum(exp(r$ci_upper), 2)) else sprintf("%s (%s CI %s to %s)", .fnum(r$estimate), "95%", .fnum(r$ci_lower), .fnum(r$ci_upper))   # Round 117 (I-62)
   tt0 <- res[res$quantity == "total", ][1, ]; weak <- isTRUE(tt0$ci_lower <= 0 && tt0$ci_upper >= 0)   # Round 116 (I-29)
   pc <- function(r) if (weak) "not estimable" else sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper)
   g <- function(m, me, q) res[res$mediator == m & res$method == me & res$quantity == q, , drop = FALSE]
   out <- sprintf("Mediation of the effect of %s on %s. Total effect: %s.", spec$x_label, spec$y_label, f(res[res$quantity == "total", ][1, ]))
   for (m in setdiff(unique(res$mediator), c("(none)", "(all together)"))) {
     out <- c(out, sprintf("Through %s: effect of the exposure on the mediator %s; effect of the mediator on the outcome given the exposure %s; direct effect %s; indirect effect %s by the product of coefficients and %s by the difference in coefficients; proportion mediated %s (product) and %s (difference).",
-      m, sprintf("%.3f (%s CI %.3f to %.3f)", g(m, "two-step", "exposure on mediator")$estimate, "95%", g(m, "two-step", "exposure on mediator")$ci_lower, g(m, "two-step", "exposure on mediator")$ci_upper),
+      m, sprintf("%s (%s CI %s to %s)", .fnum(g(m, "two-step", "exposure on mediator")$estimate), "95%", .fnum(g(m, "two-step", "exposure on mediator")$ci_lower), .fnum(g(m, "two-step", "exposure on mediator")$ci_upper)),
       f(g(m, "two-step", "mediator on outcome given exposure")), f(g(m, "MVMR", "direct")), f(g(m, "product", "indirect")), f(g(m, "difference", "indirect")),
       pc(g(m, "product", "proportion mediated")), pc(g(m, "difference", "proportion mediated"))))
   }

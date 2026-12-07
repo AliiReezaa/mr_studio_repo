@@ -466,7 +466,7 @@ dataset_validate <- function(d, facts = list(), label = "") {
   r <- do.call(rbind, out); if (is.null(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE)
   if (nzchar(label) && nrow(r)) r$dataset <- label; r
 }
-#' stated P (by more than a factor of 10, for more than 5% of the variants; this catches swapped or broken columns).
+#' stated P (Round 117, I-47: on the z scale; a block needs a broken column in more than 5% of the variants, smaller differences are for review).
 values_check <- function(d, binary = FALSE) {
   blk <- character(); rev <- character(); fm <- function(x) format(x, big.mark = ",")
   num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
@@ -479,13 +479,21 @@ values_check <- function(d, binary = FALSE) {
     if (sum(ok) >= 3) {
       # Round 116 (I-35): log10 P from z on the log scale (no underflow); a stated P at a floor (OpenGWAS keeps 1e-200) with a smaller computed P agrees
       lpz <- (log(2) + stats::pnorm(-abs(b[ok] / se[ok]), log.p = TRUE)) / log(10); pz <- 10^lpz; lp <- log10(p[ok])
-      off <- abs(lpz - lp) > pmax(1, 0.1 * abs(lp)) & !(pz > 0.1 & p[ok] > 0.1) & !(lp <= -15 & lpz <= lp)
+      # Round 117 (I-47): judged on z, not on the P ratio. Meta-analysis P values (genomic control, another SE) differ from effect / SE by a
+      # few percent of z, which at very small P is many orders of magnitude; that is for review only. A block needs a broken column: one side
+      # says a strong association and the other none, or the two z differ by more than half.
+      zb <- abs(b[ok] / se[ok]); zs <- -stats::qnorm(log(p[ok]) - log(2), log.p = TRUE); zs[!is.finite(zs)] <- 0; zmax <- pmax(zb, zs)
+      flo <- lp <= -15 & lpz <= lp; rel <- ifelse(zmax > 0, abs(zb - zs) / zmax, 0)
+      off <- !flo & ((lp > -5 & lpz < -8) | (lp < -8 & lpz > -5) | (zmax >= 3 & rel > 0.5))
+      mild <- !flo & !off & zmax >= 2 & rel > 0.1 & abs(zb - zs) > 0.5
       # Round 116: one or two disagreeing variants (rounding) are for review, not a block
       if (mean(off) > 0.05 && sum(off) >= 3L) { ex <- utils::head(which(off), 3); ids <- if ("snp" %in% names(d)) as.character(d$snp[ok][ex]) else as.character(ex)
         blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), if (lpz[ex[1]] < -300) sprintf("about 1e%d", round(lpz[ex[1]])) else format(signif(pz[ex[1]], 3)))) }
-      else if (any(off)) rev <- c(rev, sprintf("For %s of %s variants the effect and SE give a P value more than 10 times different from the stated one.", fm(sum(off)), fm(sum(ok))))
+      else if (any(off)) rev <- c(rev, sprintf("For %s of %s %s the effect and SE give a P value far from the stated one.", fm(sum(off)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
+      if (any(mild)) rev <- c(rev, sprintf("For %s of %s %s the stated P value differs from the one given by effect / SE (z differs by more than 10%%), as happens after genomic control or with a P value from another model; the effect and SE are used.", fm(sum(mild)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
     }
   }
+  if (exists("grammar_counts", mode = "function")) { blk <- grammar_counts(blk); rev <- grammar_counts(rev) }   # Round 117 (I-49)
   list(block = blk, review = rev)
 }
 import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) {

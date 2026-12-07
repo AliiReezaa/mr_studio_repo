@@ -112,6 +112,25 @@ clean_study_name <- function(x) {
   substr(x, 1L, 60L)
 }
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
+#' Round 117 (I-49): singular after a count of 1 in generated sentences ("1 variant was dropped", "1 because its allele frequency"). A decimal
+#' such as 0.1 or a count such as 21 is never touched; lists of sentences are handled element by element.
+grammar_counts <- function(x) {
+  if (is.data.frame(x)) return(x); if (is.list(x)) { x[] <- lapply(x, grammar_counts); return(x) }; if (!is.character(x) || !length(x)) return(x)
+  adj <- "(?:(?:palindromic|joint|independent|candidate|weak|robust|exposure-outcome|ambiguous|flagged|outlying|other|more|further|genetic) )*"
+  noun <- "(variant|instrument|pair|method|SNP|item|dataset|estimate|exposure|mediator|cluster|row|value|cohort|trait)"
+  one <- "(?<![0-9.,])\\b1 "
+  verbs <- c(were = "was", are = "is", have = "has", show = "shows", agree = "agrees", differ = "differs", give = "gives", lie = "lies", remain = "remains")
+  for (v in names(verbs)) x <- gsub(sprintf("%s(%s)%ss %s\\b", one, adj, noun, v), sprintf("1 \\1\\2 %s", verbs[[v]]), x, perl = TRUE)
+  x <- gsub(sprintf("%s(%s)%ss\\b", one, adj, noun), "1 \\1\\2", x, perl = TRUE)
+  x <- gsub(sprintf("%s(%s)%s (with P < [^ ]+) were\\b", one, adj, noun), "1 \\1\\2 \\3 was", x, perl = TRUE)
+  x <- gsub("(?<![0-9.,])\\b1 were\\b", "1 was", x, perl = TRUE); x <- gsub("(?<![0-9.,])\\b1 are\\b", "1 is", x, perl = TRUE)
+  x <- gsub("(?<![0-9.,])\\b1 (because [^;.()]*?)\\btheir\\b", "1 \\1its", x, perl = TRUE)
+  x <- gsub("(?<![0-9.,])\\b1 was removed because they are\\b", "1 was removed because it is", x, perl = TRUE)
+  x <- gsub("(?<![0-9.,])\\b1 ((?:[a-z-]+ ){0,2})(variant|instrument) had their\\b", "1 \\1\\2 had its", x, perl = TRUE)
+  x <- gsub("(?<![0-9.,])\\b1 because the outcome has no allele frequency for them\\b", "1 because the outcome has no allele frequency for it", x, perl = TRUE)
+  x <- gsub("\\bof 1 (candidate |independent |)(variant|instrument|pair|method)s\\b", "of 1 \\1\\2", x, perl = TRUE)
+  x
+}
 #' Round 116 (I-38): text saved in a non-UTF-8 locale holds "<U+00F6>" for each character it could not keep; put the characters back.
 #' Works on a character vector or, recursively, on a list (a recipe).
 fix_uesc <- function(x) {
@@ -285,13 +304,15 @@ demo_catalogue <- function() {
   list(txt = "Selected variants only: an exposure's instruments must be among them", lvl = "note")
 }
 #' Round 116 (I-28): the unit of a dataset's effects as its source states it ("year", "SD (kg/m^2)", "log odds"), or "" when unknown.
+#' Round 117 (I-56): the trait as the GWAS source names it (OpenGWAS trait, complete GWAS), or "" when the source does not say (an import).
+dataset_trait <- function(r) { u <- as.character(r$source$trait %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 dataset_unit <- function(r) { u <- as.character(r$source$unit %||% r$facts$unit %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 #' "per year", "per SD", or "per unit" when the unit is not known.
 unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u)) return("per unit"); if (grepl("^SD\\b|standard deviation", u, ignore.case = TRUE)) return("per SD")
   if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
 library_catalogue <- function(root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list())
-  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = if (!is.null(r$facts$n) && nzchar(as.character(r$facts$n))) format(as.numeric(r$facts$n), big.mark = ",") else "unknown", anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
+  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = if (!is.null(r$facts$n) && nzchar(as.character(r$facts$n))) format(as.numeric(r$facts$n), big.mark = ",") else "unknown", anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
   list(exposures = lapply(Filter(function(r) isTRUE(r$usable_as_exposure), recs), mk, role = "exposure"),
        outcomes = lapply(Filter(function(r) isTRUE(r$usable_as_outcome), recs), mk, role = "outcome"))
 }
@@ -1328,6 +1349,27 @@ f_stats_text <- function(fs) {
   c <- if (identical(sc, "binary")) "" else if (!is.null(fs$f_all$why)) sprintf("The overall F of all instruments could not be computed: %s.", fs$f_all$why) else sprintf("Overall F of the %d instruments together (F = R2 (N - k - 1) / (k (1 - R2)), R2 = %s summed over them, N = %s): %s.", fs$k, formatC(fs$f_all$r2, digits = 3, format = "g"), format(round(fs$f_all$n), big.mark = ",", scientific = FALSE), r(fs$f_all$value))
   trimws(paste(a, b, c))
 }
+#' I-64: the three F statistics as one plain paragraph for the report Methods (no label followed by a colon). n_weak and n_all count
+#' the variants with F below 10; min_f is the F filter of the study (0 for none).
+f_stats_prose <- function(fs, n_weak = NA, n_all = NA, min_f = 0) {
+  if (is.null(fs) || !isTRUE(fs$k > 0)) return("")
+  r <- function(x) formatC(x, digits = 1, format = "f", big.mark = ",")
+  nv <- if (is.finite(n_all)) n_all else fs$k; nw <- if (is.finite(n_weak)) n_weak else NA
+  n3 <- !identical(fs$scale, "binary") && is.null(fs$f_r2$why) && is.null(fs$f_all$why)
+  a <- sprintf("Instrument strength was assessed with %s. Per variant, F = (beta_x / se_x)^2 had a mean of %s and a minimum of %s", if (n3) "three F statistics" else "the F statistic", r(fs$f_z$mean), r(fs$f_z$min))
+  a <- paste0(a, if (is.finite(nw)) sprintf(", with %d of %d %s below 10.", as.integer(nw), as.integer(nv), if (nv == 1) "variant" else "variants") else ".")
+  if (isTRUE(min_f > 0)) a <- paste(a, sprintf("Variants with a per-variant F below %s were left out.", format(min_f)))
+  sc <- fs$scale %||% "unknown"
+  r2f <- if (identical(fs$f_r2$r2_from, "beta, SE and N")) "R2 = beta^2 / (beta^2 + N SE^2)" else sprintf("R2 = 2 beta^2 EAF (1 - EAF)%s", if (identical(fs$f_r2$r2_from, "EAF")) "" else ", or from beta, SE and N where EAF is missing")
+  b <- if (identical(sc, "binary")) "The F statistic from the variance explained is not given, because the exposure is binary (log odds) and has no variance explained on the observed scale; the per-variant F above is the measure of strength."
+       else if (!is.null(fs$f_r2$why)) sprintf("The F statistic from the variance explained could not be computed, because %s.", fs$f_r2$why)
+       else sprintf("From the variance explained by each variant (%s, and F = R2 (N - 2) / (1 - R2)), the mean F was %s and the minimum %s.", r2f, r(fs$f_r2$mean), r(fs$f_r2$min))
+  if (is.null(fs$f_r2$why) && !identical(fs$f_r2$r2_from, "beta, SE and N") && identical(sc, "unknown")) b <- paste(b, "The units of the exposure are not recorded, so this R2 assumes the exposure is in standard deviation (SD) units.")
+  if (is.null(fs$f_r2$why) && identical(sc, "other")) b <- paste(b, "The exposure is not in SD units, so R2 was computed from beta, SE and N, which does not depend on the unit.")
+  c <- if (identical(sc, "binary") || !is.null(fs$f_r2$why)) "" else if (!is.null(fs$f_all$why)) sprintf("The overall F of all instruments could not be computed, because %s.", fs$f_all$why)
+       else sprintf("The overall F of the %d instruments together (F = R2 (N - k - 1) / (k (1 - R2)), with R2 = %s summed over them and N = %s, the median exposure sample size) was %s.", fs$k, formatC(fs$f_all$r2, digits = 3, format = "g"), format(round(fs$f_all$n), big.mark = ",", scientific = FALSE), r(fs$f_all$value))
+  trimws(paste(a, b, c))
+}
 #' One sentence on the MAF filter for Check, the report and STROBE-MR.
 maf_text <- function(m) {
   if (is.null(m)) return("")
@@ -1444,7 +1486,7 @@ studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "e
 dataset_validate_cached <- function(name, root = studies_root()) {
   dir <- file.path(library_dir(root), basename(name)); fs <- c(lib_table_path(dir, "standardised"), file.path(dir, "standardised.csv"), file.path(dir, "recipe.json"))
   fs <- fs[file.exists(fs)]; sig <- paste(vapply(fs, function(f) paste(file.size(f), format(file.mtime(f), "%Y%m%d%H%M%OS3")), ""), collapse = ";")
-  sig <- paste0("rules-2;", sig)   # Round 116 (I-35): results saved under the earlier P value rule are checked again
+  sig <- paste0("rules-3;", sig)   # Round 117 (I-47, I-48): results saved under the earlier P value and sex rules are checked again
   cf <- file.path(dir, "validation.json"); c0 <- if (file.exists(cf)) tryCatch(jsonlite::fromJSON(cf), error = function(e) NULL) else NULL
   if (!is.null(c0) && identical(c0$sig, sig)) { r <- as.data.frame(c0$rows, stringsAsFactors = FALSE); if (!nrow(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE); return(r) }
   ds <- library_dataset(name, root); f <- ds$recipe$facts %||% list(); f$unit <- ds$recipe$source$unit %||% f$unit
@@ -1454,7 +1496,14 @@ dataset_validate_cached <- function(name, root = studies_root()) {
 }
 .v_sex <- function(rec) { s <- tolower(rec$source$sex %||% "")
   if (!nzchar(s) && identical(rec$source$type, "opengwas")) s <- tolower(tryCatch({ ct <- ogw_catalogue_read(); x <- if (is.null(ct)) "" else ct$sex[ct$id == rec$source$id][1]; if (is.na(x)) "" else x }, error = function(e) ""))   # the saved catalogue only, never a network call
-  if (grepl("female", s)) "female" else if (grepl("male", s)) "male" else if (nzchar(s)) "both" else "" }
+  .sex_class(s) }
+#' Round 117 (I-48): "Males and Females", "both", "combined" are sex-combined; female or male words alone are sex-specific; "NA", "not reported"
+#' and "unknown" are unknown (no rule fires). Words are matched whole, so "males" inside "females" does not count.
+.sex_class <- function(s) { s <- trimws(tolower(paste(s, collapse = " "))); if (is.na(s)) s <- ""
+  w <- strsplit(gsub("[^a-z]+", " ", s), " ")[[1]]; w <- w[nzchar(w)]
+  if (!length(w) || all(w %in% c("na", "n", "a", "not", "reported", "unknown", "unspecified", "missing", "none"))) return("")
+  fem <- any(w %in% c("female", "females", "women", "woman", "girls")); mal <- any(w %in% c("male", "males", "men", "man", "boys"))
+  if (any(w %in% c("both", "combined", "mixed", "all")) || (fem && mal) || grepl("sex combined|sex-combined", s)) "both" else if (fem) "female" else if (mal) "male" else "" }
 study_validate <- function(h, pairs = NULL, root = studies_root()) {
   pairs <- pairs %||% (ui_state_get(h$con, "pairs") %||% list()); rows <- list()
   add <- function(..., dataset = "") { r <- .vrow(...); r$dataset <- dataset; rows[[length(rows) + 1L]] <<- r }
@@ -1487,6 +1536,7 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
     if (!is.null(p$med)) { m <- p$med; if (any(c(m$m, unlist(m$ms)) %in% c(m$x, m$y))) add("BLOCK", "H34", "Mediator", sprintf("%s: a mediator is also the exposure or the outcome.", lab), "Choose a different mediator.", dataset = lab) }
   }
   r <- if (length(rows)) do.call(rbind, rows) else data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), dataset = character(), stringsAsFactors = FALSE)
+  if (nrow(r)) { r$found <- grammar_counts(r$found); r$action <- grammar_counts(r$action) }   # Round 117 (I-49)
   r <- r[!duplicated(r[, c("level", "code", "found", "dataset")]), , drop = FALSE]; r <- r[order(match(r$level, c("BLOCK", "REVIEW", "INFO"))), , drop = FALSE]; rownames(r) <- NULL
   if (!is.null(h$dir)) tryCatch({ rel <- "02_datasets/validation_summary.csv"; dir.create(file.path(h$dir, "02_datasets"), showWarnings = FALSE, recursive = TRUE)
     utils::write.csv(r, file.path(h$dir, rel), row.names = FALSE); manifest_register(h$dir, rel, role = "validation_summary") }, error = function(e) NULL)
