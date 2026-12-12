@@ -329,3 +329,11 @@ vcf_import_start <- function(path, name, facts = list(), root = studies_root()) 
   src <- list(type = "vcf_file", file = facts$file_name %||% basename(path), trait = nm, imported = format(Sys.Date()))
   fullgwas_job_start(list(key = paste0("vcf_", nm), mode = "local", path = normalizePath(path, winslash = "/"), name = nm, facts = f, source = src), root)
 }
+
+#' Round 118 (I-98): a rough size and time of a complete GWAS download, from the number of variants in the catalogue (OpenGWAS VCF
+#' files hold about 50 bytes per variant, compressed); shown before the download buttons. The exact size is shown when one is chosen.
+fullgwas_size_note <- function(nsnp) {
+  nsnp <- suppressWarnings(as.numeric(nsnp)); if (length(nsnp) != 1L || !is.finite(nsnp) || nsnp <= 0) return("Complete GWAS files are usually 0.2 to 1.5 GB; the exact size is shown before the download starts.")
+  gb <- nsnp * 50 / 1e9; mn <- function(mbit) max(1, round(gb * 8000 / mbit / 60))
+  sprintf("About %s variants, roughly %.1f GB to download (about %d to %d minutes at 10 to 50 Mbit/s), plus a standard copy of similar size; reading it needs memory too.", format(round(nsnp), big.mark = ","), max(gb, 0.1), mn(50), mn(10))
+}

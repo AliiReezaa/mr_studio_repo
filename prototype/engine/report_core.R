@@ -92,10 +92,12 @@ xlsx_write <- function(path, sheets) {
   sheet_xml <- function(d) {
     cells <- function(vals, r) paste0("<row r=\"", r, "\">", paste(vapply(seq_along(vals), function(j) {
       v <- vals[[j]]; ref <- paste0(.col_letter(j), r)
-      if (is.numeric(v) && length(v) == 1L && is.finite(v)) sprintf("<c r=\"%s\"><v>%s</v></c>", ref, format(v, digits = 15, scientific = FALSE, trim = TRUE))
+      if (is.numeric(v) && length(v) == 1L && is.finite(v)) sprintf("<c r=\"%s\"><v>%s</v></c>", ref, sprintf("%.15g", v))
       else if (is.logical(v) && length(v) == 1L && !is.na(v)) sprintf("<c r=\"%s\" t=\"b\"><v>%d</v></c>", ref, as.integer(v))
       else if (length(v) == 1L && !is.na(v)) sprintf("<c r=\"%s\" t=\"inlineStr\"><is><t xml:space=\"preserve\">%s</t></is></c>", ref, .xe(v)) else sprintf("<c r=\"%s\"/>", ref)
     }, ""), collapse = ""), "</row>")
+    pcol <- grepl("^(p|pval|p_value|.*_p)$", names(d), ignore.case = TRUE) & vapply(d, is.numeric, TRUE)   # Round 118 (I-107): a P that underflowed to 0 is "< 1e-300", never 0
+    for (j in which(pcol)) { x <- d[[j]]; if (any(x == 0, na.rm = TRUE)) { y <- as.list(x); y[!is.na(x) & x == 0] <- "< 1e-300"; d[[j]] <- I(y) } }
     rows <- c(cells(as.list(names(d)), 1L), vapply(seq_len(nrow(d)), function(i) cells(lapply(d, function(col) col[[i]]), i + 1L), ""))
     cw <- vapply(seq_along(d), function(j) min(60, max(10, nchar(names(d)[j]) + 3, suppressWarnings(max(nchar(as.character(d[[j]])), na.rm = TRUE)) + 2)), 1)
     colsxml <- paste0("<cols>", paste(sprintf("<col min=\"%d\" max=\"%d\" width=\"%.1f\" customWidth=\"1\"/>", seq_along(cw), seq_along(cw), cw), collapse = ""), "</cols>")
@@ -120,7 +122,7 @@ REFS <- list(
   hartwig2017 = list(pmid = "29040600", key = "Hartwig2017", authors = "Hartwig FP, Davey Smith G, Bowden J.", title = "Robust inference in summary data Mendelian randomization via the zero modal pleiotropy assumption", journal = "Int J Epidemiol", year = "2017", vol = "46", pages = "1985-1998", doi = "10.1093/ije/dyx102"),
   burgess2023 = list(pmid = "32760811", key = "Burgess2023", authors = "Burgess S, Davey Smith G, Davies NM, et al.", title = "Guidelines for performing Mendelian randomization investigations: update for summer 2023", journal = "Wellcome Open Res", year = "2023", vol = "4", pages = "186", doi = "10.12688/wellcomeopenres.15555.3"),
   skrivankova2021 = list(pmid = "34698778", key = "Skrivankova2021", authors = "Skrivankova VW, Richmond RC, Woolf BAR, et al.", title = "Strengthening the reporting of observational studies in epidemiology using Mendelian randomisation (STROBE-MR): explanation and elaboration", journal = "JAMA", year = "2021", vol = "326", pages = "1614-1621", doi = "10.1001/jama.2021.18236"))
-METHOD_REFS <- list(ivw_steiger = "hemani2017", bwmr = "zhao2020", grip = "dudbridge2025", mrmix = "qi2019", egger_boot = "bowden2015", pwm = "burgess2017sens", smode_nome = "hartwig2017", wmode_nome = "hartwig2017", rucker = "bowden2018het", sign = "hemani2018", maxlik = "burgess2013", mbe = "hartwig2017", cml = "xue2021", robust_ivw = "rees2019robust", pivw = "xu2023", cook = "cook1977", studres = "cook1977", mrclust = "foley2021", gsmr = "zhu2018", grapple = "wang2021grapple", mvgrapple = "wang2021grapple", ppmr = "yuan2020", egger_rob = "rees2019robust", hetpen = "burgess2018hetpen", clr = "wang2022clr", mvivwme = "patel2023", mvgmm = "patel2023", mvcml = "lin2023", mvivw = c("sanderson2019", "sanderson2021"), mvegger = "rees2017", mvmedian = "grant2021", mvlasso = "grant2021", mvqhet = "sanderson2021", ivw_mre = "burgess2013", divw = "ye2021", raps = "zhao2020", conmix = "burgess2020", lasso = "rees2019", egger_simex = "bowden2016i2", egger = "bowden2015", wm = "bowden2016", smed = "bowden2016", mode = "hartwig2017", smode = "hartwig2017", presso = "verbanck2018", radial = "bowden2018", radegger = "bowden2018", steiger = "hemani2017")
+METHOD_REFS <- list(ivw_steiger = "hemani2017", bwmr = "zhao2020", grip = "dudbridge2025", mrmix = "qi2019", egger_boot = "bowden2015", pwm = "burgess2017sens", smode_nome = "hartwig2017", wmode_nome = "hartwig2017", rucker = "bowden2018het", sign = "hemani2018", maxlik = "burgess2013", mbe = "hartwig2017", cml = "xue2021", robust_ivw = "rees2019robust", pivw = "xu2023", cook = "cook1977", studres = "beckman1983", mrclust = "foley2021", gsmr = "zhu2018", grapple = "wang2021grapple", mvgrapple = "wang2021grapple", ppmr = "yuan2020", egger_rob = "rees2019robust", hetpen = "burgess2018hetpen", clr = "wang2022clr", mvivwme = "patel2023", mvgmm = "patel2023", mvcml = "lin2023", mvivw = c("sanderson2019", "sanderson2021"), mvegger = "rees2017", mvmedian = "grant2021", mvlasso = "grant2021", mvqhet = "sanderson2021", ivw_mre = "burgess2013", divw = "ye2021", raps = "zhao2020", conmix = "burgess2020", lasso = "rees2019", egger_simex = c("bowden2016i2", "lederer2006"), egger = "bowden2015", wm = "bowden2016", smed = "bowden2016", mode = "hartwig2017", smode = "hartwig2017", presso = "verbanck2018", radial = "bowden2018", radegger = "bowden2018", steiger = "hemani2017")
 REFS$burgess2016ov <- list(pmid = "27625185", key = "Burgess2016Overlap", authors = "Burgess S, Davies NM, Thompson SG.", title = "Bias due to participant overlap in two-sample Mendelian randomization", journal = "Genet Epidemiol", year = "2016", vol = "40", pages = "597-608", doi = "10.1002/gepi.21998")   # Round 117 (I-50)
 REFS$bowden2016i2 <- list(pmid = "27616674", key = "Bowden2016I2", authors = "Bowden J, Del Greco M F, Minelli C, Davey Smith G, Sheehan NA, Thompson JR.", title = "Assessing the suitability of summary data for two-sample Mendelian randomization analyses using MR-Egger regression: the role of the I2 statistic", journal = "Int J Epidemiol", year = "2016", vol = "45", pages = "1961-1974", doi = "10.1093/ije/dyw220")
 REFS$burgess2020 <- list(pmid = "31953392", key = "Burgess2020", authors = "Burgess S, Foley CN, Allara E, Staley JR, Howson JMM.", title = "A robust and efficient method for Mendelian randomization with hundreds of genetic variants", journal = "Nat Commun", year = "2020", vol = "11", pages = "376", doi = "10.1038/s41467-019-14156-4")
@@ -148,6 +150,7 @@ REFS$rees2019robust <- list(pmid = "31545794", key = "Rees2019b", authors = "Ree
 REFS$xu2023 <- list(pmid = "35942938", key = "Xu2023", authors = "Xu S, Wang P, Fung WK, Liu Z.", title = "A novel penalized inverse-variance weighted estimator for Mendelian randomization with applications to COVID-19 outcomes", journal = "Biometrics", year = "2023", vol = "79", pages = "2184-2195", doi = "10.1111/biom.13732")
 REFS$burgess2018hetpen <- list(pmid = "29846613", key = "Burgess2018", authors = "Burgess S, Zuber V, Gkatzionis A, Foley CN.", title = "Modal-based estimation via heterogeneity-penalized weighting: model averaging for consistent and efficient estimation in Mendelian randomization when a plurality of candidate instruments are valid", journal = "Int J Epidemiol", year = "2018", vol = "47", pages = "1242-1254", doi = "10.1093/ije/dyy080")   # Round 109
 REFS$wang2022clr <- list(pmid = "34213007", key = "Wang2022", authors = "Wang S, Kang H.", title = "Weak-instrument robust tests in two-sample summary-data Mendelian randomization", journal = "Biometrics", year = "2022", vol = "78", pages = "1699-1713", doi = "10.1111/biom.13524")   # Round 109
+REFS$beckman1983 <- list(pmid = "", key = "Beckman1983", authors = "Beckman RJ, Cook RD.", title = "Outlier..........s", journal = "Technometrics", year = "1983", vol = "25", pages = "119-149", doi = "10.1080/00401706.1983.10487840")   # Round 118 (I-79, not in PubMed)
 REFS$cook1977 <- list(pmid = "", key = "Cook1977", authors = "Cook RD.", title = "Detection of influential observation in linear regression", journal = "Technometrics", year = "1977", vol = "19", pages = "15-18", doi = "10.1080/00401706.1977.10489493")   # Round 109 (not in PubMed)
 REFS$foley2021 <- list(pmid = "32915962", key = "Foley2021", authors = "Foley CN, Mason AM, Kirk PDW, Burgess S.", title = "MR-Clust: clustering of genetic variants in Mendelian randomization with similar causal estimates", journal = "Bioinformatics", year = "2021", vol = "37", pages = "531-541", doi = "10.1093/bioinformatics/btaa778")   # Round 109
 REFS$zhu2018 <- list(pmid = "29335400", key = "Zhu2018", authors = "Zhu Z, Zheng Z, Zhang F, et al.", title = "Causal associations between risk factors and common diseases inferred from GWAS summary data", journal = "Nat Commun", year = "2018", vol = "9", pages = "224", doi = "10.1038/s41467-017-02317-2")   # Round 109
@@ -225,7 +228,8 @@ refs_ris <- function(ids) paste(vapply(ids, function(i) { r <- REFS[[i]]; paste(
   op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit({ graphics::par(op); if (big) graphics::layout(1) })
   if (big) graphics::layout(matrix(1:2, 2), heights = c(1, graphics::lcm(.scatter_legend_mm(n) / 10)))
   s <- ifelse(v$bx < 0, -1, 1); x <- v$bx * s; y <- v$by * s
-  graphics::plot(x, y, pch = 16, col = "grey25", xlim = c(0, max(x) * 1.05), ylim = range(c(y, 0)) * 1.1, xlab = xlab, ylab = "", bty = "l"); graphics::title(ylab = ylab, line = 3.6)
+  yl <- range(c(y - 1.96 * v$sy, y + 1.96 * v$sy, 0), na.rm = TRUE); yl <- yl + c(-1, 1) * diff(yl) * 0.04   # Round 118 (I-82): the error bars stay inside the panel
+  graphics::plot(x, y, pch = 16, col = "grey25", xlim = c(0, max(x) * 1.05), ylim = yl, xlab = xlab, ylab = "", bty = "l"); graphics::title(ylab = ylab, line = 3.6)
   graphics::abline(h = 0, col = "grey75"); graphics::segments(x, y - 1.96 * v$sy, x, y + 1.96 * v$sy, col = "grey75", lwd = 0.6)
   for (l in lines) graphics::abline(a = l$a, b = l$b, col = l$col, lty = l$lty, lwd = 2)
   if (big) { graphics::par(mar = c(0, 0.5, 0.2, 0.5)); graphics::plot.new()
@@ -247,11 +251,21 @@ LOO_PLOT_MAX <- 60L; LOO_PLOT_SHOWN <- 30L
   graphics::axis(2, at = seq_len(k), labels = c(paste("without", d$id), "All variants"), tick = FALSE, cex.axis = 0.85)
   graphics::segments(lo, seq_len(k), hi, seq_len(k), lwd = 1.2, col = cols); graphics::points(b, seq_len(k), pch = c(rep(16, k - 1L), 18), cex = c(rep(0.8, k - 1L), 1.4), col = cols)
 }
+.rad_leg <- function(pay) { rk <- tryCatch(radial_marks(pay), error = function(e) list()); n <- length(rk$ids)
+  c(if (!is.null(rk$egger)) " and the dashed line the radial MR-Egger fit (its intercept measures directional pleiotropy)" else "",
+    if (n) sprintf(" The %d %s flagged by radial IVW (contribution to Cochran's Q above the cut-off) %s in orange.", n, if (n == 1L) "variant" else "variants", if (n == 1L) "is" else "are") else "") }
+number_extra_figures <- function(figs, start) { k <- as.integer(start)
+  for (i in seq_along(figs)) { if (is.null(figs[[i]])) next; for (j in seq_along(figs[[i]]$xtra %||% list())) { cp <- figs[[i]]$xtra[[j]]$caption %||% ""
+    if (!grepl("^Supplementary Figure S[0-9]+\\.", cp)) figs[[i]]$xtra[[j]]$caption <- sprintf("Supplementary Figure S%d. %s", k, cp); k <- k + 1L } }
+  figs }
+.funnel_corner <- function(x, y) { ok <- is.finite(x) & is.finite(y); if (!any(ok)) return("topright"); x <- x[ok]; y <- y[ok]; hi <- y >= 0.6 * max(y)
+  mid <- mean(range(x)); if (sum(hi & x > mid) <= sum(hi & x <= mid)) "topright" else "topleft" }
 .draw_funnel <- function(lf, lines) {
   op <- graphics::par(mfrow = c(1, 2), mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
-  graphics::plot(lf$wr, 1 / lf$wr_se, pch = 16, col = "grey25", xlab = "Single-variant estimate (Wald ratio)", ylab = "", bty = "l"); graphics::title(ylab = "Precision (1 / standard error)", line = 3.6)
+  pr <- 1 / lf$wr_se; top <- max(pr[is.finite(pr)], 0)   # Round 118 (I-82): headroom above the most precise variant for the legend, in the emptier top corner
+  graphics::plot(lf$wr, pr, pch = 16, col = "grey25", ylim = c(0, top * 1.35), xlab = "Single-variant estimate (Wald ratio)", ylab = "", bty = "l"); graphics::title(ylab = "Precision (1 / standard error)", line = 3.6)
   graphics::abline(v = 0, col = "grey75"); for (l in lines) graphics::abline(v = l$b, col = l$col, lty = l$lty, lwd = 2)
-  if (length(lines)) graphics::legend("topright", legend = vapply(lines, `[[`, "", "name"), col = vapply(lines, `[[`, "", "col"), lty = vapply(lines, `[[`, 1, "lty"), lwd = 2, bty = "n", cex = 0.85)
+  if (length(lines)) graphics::legend(.funnel_corner(lf$wr, pr), legend = vapply(lines, `[[`, "", "name"), col = vapply(lines, `[[`, "", "col"), lty = vapply(lines, `[[`, 1, "lty"), lwd = 2, bty = "n", cex = 0.85)
   # Round 59: density of the single-variant estimates weighted by their precision (as TwoSampleMR::mr_density_plot)
   ok <- is.finite(lf$wr) & is.finite(lf$wr_se) & lf$wr_se > 0
   if (sum(ok) >= 3) { w <- 1 / lf$wr_se[ok]^2; dn <- stats::density(lf$wr[ok], weights = w / sum(w))
@@ -289,7 +303,8 @@ subset_facts <- function(pay) {
   ok <- function(f, expr) { r <- tryCatch({ expr; TRUE }, error = function(e) FALSE); if (!r) { try(grDevices::dev.off(), silent = TRUE); if (file.exists(f)) unlink(f) }; if (r) out <<- c(out, f) }
   f <- paste0(base, ".pdf"); .fig_metric_reset(); ok(f, { if (.fig_cairo()) grDevices::cairo_pdf(f, width = w, height = h, family = "sans") else grDevices::pdf(f, width = w, height = h, useDingbats = FALSE); draw(); grDevices::dev.off() })   # Round 91: Cairo embeds the fonts, as journals ask
   if (isTRUE(unname(capabilities("cairo")))) {
-    f <- paste0(base, ".svg"); .fig_metric_reset(); ok(f, { grDevices::svg(f, width = w, height = h); draw(); grDevices::dev.off() })
+    f <- paste0(base, ".svg"); .fig_metric_reset(); ok(f, { grDevices::svg(f, width = w, height = h); draw(); grDevices::dev.off()
+      x <- readLines(f, warn = FALSE); k <- grep("<svg ", x, fixed = TRUE)[1]; if (!is.na(k)) { x[k] <- sub(' height="([0-9.]+)"', ' height="\\1pt"', sub(' width="([0-9.]+)"', ' width="\\1pt"', x[k])); writeLines(x, f) } })   # Round 118 (I-87): the size in points on every cairo version
     f <- paste0(base, ".png"); .fig_metric_reset(); ok(f, { grDevices::png(f, width = w, height = h, units = "in", res = 300, type = "cairo"); draw(); grDevices::dev.off() })
   }
   out
@@ -301,7 +316,7 @@ subset_facts <- function(pay) {
   d <- do.call(rbind, lapply(pay$estimates, function(e) data.frame(method = e$method, name = e$method_name, estimand = e$estimand, estimate = e$estimate, se = e$se, ci_lower = e$ci_lower, ci_upper = e$ci_upper, ci_level = e$ci_level, p = e$p, p_resolution = as.numeric(e$p_resolution %||% NA_real_), n_ivs = e$n_ivs_used, scale = e$scale %||% "beta", exposure_id = as.character(e$exposure_id %||% NA_character_), stringsAsFactors = FALSE)))
   d
 }
-.short <- c(loo = "Leave-one-out", steiger = "Steiger", ivw_steiger = "IVW (Steiger-filtered)", bwmr = "BWMR", grip = "MR-GRIP", mrmix = "MRMix", egger_boot = "MR-Egger (bootstrap)", pwm = "Pen. weighted median", smode_nome = "Simple mode (NOME)", wmode_nome = "Weighted mode (NOME)", rucker = "Rucker", sign = "Sign test", ivw_mre = "IVW", divw = "dIVW", maxlik = "Max. likelihood", mbe = "MBE", cml = "MR-cML", robust_ivw = "MR-Robust", pivw = "pIVW", cook = "Cook's D", mrclust = "MR-Clust", gsmr = "GSMR", grapple = "GRAPPLE", ppmr = "PPMR", mvgrapple = "MVMR GRAPPLE", studres = "Stud. residuals", egger_rob = "MR-Egger (robust)", hetpen = "HetPen", clr = "CLR", mvivwme = "MVMR-IVW (ME)", mvgmm = "MVMR GMM", raps = "MR-RAPS", conmix = "ConMix", lasso = "MR-Lasso", egger_simex = "MR-Egger (SIMEX)", egger = "MR-Egger", wm = "Weighted median", smed = "Simple median", mode = "Weighted mode", smode = "Simple mode", presso = "MR-PRESSO", radial = "Radial IVW", radegger = "Radial Egger")
+.short <- c(loo = "Leave-one-out", steiger = "Steiger", ivw_steiger = "IVW (Steiger-filtered)", bwmr = "BWMR", grip = "MR-GRIP", mrmix = "MRMix", egger_boot = "MR-Egger (bootstrap)", pwm = "Penalised weighted median", smode_nome = "Simple mode (NOME)", wmode_nome = "Weighted mode (NOME)", rucker = "Rucker", sign = "Sign test", ivw_mre = "IVW", divw = "dIVW", maxlik = "Max. likelihood", mbe = "MBE", cml = "MR-cML", robust_ivw = "MR-Robust", pivw = "pIVW", cook = "Cook's distance", mrclust = "MR-Clust", gsmr = "GSMR", grapple = "GRAPPLE", ppmr = "PPMR", mvgrapple = "MVMR GRAPPLE", studres = "Studentized residuals", egger_rob = "MR-Egger (robust)", hetpen = "HetPen", clr = "CLR", mvivwme = "MVMR-IVW (ME)", mvgmm = "MVMR GMM", raps = "MR-RAPS", conmix = "ConMix", lasso = "MR-Lasso", egger_simex = "MR-Egger (SIMEX)", egger = "MR-Egger", wm = "Weighted median", smed = "Simple median", mode = "Weighted mode", smode = "Simple mode", presso = "MR-PRESSO", radial = "Radial IVW", radegger = "Radial MR-Egger")
 pair_context <- function(h, p) {
   pay <- pair_payload(h$dir, p$folder); est <- .est_df(pay); ce <- est[est$estimand == "causal_effect", , drop = FALSE]
   v <- do.call(rbind, lapply(pay$variants, function(x) data.frame(id = x$id, bx = x$bx, by = x$by, sx = x$sx, sy = x$sy, keep = x$keep, stringsAsFactors = FALSE)))
@@ -316,11 +331,13 @@ pair_context <- function(h, p) {
        n = r$facts$n %||% "", ncase = r$facts$ncase %||% "", ncontrol = r$facts$ncontrol %||% "", build = r$facts$build %||% "", og = if (identical(r$source$type, "opengwas")) r$source else NULL, vcf = if (identical(r$source$type, "opengwas_vcf")) r$source else NULL,   # Round 100: complete GWAS downloaded from OpenGWAS
       
        mv = if (identical(r$source$type, "opengwas_mv")) r$source else NULL) }, error = function(e) list(file = "(file no longer in the library)", ancestry = "unknown", n = "")) else list(file = NA_character_, ancestry = "EUR", n = "")
-  list(p = p, pay = pay, est = est, ce = ce, vars = v, kept = kept, mean_f = mean(Fs), min_f = min(Fs), n_weak = sum(Fs < 10), fstats = fstats, settings = st, nx = nx, ny = ny, simex_in = simex_inputs(file.path(h$dir, "03_pairs", p$folder %||% "")),
+  list(p = p, pay = pay, est = est, ce = ce, vars = v, kept = kept, mean_f = mean(Fs), min_f = min(Fs), n_weak = sum(Fs < 10), fstats = fstats, settings = st, nx = nx, ny = ny, nx_mv = if (!is.null(dd)) { k <- grep("^n_x_[0-9]+$", names(dd), value = TRUE); vapply(k, function(z) stats::median(dd[[z]], na.rm = TRUE), 0) } else numeric(), simex_in = simex_inputs(file.path(h$dir, "03_pairs", p$folder %||% "")),
        simulated = isTRUE(p$simulated) || !startsWith(p$ex %||% "", "lib:"), ledger = p$ledger, pthr = p$pthr %||% 5e-8, src_x = srcname(p$ex, "exposure"), src_y = srcname(if (identical(p$med$role, "xm") && !is.null(p$med$m_out)) p$med$m_out else p$out, "outcome"), methods = unlist(p$methods), scripts = sc,
        overlap = tryCatch(overlap_get(h)[[overlap_key(p$ex %||% "", p$out %||% "")]], error = function(e) NULL),
        ties_sens = tryCatch({ ts <- Filter(function(x) identical(x$kind, "ties") && identical(x$parent, p$folder), ui_state_get(h$con, "sens") %||% list())
          if (length(ts) && dir.exists(file.path(h$dir, "03_pairs", ts[[1]]$folder))) list(pay = pair_payload(h$dir, ts[[1]]$folder), regions = ts[[1]]$regions %||% p$ledger$ties$regions, n_out = length(unlist(p$ledger$ties$out)), n_in = length(unlist(p$ledger$ties[["in"]])), folder = ts[[1]]$folder) else NULL }, error = function(e) NULL),
+       sens_all = tryCatch(.sens_sets(h, p$folder), error = function(e) list()),   # Round 118 (I-78)
+       det_off = tryCatch(as.character(unlist(ui_state_get(h$con, "det_off"))), error = function(e) character()),   # Round 118 (I-72)
        outl = tryCatch({ o <- Filter(function(x) identical(x$parent, p$folder), ui_state_get(h$con, "outliers") %||% list())   # Round 42
          if (length(o)) { o <- o[[1]]; ch <- Filter(function(x) identical(x$set, o$chosen), o$scenarios); o$chosen_row <- if (length(ch)) ch[[1]] else NULL
            rm <- sort(unlist(o$chosen_row$ids)); sn <- Filter(function(x) identical(x$parent, p$folder) && length(rm) && identical(sort(unlist(x$remove)), rm), ui_state_get(h$con, "sens") %||% list())
@@ -384,7 +401,7 @@ heterogeneity_limitation <- function(ctxs) {
   het <- vapply(ctxs, function(cx) { d <- Filter(function(d) identical(d$method, "ivw_mre") && identical(d$name, "cochran_q"), cx$pay$diagnostics %||% list())
     length(d) > 0 && is.numeric(d[[1]]$p) && isTRUE(d[[1]]$p < 0.05) }, TRUE)
   if (!any(het)) return(NULL)
-  who <- if (length(ctxs) == 1L) "Cochran's Q showed" else sprintf("In %d of %d single-exposure pairs, Cochran's Q showed", sum(het), length(ctxs))   # Round 116 (I-31): multivariable models are reported in their own sentence
+  who <- if (length(ctxs) == 1L) "Cochran's Q showed" else (if (sum(het) == length(ctxs)) (if (length(ctxs) == 2L) "In both single-exposure pairs, Cochran's Q showed" else sprintf("In all %d single-exposure pairs, Cochran's Q showed", length(ctxs))) else sprintf("In %d of %d single-exposure pairs, Cochran's Q showed", sum(het), length(ctxs)))   # Round 116 (I-31): multivariable models are reported in their own sentence
   paste(who, "more heterogeneity between the variants than chance allows (P < 0.05), which usually reflects horizontal pleiotropy. The IVW estimate uses multiplicative random effects to allow for it, and the robust methods estimate the effect under weaker assumptions; heterogeneity was reported, not removed [Burgess 2023].")
 }
 #' The limitation sentences about sample overlap. Overlap is never calculated by MR Studio; the sentence says what the analyst declared.
@@ -394,6 +411,7 @@ overlap_limitations <- function(ctxs) {
   untested <- "Sample overlap between the exposure and outcome studies was not tested. "
   if (!length(real)) return("The simulated exposure and outcome were generated independently, so their samples do not overlap. With real data, overlap biases estimates toward the observational association, most strongly with weak instruments.")
   # Round 116 (I-12): a multivariable set is "the exposure studies (A, B) and the outcome study C"; every sentence says which studies
+  st_of <- function(cx) if (isTRUE(cx$mv)) nm(cx) else paste0("the studies of ", nm(cx))   # Round 118 (I-108): never "the studies of the exposure studies"
   nm <- function(cx) if (isTRUE(cx$mv)) paste0("the exposure studies (", paste(cx$labels %||% cx$p$exNames, collapse = ", "), ") and the outcome study ", cx$p$outName %||% "") else paste0(cx$p$exName %||% cx$p$ex %||% "exposure", " and ", cx$p$outName %||% cx$p$out %||% "outcome")
   ovr <- c(grapple = "GRAPPLE", mvgrapple = "MVMR GRAPPLE", mvgmm = "MVMR GMM", mrlap = "MRlap")   # methods designed to allow for sample overlap
   ovr_used <- function(cxs) { u <- unique(unlist(lapply(cxs, function(cx) c(cx$methods, as.character(cx$ce$method))))); unname(ovr[intersect(names(ovr), u)]) }
@@ -401,9 +419,9 @@ overlap_limitations <- function(ctxs) {
   out <- character(0)
   none <- real[ans == "none"]; some <- real[ans == "some"]; rest <- real[!(ans %in% c("none", "some"))]
   det <- function(cx) paste0(nm(cx), if (!is.null(cx$overlap$pct)) sprintf(" (about %s%% of the people)", format(cx$overlap$pct)) else "", if (nzchar(cx$overlap$note %||% "")) paste0(" [", cx$overlap$note, "]") else "")
-  if (length(none)) out <- c(out, paste0(untested, "The analyst stated that the studies of ", paste(vapply(none, function(cx) paste0(nm(cx), if (nzchar(cx$overlap$note %||% "")) paste0(" [", cx$overlap$note, "]") else ""), ""), collapse = "; "), " do not share participants. This is a declaration and MR Studio did not verify it."))
+  if (length(none)) out <- c(out, paste0(untested, "The analyst stated that ", paste(vapply(none, function(cx) paste0(st_of(cx), if (nzchar(cx$overlap$note %||% "")) paste0(" [", cx$overlap$note, "]") else ""), ""), collapse = "; "), " do not share participants. This is a declaration and MR Studio did not verify it."))
   if (length(some)) { ou <- ovr_used(some)
-    out <- c(out, paste0("The analyst stated that the studies of ", paste(vapply(some, det, ""), collapse = "; "), " share participants. ", bias, if (length(ou)) sprintf(" Of the methods run, %s %s designed to allow for sample overlap; compare %s with the IVW estimate.", paste(ou, collapse = " and "), if (length(ou) == 1L) "is" else "are", if (length(ou) == 1L) "its estimate" else "their estimates") else " None of the methods run corrects for it; consider an outcome from a different cohort or a method designed for overlapping samples (GRAPPLE, MVMR GMM or MRlap).")) }
+    out <- c(out, paste0("The analyst stated that ", paste(vapply(some, function(cx) sub(nm(cx), st_of(cx), det(cx), fixed = TRUE), ""), collapse = "; "), " share participants. ", bias, if (length(ou)) sprintf(" Of the methods run, %s %s designed to allow for sample overlap; compare %s with the IVW estimate.", paste(ou, collapse = " and "), if (length(ou) == 1L) "is" else "are", if (length(ou) == 1L) "its estimate" else "their estimates") else " None of the methods run corrects for it; consider an outcome from a different cohort or a method designed for overlapping samples (GRAPPLE, MVMR GMM or MRlap).")) }
   if (length(rest)) out <- c(out, paste0(untested, "The cohorts of ", paste(vapply(rest, nm, ""), collapse = "; "), " were not checked by the analyst. ", bias))
   out
 }
@@ -464,7 +482,7 @@ steiger_limitations <- function(ctxs) {
       if (length(pv)) sprintf("For binary traits the variance explained was computed on the liability scale [Lee 2012] and depends on the population prevalence entered by the analyst (%s); a different prevalence can change the result.", paste(pv, collapse = "; ")) else NULL
     },
     if (any(bad)) sprintf("For %s the test did not clearly support the assumed direction.", paste(vapply(ctxs[bad], function(cx) sprintf("%s -> %s", cx$p$exName, cx$p$outName), ""), collapse = "; ")),
-    if (any(!ran)) sprintf("The test was not run for %s.", paste(vapply(ctxs[!ran], function(cx) sprintf("%s -> %s", cx$p$exName, cx$p$outName), ""), collapse = "; ")))
+    if (any(!ran)) sprintf("The test was not run for %s.", paste(vapply(ctxs[!ran], function(cx) sprintf("%s -> %s%s", cx$p$exName, cx$p$outName, .steiger_why_not(cx)), ""), collapse = "; ")))   # Round 118 (I-108): with the reason
 }
 AVAIL_SIM <- "No external data were used: the traits are simulated by MR Studio."
 AVAIL_SCRIPTS <- "The analysis scripts, the harmonised data tables used in every calculation, all result tables and the replay check are provided in the reproducibility package of this study; every figure can be redrawn from the figures script of its pair (05_figures/make_figures.R)."
@@ -485,6 +503,7 @@ report_text <- function(ctxs, study_name) {
   for (cx in uni) for (hs in cx$harm_sens %||% list()) { iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), hs$pay$estimates %||% list())   # Round 109: harmonisation action as a sensitivity analysis
     txt$methods <- c(txt$methods, sprintf("As a sensitivity analysis, %s -> %s was harmonised again with TwoSampleMR action %d (%s; primary analysis action %s): %s flipped, %s palindromic dropped, %s instruments kept%s.", cx$p$exName, cx$p$outName, as.integer(hs$action), HARM_ACTIONS[[as.character(hs$action)]], cx$ledger$harmonise_action %||% "2", hs$counts$flipped %||% "?", hs$counts$dropped_palindromic %||% "?", hs$counts$kept %||% "?",
       if (length(iv)) paste0("; IVW ", .ci_phrase(as.data.frame(iv[[1]][c("estimate", "ci_lower", "ci_upper", "ci_level", "p")]), iv[[1]]$scale)) else "")) }
+  for (cx in uni) for (ss in Filter(function(x) !grepl("^harm[123]$", x$kind %||% ""), cx$sens_all %||% list())) txt$results <- c(txt$results, sens_sentence(cx, ss))   # Round 118 (I-78): every sensitivity set
   sa <- Filter(function(cx) "egger_simex" %in% (cx$methods %||% character()) && isTRUE(simex_i2gx(cx) < SIMEX_I2GX), uni)   # Round 109: SIMEX added by itself
   if (length(sa)) { bs <- vapply(sa, function(cx) i2gx_bias_text(cx$overlap$answer), ""); ov <- any(vapply(sa, function(cx) isTRUE(cx$overlap$answer %in% c("some", "unknown")), TRUE))   # Round 117 (I-50): by the overlap answer
     why <- if (length(unique(bs)) == 1L) paste0("Below this threshold ", bs[1], " (violation of the NOME assumption)") else paste(vapply(seq_along(sa), function(i) sprintf("For %s -> %s, %s", sa[[i]]$p$exName, sa[[i]]$p$outName, bs[i]), ""), collapse = ". ")
@@ -515,9 +534,9 @@ report_text <- function(ctxs, study_name) {
                                   if (nzchar(as.character(s$ncase %||% "")) && nzchar(as.character(s$ncontrol %||% ""))) sprintf(", %s cases and %s controls", format(as.numeric(s$ncase), big.mark = ",", scientific = FALSE), format(as.numeric(s$ncontrol), big.mark = ",", scientific = FALSE)) else "",
                                   if (as.character(s$build %||% "") %in% c("37", "38")) sprintf(", genome build GRCh%s", s$build) else "")
                                 else if (!is.null(s$og)) sprintf("were obtained from the OpenGWAS database (dataset %s; ancestry %s%s; accessed %s)", s$og$id, s$ancestry, nstr(s), substr(s$og$downloaded_at %||% "", 1, 10))
-                                else sprintf("were read from the file \"%s\" (ancestry declared as %s%s%s%s)", s$file, { an <- unname(LDREF_POP_NAMES[s$ancestry]); if (length(an) && !is.na(an)) an else s$ancestry }, nstr(s),
+                                else sprintf("were read from the file \"%s\" (ancestry declared as %s%s%s%s%s)", s$file, { an <- unname(LDREF_POP_NAMES[s$ancestry]); if (length(an) && !is.na(an)) an else s$ancestry }, nstr(s),
                                   if (nzchar(as.character(s$ncase %||% "")) && nzchar(as.character(s$ncontrol %||% ""))) sprintf(", %s cases and %s controls", format(as.numeric(s$ncase), big.mark = ",", scientific = FALSE), format(as.numeric(s$ncontrol), big.mark = ",", scientific = FALSE)) else "",
-                                  if (as.character(s$build %||% "") %in% c("37", "38")) sprintf(", genome build GRCh%s", s$build) else "")   # Round 99
+                                  if (as.character(s$build %||% "") %in% c("37", "38")) sprintf(", genome build GRCh%s", s$build) else "", if (nzchar(.ok_txt(s$pmid))) sprintf("; GWAS publication PMID %s, in the references", .ok_txt(s$pmid)) else "")   # Round 99; Round 118 (I-83): the paper entered at import
       txt$methods <- c(txt$methods, sprintf("Exposure %s and outcome %s. Genetic associations with the exposure %s, and associations with the outcome %s. %s",
         p$exName, p$outName, side(sx, "were"), side(sy, "were"),
         if ((!is.null(sx$og) || !is.null(sx$vcf)) && (!is.null(sy$og) || !is.null(sy$vcf))) "Ancestry and the units of the effect sizes are as reported by OpenGWAS; the genome build was not verified automatically." else "Ancestry, genome build and the units of the effect sizes are as declared by the analyst when files were imported; they were not verified automatically."))
@@ -540,8 +559,10 @@ report_text <- function(ctxs, study_name) {
           as.integer(L$below_threshold), format(L$threshold), C$plink %||% "PLINK 1.9", C$pop, if (isTRUE(C$panel_matches_pin)) sprintf(" (files identical to its archive 1kg.v3.tgz, SHA-256 %s)", LD_PANEL$sha256) else if (isFALSE(C$panel_matches_pin)) " (a copy whose files differ from the published archive)" else "", format(C$r2), format(C$kb, big.mark = ","), .tie_phrase(C, L$ties), as.integer(C$clumped), as.integer(C$not_in_panel), as.integer(C$kept), as.integer(L$missing_in_outcome), if (!is.null(L$by_proxy) && L$by_proxy > 0) sprintf(" (a further %d %s found only through proxy variants)", L$by_proxy, if (L$by_proxy == 1) "was" else "were") else "", as.integer(L$flipped), as.integer(L$dropped_palindromic), as.integer(L$dropped_mismatch), as.integer(L$kept)))
       } else if (!is.null(L)) txt$methods <- c(txt$methods, sprintf("Instruments were %s. The exposure file was declared by the analyst to contain only independent (clumped) variants; MR Studio did not perform clumping. Of %d candidate variants, %d were absent from the outcome file. Exposure and outcome alleles were aligned with TwoSampleMR::harmonise_data (action 2: palindromic variants are aligned using allele frequency and dropped when the strand is ambiguous): %d variants had their alleles aligned to the exposure (swapped or on the opposite strand), %d palindromic variants were dropped and %d variants were dropped because the alleles did not match. %d instruments were used.", if (isTRUE(as.numeric(L$threshold) >= 1)) "all the variants in the exposure file" else paste0("the variants in the exposure file with P < ", format(L$threshold)), L$candidates, L$missing_in_outcome, L$flipped, L$dropped_palindromic, L$dropped_mismatch, L$kept))
       if (!is.null(L) && identical(L$strand, "forward")) txt$methods <- .strand_forward_text(txt$methods, L, .ogw_both(sx, sy))   # Round 26
-      else if (!is.null(L)) txt$methods <- .pal_reason_text(txt$methods, L)   # Round 116 (I-26)
-      if (!is.null(L$eaf_check)) txt$methods <- c(txt$methods, eaf_check_text(L$eaf_check, list(x = sx$ancestry, y = sy$ancestry)))   # Round 33
+      else if (!is.null(L)) { txt$methods <- .pal_reason_text(txt$methods, L)   # Round 116 (I-26)
+        if (.ogw_both(sx, sy) && as.integer(L$dropped_palindromic %||% 0L) > 0L) txt$methods <- c(txt$methods, .og_action2_text()) }
+      if (!is.null(L$eaf_check)) { E <- L$eaf_check; E <- .eaf_rename(E, cx$p$exName, cx$p$outName)   # Round 118 (I-80, I-108): the names used everywhere else in the report, also inside the reason
+        txt$methods <- c(txt$methods, eaf_check_text(E, list(x = sx$ancestry, y = sy$ancestry))) }   # Round 33
     }
     fsx <- cx$ledger$fstats %||% cx$fstats %||% tryCatch(instrument_f_stats(cx$kept, cx$ledger$x_scale %||% "unknown"), error = function(e) NULL)
     fx <- tryCatch(f_stats_prose(fsx, cx$n_weak, nrow(cx$kept), st$min_f %||% 0), error = function(e) "")   # I-64: one paragraph with the three F statistics
@@ -569,14 +590,14 @@ report_text <- function(ctxs, study_name) {
     maxlik = sprintf("The two-sample maximum likelihood estimator, which allows for uncertainty in the variant-exposure associations, was computed (model: %s%s) [Burgess 2013].", st1$ml_model %||% "default", if (isTRUE((st1$ml_psi %||% 0) != 0)) sprintf("; correlation between exposure and outcome associations %s", format(st1$ml_psi)) else ""),
     mbe = sprintf("The mode-based estimate (MendelianRandomization, %s mode, bandwidth multiplier %s, %s bootstrap iterations), which is consistent when the largest group of variants with the same ratio estimate is valid, was computed [Hartwig 2017].", st1$mbe_weighting %||% "weighted", format(st1$mbe_phi %||% 1), format(st1$mbe_iter %||% 10000)),
     cml = sprintf("Constrained maximum likelihood with model averaging by BIC%s (MR-cML), robust to correlated and uncorrelated pleiotropy, was computed with the smaller of the exposure and outcome GWAS sample sizes [Xue 2021].", if (identical(st1$cml_dp, "ma")) "" else " and data perturbation"),
-    robust_ivw = sprintf("MR-Robust, the inverse-variance weighted estimate %s, was used as a sensitivity analysis robust to outlying variants [Rees 2019b].", switch(st1$rob_variant %||% "both", both = "with robust regression (MM-estimation) and penalised weights", robust = "with robust regression (MM-estimation)", penalized = "with penalised weights")),
+    robust_ivw = sprintf("MR-Robust, the inverse-variance weighted estimate %s, was used as a sensitivity analysis robust to outlying variants [Rees 2019b].", switch(st1$rob_variant %||% "robust", both = "with robust regression (MM-estimation) and penalised weights (penalised robust IVW)", robust = "with robust regression (MM-estimation)", penalized = "with penalised weights")),
     pivw = sprintf("The penalised inverse-variance weighted (pIVW) estimator, robust to many weak instruments, was computed with penalty %s and %s [Xu 2023].", format(st1$piv_lambda %||% 1), if (identical(st1$piv_ci, "wald")) "normal intervals" else "bootstrap Fieller intervals"),
     grapple = sprintf("GRAPPLE, a profile-likelihood estimator robust to weak instruments, balanced horizontal pleiotropy and sample overlap, was computed with %s loss%s [Wang 2021].", st1$gr_loss %||% "tukey", if (isTRUE((st1$gr_rho_xy %||% 0) != 0)) sprintf(" and an exposure-outcome error correlation of %s", format(st1$gr_rho_xy)) else ""),
     ppmr = "Probabilistic MR (PPMR), a likelihood method that uses correlated instruments with their LD from the 1000 Genomes reference panel and tests and controls for horizontal pleiotropy, was computed; it gives likelihood-ratio P values but no confidence interval [Yuan 2020]. PPMR fits the associations on the standardised scale (z / sqrt(n)); its estimate was converted to the scale of the other methods by multiplying by the median over the instruments of (se_y sqrt(n_y)) / (se_x sqrt(n_x)), which undoes the standardisation exactly when that ratio is the same for every instrument (the factor is in the supplementary tables, diagnostic ppmr_scale).",
     gsmr = sprintf("Generalised summary-data-based MR (GSMR; gsmr2 %s), which uses every instrument together with their LD correlation from the 1000 Genomes reference panel (PLINK) and removes pleiotropic variants with the HEIDI-outlier test%s, was computed [Zhu 2018].", substr(PIN_GSMR2, 1, 7), if (identical(st1$gsmr_heidi, "off")) " switched off" else ""),
     mrclust = sprintf("Variants were clustered by their ratio estimates with MR-Clust (mixture model with null and junk clusters, number of clusters chosen by BIC; a variant was assigned when its allocation probability was at least %s and clusters with fewer than %s variants were not reported), to detect groups of variants with different causal estimates [Foley 2021].", format(st1$mc_prob %||% 0.8), format(st1$mc_min %||% 4)),
     cook = sprintf("Influential variants were identified with Cook's distance from the IVW regression (flagged above %s / k, k the number of variants) [Cook 1977].", format(st1$cook_mult %||% 4)),
-    studres = sprintf("Outlying variants were identified with the externally studentized residuals of the IVW regression (flagged when |r| > %s).", st1$stud_cut %||% "2"),
+    studres = sprintf("Outlying variants were identified with the externally studentized residuals of the IVW regression (flagged when |r| > %s; with no correction for the number of variants, about %s of variants exceed this by chance) [Beckman 1983].", st1$stud_cut %||% "2", if (identical(as.character(st1$stud_cut %||% "2"), "3")) "0.3%" else "5%"),
     egger_rob = sprintf("MR-Egger %s was used as a sensitivity analysis less affected by outlying variants [Rees 2019b].", switch(st1$egr_variant %||% "both", both = "with robust regression (MM-estimation) and penalised weights", robust = "with robust regression (MM-estimation)", penalized = "with penalised weights")),
     hetpen = sprintf("Heterogeneity-penalised model averaging, which is consistent when a plurality of the variants are valid instruments, was computed with a prior probability of validity of %s; its confidence interval was found on a grid and can consist of several ranges [Burgess 2018].", format(st1$hp_prior %||% 0.5)),
     clr = "Weak-instrument robust tests were computed with the conditional likelihood ratio method, giving Anderson-Rubin, Kleibergen and conditional likelihood ratio confidence intervals (no point estimate), using the median sample sizes of the exposure and outcome GWAS [Wang 2022].",
@@ -602,7 +623,7 @@ report_text <- function(ctxs, study_name) {
   for (cx in ctxs) {
     ce <- cx$ce; if (!nrow(ce)) next; sc <- ce$scale[1]; ratio <- sc == "log_or"
     pu <- .ex_unit(cx$p$ex)   # Round 116 (I-28): the exposure's unit as its source states it
-    unit <- if (ratio) sprintf("odds of %s %s of %s", cx$p$outName, pu, cx$p$exName) else sprintf("%s %s of %s%s", .out_units(cx$p$out, cx$p$outName), pu, cx$p$exName, if (identical(pu, "per unit")) " (beta; the unit of the exposure is not stated by its source)" else "")
+    unit <- if (ratio) sprintf("odds ratio of %s %s of %s%s", cx$p$outName, pu, cx$p$exName, if (identical(pu, "per unit")) " (the unit of the exposure is not stated by its source)" else "") else sprintf("%s %s of %s%s", .out_units(cx$p$out, cx$p$outName), pu, cx$p$exName, if (identical(pu, "per unit")) " (beta; the unit of the exposure is not stated by its source)" else "")
     lines <- vapply(seq_len(nrow(ce)), function(i) sprintf("%s: %s", .short[[ce$method[i]]], .ci_phrase(ce[i, ], sc)), "")
     ic <- utils::head(cx$est[cx$est$estimand == "pleiotropy_intercept" & cx$est$method %in% "egger", , drop = FALSE], 1)   # Round 86: MR-Egger's own (radial MR-Egger, SIMEX and others have one too; with several the text stopped)
     dg <- Filter(function(d) d$method == "ivw_mre" && d$name == "cochran_q", cx$pay$diagnostics)
@@ -626,7 +647,7 @@ report_text <- function(ctxs, study_name) {
     if (!is.null(sf)) txt$results <- c(txt$results, sprintf("Steiger directionality test: the variants explained %s of the variance in %s and %s of the variance in %s (R2), %s (P = %s); %d of %d variants explained more variance in the outcome than in the exposure.",
       .fnum(sf$r2x, 3), cx$p$exName, .fnum(sf$r2y, 3), cx$p$outName, if (sf$ok) "so the exposure explains more, as expected if it acts on the outcome" else "so the outcome explains more, which does not match the assumed direction", .fp(sf$p), as.integer(sf$wrong), as.integer(sf$n)))
     txt$results <- c(txt$results, method_result_text(cx))
-    for (dm in intersect(c("presso", "radial", "radegger"), cx$ce$method)) {
+    for (dm in intersect(c("presso", "radial", "radegger", "cook", "studres"), c(cx$ce$method, vapply(cx$pay$diagnostics %||% list(), function(d) as.character(d$method %||% ""), "")))) {   # Round 118 (I-79): every detector that ran
       dg <- Filter(function(d) d$method == dm, cx$pay$diagnostics); od <- Filter(function(d) grepl("_outliers$", d$name), dg)
       ids <- if (length(od) && !is.null(od[[1]]$note) && !is.na(od[[1]]$note) && nzchar(od[[1]]$note)) strsplit(od[[1]]$note, ";")[[1]] else character(0)
       gl <- Filter(function(d) d$name == "presso_global_test", dg); ql <- Filter(function(d) d$name == "radial_q", dg)
@@ -661,9 +682,11 @@ report_text <- function(ctxs, study_name) {
              if (nfew) sprintf("In %s, fewer than 4 variants were used, so the heterogeneity between the variants could not be estimated reliably and the IVW confidence interval and P value are uncertain [Burgess 2023].", if (nfew == 1) "one pair" else paste(nfew, "pairs")) else NULL },
            heterogeneity_limitation(ctxs),
            if (any(vapply(ctxs, function(x) x$n_weak > 0, TRUE))) "Some variants have an F statistic below 10, which can bias estimates toward the null in two-sample MR." else NULL,
-           if (any(c("presso", "radial", "radegger") %in% used)) "Variants flagged by MR-PRESSO or radial MR were reported but not removed from the primary analysis. Detectors flag variants by a statistical rule and cannot tell horizontal pleiotropy from valid heterogeneity; any analysis without flagged variants is a post-hoc sensitivity analysis and must be reported as one [Burgess 2023]." else "Outlier detection (MR-PRESSO, radial MR) was not run in this study. Pleiotropy-robust estimators were compared with the IVW estimate; agreement in direction does not prove the assumptions hold.",
+           if (any(c("presso", "radial", "radegger", "cook", "studres") %in% used)) "Variants flagged by the outlier detectors were reported but not removed from the primary analysis. Detectors flag variants by a statistical rule and cannot tell horizontal pleiotropy from valid heterogeneity; any analysis without flagged variants is a post-hoc sensitivity analysis and must be reported as one [Burgess 2023]." else "Outlier detection (MR-PRESSO, radial MR) was not run for the single-exposure analyses. Pleiotropy-robust estimators were compared with the IVW estimate; agreement in direction does not prove the assumptions hold.",
            if (length(ctxs) > 1L) "No correction for multiple testing was applied across pairs." else NULL)   # Round 99: not with a single pair
   txt$limitations <- lim
+  doff <- intersect(unique(unlist(lapply(ctxs, function(x) x$det_off))), c("presso", "radial", "radegger", "cook", "studres"))   # Round 118 (I-72)
+  if (length(doff)) txt$methods <- c(txt$methods, sprintf("MR Studio runs five outlier detectors by default (MR-PRESSO, radial IVW, radial MR-Egger, Cook's distance and studentized residuals); the analyst turned off %s.", .and_join(unname(METHOD_NAMES[doff]))))
   src <- unique(unlist(lapply(ctxs, function(cx) if (!cx$simulated) vapply(list(cx$src_x, cx$src_y), function(s) if (!is.null(s$vcf)) paste0("OpenGWAS:", s$vcf$id, gwas_cite(s$vcf, " "), " (complete summary statistics)") else if (!is.null(s$og)) paste0(s$file, gwas_cite(s$og, " ")) else paste0(s$file %||% NA_character_, gwas_cite(s, " ")), "")))); txt$src <- src   # Round 100: OpenGWAS complete GWAS by ID
   txt$availability <- c(if (length(src)) .avail_sentence(src) else AVAIL_SIM, AVAIL_SCRIPTS)
   fi <- 0L
@@ -679,7 +702,7 @@ report_text <- function(ctxs, study_name) {
     sig <- iv$p[1] < 0.05; if (!sig) flip <- character(0); se1 <- if ("se" %in% names(iv) && is.finite(iv$se[1]) && iv$se[1] > 0) iv$se[1] else (iv$ci_upper[1] - iv$ci_lower[1]) / 3.92   # Round 116 (I-29)
     gain <- if (!sig) lf$id[lf$loo_p < 0.05] else character(0); outci <- if (!sig) lf$id[lf$loo_b < iv$ci_lower[1] | lf$loo_b > iv$ci_upper[1]] else character(0)
     lost <- if (iv$p[1] < 0.05) lf$id[lf$loo_p >= 0.05] else character(0); nm <- function(x) if (length(x) <= 5) paste(x, collapse = ", ") else sprintf("%s and %d other variants", paste(x[1:5], collapse = ", "), length(x) - 5L)
-    txt$results <- c(txt$results, sprintf("Leave-one-out analysis (%s -> %s): with each of the %d variants left out in turn, the IVW estimate ranged from %s to %s (all variants: %s); the largest change, %s, came from leaving out %s. %s%s The single-variant estimates are shown in a funnel plot (Supplementary Figures S%d and S%d).",
+    txt$results <- c(txt$results, sprintf("Leave-one-out analysis (%s -> %s): with each of the %d variants left out in turn, the IVW estimate ranged from %s to %s (all variants: %s); the largest change, %s, came from leaving out %s. %s%s The leave-one-out estimates are shown in Supplementary Figure S%d and the single-variant estimates in a funnel plot (Supplementary Figure S%d).",
       cx$p$exName, cx$p$outName, nrow(lf), .fnum(min(lf$loo_b)), .fnum(max(lf$loo_b)), .fnum(full), if (sig) sprintf("%s%% of the estimate", .fnum(100 * abs(ch[j]) / abs(full), 1)) else sprintf("%s standard errors", .fnum(abs(ch[j]) / se1, 2)), lf$id[j],
       if (sig) (if (length(flip)) sprintf("Leaving out %s reversed the direction of the estimate.", nm(flip)) else "No single variant reversed the direction of the estimate.") else
         paste0(if (length(gain)) sprintf("Leaving out %s made the estimate significant (P < 0.05).", nm(gain)) else "No single variant made the estimate significant.", if (length(outci)) sprintf(" Leaving out %s moved it outside the main confidence interval.", nm(outci)) else " Every leave-one-out estimate stayed inside the main confidence interval."),
@@ -692,7 +715,7 @@ report_text <- function(ctxs, study_name) {
     txt$supp[[i]] <- c(sprintf("Supplementary Figure S%d. Leave-one-out analysis of %s on %s: the IVW estimate with each variant left out in turn, with %s confidence intervals; the bottom row uses all %d variants.%s", s1, cx$p$exName, cx$p$outName, .pct(iv$ci_level[1]), nrow(lf),
                          if (nrow(lf) > LOO_PLOT_MAX) sprintf(" Only the %d variants whose removal changed the estimate most are shown; all %d are in the supplementary table.", LOO_PLOT_SHOWN, nrow(lf)) else ""),
                        sprintf("Supplementary Figure S%d. Funnel plot of the single-variant (Wald ratio) estimates of %s on %s against their precision (1 / standard error). Vertical lines show the %s estimate%s using all variants. Asymmetry can indicate directional pleiotropy. Right: density of the same estimates weighted by their precision, with a tick for each variant; several peaks can indicate groups of variants with different effects.", s2, cx$p$exName, cx$p$outName, paste(.short[ln], collapse = " and "), if (length(ln) > 1) "s" else ""),
-                       if (!is.na(s3)) sprintf("Supplementary Figure S%d. Radial plot of %s on %s: each point is one variant, its ratio estimate times the square root of its weight against the square root of its weight; the line is the IVW estimate. Points far from the line contribute most to Cochran's Q [Bowden 2018].", s3, cx$p$exName, cx$p$outName) else NULL)
+                       if (!is.na(s3)) sprintf("Supplementary Figure S%d. Radial plot of %s on %s: each point is one variant, its ratio estimate times the square root of its weight against the square root of its weight; the solid line is the IVW estimate%s.%s Points far from the IVW line contribute most to Cochran's Q [Bowden 2018].", s3, cx$p$exName, cx$p$outName, .rad_leg(cx$pay)[1], .rad_leg(cx$pay)[2]) else NULL)
   }
   bd <- bidir_pairs(ctxs)   # Round 45: bidirectional MR
   if (length(bd)) { txt$methods <- c(txt$methods, BIDIR_METHODS_TEXT); txt$limitations <- c(txt$limitations, BIDIR_LIMITS_TEXT)
@@ -700,6 +723,7 @@ report_text <- function(ctxs, study_name) {
   txt$supp_out <- vector("list", length(ctxs)); so <- sn   # Round 44: outlier figures follow the leave-one-out ones
   for (i in seq_along(ctxs)) { ol <- ctxs[[i]]$outl; if (is.null(ol)) next
     ag <- outlier_agreement(ol); txt$supp_out[[i]] <- outlier_legends(ol, ctxs[[i]], so + 1L, ag, loo = outlier_has_loo(ctxs[[i]])); so <- so + length(txt$supp_out[[i]]) }
+  txt$supp_next <- so + 1L   # Round 118 (I-81): the package and layout figures are numbered from here
   txt
 }
 
@@ -752,14 +776,21 @@ pubmed_cite <- function(pmid) {
 .gwas_refs <- function(ctxs) {
   ids <- unique(unlist(lapply(ctxs, function(cx) c(unlist(cx$p$ex), unlist(cx$p$med$ms), cx$p$out)))); ids <- ids[startsWith(ids %||% "", "lib:")]
   cat <- tryCatch(ogw_catalogue_read(), error = function(e) NULL); keys <- character()
+  # Round 118 (I-83): a PubMed ID that PubMed did not answer for gives a plain entry naming the PMID, never an invented title
+  none <- function(pm, au, yr, what) list(pmid = pm, authors = if (nzchar(au)) paste0(au, " et al.") else "Unknown authors.", title = sprintf("%s%s", what, if (nzchar(pm)) "; title not retrieved, PubMed could not be reached when the package was built" else "; publication not identified"), journal = "", year = yr, vol = "", pages = "", doi = "")
   for (i in ids) { r <- tryCatch(library_recipe(sub("^lib:", "", i)), error = function(e) NULL); src <- r$source
-    if (is.null(src) || !(src$type %in% c("opengwas", "opengwas_vcf")) || is.null(src$id)) next
+    if (is.null(src) || !(src$type %in% c("opengwas", "opengwas_vcf")) || is.null(src$id)) {   # Round 118 (I-83): an imported file cites the paper whose PMID was entered at import
+      pm <- .ok_txt(r$facts$pmid); if (!nzchar(pm)) next
+      k <- paste0("gwas_pmid_", pm); if (k %in% keys) next
+      pc <- pubmed_cite(pm); REFS[[k]] <<- c(list(key = paste0("GWAS_PMID", pm)), if (!is.null(pc)) c(list(pmid = pm), pc) else none(pm, "", "", sprintf("GWAS publication of %s", r$trait %||% r$name %||% "an imported dataset")))
+      keys <- c(keys, k); next }
     k <- paste0("gwas_", gsub("[^A-Za-z0-9]", "_", src$id)); if (k %in% keys) next
-    tr <- if (!is.null(cat)) as.character(cat$trait[match(src$id, cat$id)]) else NA_character_; if (is.na(tr) || !nzchar(tr)) tr <- r$trait
+    tr <- if (!is.null(cat)) as.character(cat$trait[match(src$id, cat$id)]) else NA_character_; if (is.na(tr) || !nzchar(tr)) tr <- tryCatch(dataset_trait(r), error = function(e) "")   # Round 118 (I-108): the trait the source gives, not the library name
+    if (length(tr) != 1L || is.na(tr) || !nzchar(tr)) tr <- r$trait
     pm <- .ok_txt(src$pmid); pc <- if (nzchar(pm)) pubmed_cite(pm) else NULL   # Round 117 (I-63): the paper itself when PubMed knows it
-    REFS[[k]] <<- if (!is.null(pc)) c(list(pmid = pm, key = paste0("GWAS_", gsub("[^A-Za-z0-9]", "", src$id))), pc)
-      else list(pmid = pm, key = paste0("GWAS_", gsub("[^A-Za-z0-9]", "", src$id)), authors = if (nzchar(.ok_txt(src$author))) paste0(.ok_txt(src$author), " et al.") else "Unknown authors.",
-                title = sprintf("Genome-wide association study of %s%s (OpenGWAS dataset %s)", tr, if (nzchar(.ok_txt(src$consortium))) paste0(", ", .ok_txt(src$consortium)) else "", src$id), journal = "", year = .ok_txt(src$year), vol = "", pages = "", doi = "")
+    if (is.null(pc) && nzchar(pm)) { Sys.sleep(1); pc <- pubmed_cite(pm) }   # one retry
+    REFS[[k]] <<- c(list(key = paste0("GWAS_", gsub("[^A-Za-z0-9]", "", src$id))), if (!is.null(pc)) c(list(pmid = pm), pc)
+      else none(pm, .ok_txt(src$author), .ok_txt(src$year), sprintf("GWAS of %s%s, OpenGWAS dataset %s", tr, if (nzchar(.ok_txt(src$consortium))) paste0(", ", .ok_txt(src$consortium)) else "", src$id)))
     keys <- c(keys, k) }
   keys
 }
@@ -789,6 +820,7 @@ package_self_check <- function(txt) {
   lim <- unlist(txt$limitations); no <- regmatches(lim, regexpr("studies of (.+?) do not share participants", lim, perl = TRUE)); yes <- regmatches(lim, regexpr("studies of (.+?) share participants", lim, perl = TRUE))
   nn <- sub(" do not share participants$", "", sub("^studies of ", "", no)); yy <- sub(" share participants$", "", sub("^studies of ", "", yes))
   both <- intersect(unlist(strsplit(nn, "; ")), unlist(strsplit(yy, "; "))); if (length(both)) out <- c(out, sprintf("The limitations say both that %s share participants and that they do not.", paste(both, collapse = ", ")))
+  if (length(txt$overlap_conflicts)) out <- c(out, txt$overlap_conflicts)   # Round 118 (I-106): the overlap declarations of every pair of GWAS, across all questions
   fig <- as.integer(unlist(regmatches(unlist(txt$legends), gregexpr("(?<=^Figure )[0-9]+", unlist(txt$legends), perl = TRUE)))); if (length(fig) && !identical(fig, seq_along(fig))) out <- c(out, "The main figures are not numbered 1, 2, 3 in order.")
   out
 }
@@ -817,6 +849,8 @@ design_notes <- function(kind, ctxs, lo = list()) {
 build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
   pairs <- pairs %||% (ui_state_get(h$con, "pairs") %||% list()); pairs <- Filter(function(p) !is.null(p$folder) && !is.null(pair_results(h$dir, p$folder)), pairs)
   if (!length(pairs)) stop("There are no saved results to put in a package. Run the analysis first.")
+  bad <- Filter(function(p) !is.null(tryCatch(pair_payload(h$dir, p$folder)$data_check, error = function(e) NULL)), pairs)   # Round 118 (I-93)
+  if (length(bad)) stop(sprintf("The saved data of %s fail the dataset checks, so no package is built. Run %s again with a checked dataset.", paste(vapply(bad, function(p) sprintf("%s -> %s", p$exName %||% "?", p$outName %||% "?"), ""), collapse = "; "), if (length(bad) == 1L) "it" else "them"))
   pairs <- c(Filter(function(p) !isTRUE(p$mv), pairs), Filter(function(p) isTRUE(p$mv), pairs))   # Round 50: univariable pairs first, so text and figures keep their numbering
   ctxs <- lapply(pairs, function(p) if (isTRUE(p$mv)) mv_context(h, p) else pair_context(h, p)); pk <- package_dir(h); made <- character(); note <- character()
   ctxs <- lapply(ctxs, .ctx_display)   # Round 116 (I-10): trait names in the texts, not the Data library labels
@@ -826,9 +860,13 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
   dn <- design_notes(kind, ctxs, lo)
   if (identical(kind, "bidir")) txt$methods <- sub("We performed a two-sample Mendelian randomization (MR) analysis", "We performed a bidirectional two-sample Mendelian randomization (MR) analysis", txt$methods, fixed = TRUE)
   if (length(dn$methods)) txt$methods <- append(txt$methods, dn$methods, after = 1L); if (length(dn$limitations)) txt$limitations <- c(txt$limitations, dn$limitations)
+  oc <- tryCatch(overlap_conflicts(h, function(id) { r <- tryCatch(library_recipe(sub("^lib:", "", id)), error = function(e) NULL); t <- if (is.null(r)) "" else dataset_trait(r); if (nzchar(t)) t else sub("^lib:", "", id) }), error = function(e) character())   # Round 118 (I-106)
+  if (length(oc)) { txt$limitations <- c(txt$limitations, paste(oc, "The analysis used each answer where it was given; check which is right and run again.")); txt$overlap_conflicts <- oc }
   pwr <- tryCatch(ui_state_get(h$con, "power"), error = function(e) NULL); if (!is.null(pwr$text)) txt$methods <- c(txt$methods, pwr$text)   # Round 109: the power calculation
   med <- if (any(vapply(pairs, function(p) !is.null(p$med), TRUE))) tryCatch(mediation_run(h, pairs), error = function(e) NULL) else NULL   # Round 57: mediation
-  if (!is.null(med)) { sp <- attr(med, "spec"); if (!is.null(sp)) { sp$x_label <- disp_name(sp$x_label); sp$y_label <- disp_name(sp$y_label); attr(med, "spec") <- sp }; if ("mediator" %in% names(med)) med$mediator <- ifelse(med$mediator %in% c("(none)", "(all together)"), med$mediator, disp_name(med$mediator)) }
+  if (!is.null(med)) { sp <- attr(med, "spec"); if (!is.null(sp)) { mid <- stats::setNames(vapply(sp$mediators %||% list(), function(m) as.character(m$id %||% ""), ""), vapply(sp$mediators %||% list(), function(m) as.character(m$label %||% ""), ""))   # Round 118 (I-108): trait names, as for the pairs
+    sp$x_label <- .disp_id(sp$x_id %||% "", sp$x_label); sp$y_label <- .disp_id(sp$y_id %||% "", sp$y_label); attr(med, "spec") <- sp
+    if ("mediator" %in% names(med)) med$mediator <- vapply(med$mediator, function(m) if (m %in% c("(none)", "(all together)")) m else .disp_id(if (m %in% names(mid)) mid[[m]] else "", m), "", USE.NAMES = FALSE) } }
   if (!is.null(med)) { txt$methods <- c(txt$methods, MEDIATION_METHODS_TEXT); txt$results <- c(txt$results, mediation_results_text(med, attr(med, "spec"))); txt$limitations <- c(setdiff(txt$limitations, "No correction for multiple testing was applied across pairs."), MEDIATION_LIMITS_TEXT, .med_overlap_note(ctxs)); txt$methods <- c(txt$methods, .med_sets_note(ctxs, attr(med, "spec"))) }   # Round 116 (I-31)   # Round 98: the steps of one mediation analysis are not separate tests
   bcm <- if (exists("bidir_cml_run") && any(vapply(pairs, function(p) isTRUE(p$rev), TRUE)) && requireNamespace("BiDirectCausal", quietly = TRUE)) tryCatch(Filter(is.data.frame, bidir_cml_run(h, pairs, reuse = TRUE)), error = function(e) list()) else list()   # Round 63; Round 95: the saved result is reused
   if (any(vapply(pairs, function(p) isTRUE(p$rev), TRUE))) txt$methods <- c(txt$methods, "The study was bidirectional: each pair was also analysed in the reverse direction as a separate two-sample MR, with the instruments of the outcome trait and their effects looked up in the exposure trait.")   # Round 95
@@ -861,7 +899,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
   vsum <- tryCatch(study_validate(h), error = function(e) NULL)   # Round 116 (I-23): the validation of the datasets and the study, rerun now
   if (is.data.frame(vsum) && nrow(vsum)) { rv <- vsum[vsum$level == "REVIEW", , drop = FALSE]
     if (nrow(rv)) txt$limitations <- c(txt$limitations, sprintf("Data checks before the analysis flagged %d point%s for review: %s.", nrow(rv), if (nrow(rv) == 1) "" else "s",
-      paste(sprintf("%s%s", ifelse(nzchar(rv$dataset %||% ""), paste0(rv$dataset, ": "), ""), sub("[.]$", "", rv$found)), collapse = "; "))) }
+      .val_points(rv, ctxs))) }
   used <- unique(c("hemani2018", "burgess2023", "skrivankova2021", if (length(bcm)) "xue2022", if (length(lds)) c("bulik2015a", "bulik2015b", "grotzinger2019"), if (length(lhc)) "darrous2021", if (length(mlp)) "mounier2023", if (length(aps)) "hu2022", if (length(cau)) "morrison2020", if (!is.null(med)) c("carter2021", "carter2019", "sanderson2019", "burgess2017"), unlist(METHOD_REFS[unlist(lapply(ctxs, function(x) x$methods))]), if (steiger_any_binary(ctxs)) "lee2012", if (any(vapply(ctxs, function(cx) any(c("egger", "radegger", "egger_simex") %in% cx$methods) && isTRUE(simex_i2gx(cx) < SIMEX_I2GX) && isTRUE(cx$overlap$answer %in% c("some", "unknown")), TRUE))) "burgess2016ov", if (length(.ctx_bin_x(ctxs))) "burgess2018", if (any(vapply(ctxs, function(cx) !is.null(cx$ledger$clump), TRUE))) c("chang2015", "kgp2015")))
   used <- c(used, .gwas_refs(ctxs))   # Round 116 (I-13): the GWAS each OpenGWAS dataset comes from
   figs <- list(); wmm <- as.numeric(width_mm); wmm <- if (is.finite(wmm) && wmm >= 60) wmm else 180
@@ -872,17 +910,18 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
     fig_warmup()
     FIG_REC$on <- TRUE; FIG_REC$items <- list()   # Round 109: record the figures for the figures script of each pair
     for (i in seq_along(ctxs)) { cx <- ctxs[[i]]; ce <- cx$ce; if (!nrow(ce)) next; tag <- sprintf("P%d", i)
-      est <- if (ce$scale[1] == "log_or") transform(ce, label = .short[method], col = .MCOL[method], estimate = exp(estimate), ci_lower = exp(ci_lower), ci_upper = exp(ci_upper), unit = "odds ratio (log scale)", ratio = TRUE) else transform(ce, label = .short[method], col = .MCOL[method], unit = "beta: effect on outcome per unit of exposure (often 1 SD)", ratio = FALSE)   # Round 109: OR for a binary outcome
+      est <- if (ce$scale[1] == "log_or") transform(ce, label = .short[method], col = .MCOL[method], estimate = exp(estimate), ci_lower = exp(ci_lower), ci_upper = exp(ci_upper), unit = .fig_unit(cx, TRUE), ratio = TRUE) else transform(ce, label = .short[method], col = .MCOL[method], unit = .fig_unit(cx, FALSE), ratio = FALSE)   # Round 109: OR for a binary outcome
       if (isTRUE(cx$mv)) {   # Round 50: one forest of direct effects, grouped by exposure; no scatter or variant-level plots
-        est$label <- paste0(ce$exposure_label, ": ", .short_mv(ce$method)); est$col <- "#2b3fc7"; est <- est[order(match(est$exposure_label, unique(est$exposure_label))), , drop = FALSE]
+        est$label <- paste0(ce$exposure_label, " (", vapply(ce$exposure_id, .ex_unit, ""), "): ", .short_mv(ce$method)); est$col <- "#2b3fc7"   # Round 118 (I-108): each exposure with its unit
+        est$unit <- if (isTRUE(est$ratio[1])) sprintf("odds ratio of %s per unit of each exposure, as labelled (log scale)", cx$p$outName) else sprintf("%s per unit of each exposure, as labelled", .out_units(cx$p$out, cx$p$outName)); est <- est[order(match(est$exposure_label, unique(est$exposure_label))), , drop = FALSE]
         fh <- max(40, 22 + 8 * nrow(est)); ff <- .fig_write(file.path(pk, "figures", paste0(tag, "_mvmr_forest")), wmm, fh, function() .draw_forest(est))
         figs[[i]] <- list(forest = ff, fh = fh); for (f in ff) add(f)
         xf <- tryCatch(mv_extra_figures(cx, pk, tag, wmm, (ce$ci_level %||% 0.95)[1]), error = function(e) list()); figs[[i]]$xtra <- xf; for (x in xf) for (f in x$files) add(f)   # Round 110: item 12
         next }
       fh <- max(40, 22 + 8 * nrow(est)); ff <- .fig_write(file.path(pk, "figures", paste0(tag, "_forest")), wmm, fh, function() .draw_forest(est))
       ceS <- ce[ce$method != "radegger", , drop = FALSE]   # the radial Egger intercept is on a weighted scale, so it cannot be drawn as a line on this plot
-      ln <- lapply(seq_len(nrow(ceS)), function(j) { m <- ceS$method[j]; ic <- cx$est$estimate[cx$est$estimand == "pleiotropy_intercept" & cx$est$method == "egger"]; list(name = .short[[m]], col = .MCOL[[m]], lty = if (m == "ivw_mre") 1 else if (m == "egger") 2 else 3, a = if (m == "egger" && length(ic)) ic[1] else 0, b = ceS$estimate[j]) })
-      sh <- round(wmm * 0.75) + .scatter_legend_mm(length(ln)); sf <- .fig_write(file.path(pk, "figures", paste0(tag, "_scatter")), wmm, sh, function() .draw_scatter(cx$kept, ln, paste("Effect on", cx$p$exName), paste("Effect on", cx$p$outName)))
+      ln <- lapply(seq_len(nrow(ceS)), function(j) { m <- ceS$method[j]; ic <- cx$est$estimate[cx$est$estimand == "pleiotropy_intercept" & cx$est$method == "egger"]; list(name = .short[[m]], col = .MCOL[[m]], lty = if (m == "ivw_mre") 1 else if (m == "egger") 2 else 3, a = if (m == "egger" && length(ic)) ic[1] else 0, b = ceS$estimate[j]) }); ln <- .scatter_overlap(ln)
+      sh <- round(wmm * 0.75) + .scatter_legend_mm(length(ln)); sf <- .fig_write(file.path(pk, "figures", paste0(tag, "_scatter")), wmm, sh, function() .draw_scatter(cx$kept, ln, .fig_axis(cx, "x"), .fig_axis(cx, "y")))
       figs[[i]] <- list(forest = ff, scatter = sf, fh = fh, sh = sh); for (f in c(ff, sf)) add(f)
       xf <- tryCatch(extra_figures(cx, pk, tag, wmm, (ce$ci_level %||% 0.95)[1]), error = function(e) list()); figs[[i]]$xtra <- xf; for (x in xf) for (f in x$files) add(f)   # Round 109
       lf <- loo_facts(cx); iv <- ce[ce$method == "ivw_mre", , drop = FALSE]   # Round 39: supplementary leave-one-out and funnel plots
@@ -906,10 +945,14 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
         ob <- if (!is.null(la)) .fig_write(file.path(pk, "figures", paste0(tag, "_outlier_leave_one_out")), wmm, 55, function() draw_outlier_loo(lb, la, ce$estimate[ce$method == "ivw_mre"][1], ol$chosen_ivw$estimate[1], est$unit[1])) else character()
         figs[[i]]$oc <- oc; figs[[i]]$oa <- oa; figs[[i]]$oh <- oh; figs[[i]]$ah <- ah; figs[[i]]$or <- rr; figs[[i]]$ol <- ob; for (f in c(oc, oa, rr, ob)) add(f)
       } }
+    fk <- unique(unlist(lapply(figs, function(f) vapply(f$xtra %||% list(), function(x) as.character(x$key %||% ""), ""))))   # Round 118 (I-83, I-108): the figure packages and layouts are named and cited
+    fs <- figure_software_text(fk); if (nzchar(fs$text)) { txt$methods <- c(txt$methods, fs$text); used <- unique(c(used, fs$refs)) }
+    figs <- number_extra_figures(figs, txt$supp_next %||% 1L)   # Round 118 (I-81): every figure has a number, in the order of the report
     FIG_REC$on <- FALSE; for (i in seq_along(ctxs)) if (!is.null(figs[[i]])) tryCatch(write_figures_script(h, ctxs[[i]], i, wmm, FIG_REC$items, vapply(figs[[i]]$xtra %||% list(), `[[`, "", "key")), error = function(e) note <<- c(note, paste("The figures script could not be written:", conditionMessage(e))))   # Round 109
     if (!is.null(med)) { md <- mediation_forest_df(med); if (nrow(md)) {   # Round 98: the mediation estimates as a figure
       lg <- txt$legends; length(lg) <- 2L * length(ctxs); lg[is.na(lg)] <- ""; k <- length(ctxs) + 1L; fh <- max(40, 22 + 8 * nrow(md))
       mf <- .fig_write(file.path(pk, "figures", "mediation_forest"), wmm, fh, function() .draw_forest(md)); figs[[k]] <- list(forest = mf, fh = fh); for (f in mf) add(f)
+      tryCatch(write_mediation_figure_script(h, md, wmm, fh), error = function(e) note <<- c(note, paste("The mediation figure script could not be written:", conditionMessage(e))))   # Round 118 (I-108)
       txt$legends <- c(lg, mediation_legend(attr(med, "spec"), sum(grepl("^Figure [0-9]+\\.", lg)) + 1L), "") } }
     if (!length(Filter(Negate(is.null), figs))) note <- c(note, "No figures could be drawn on this computer.")
     if (!isTRUE(unname(capabilities("cairo")))) note <- c(note, "SVG and PNG figures need the cairo graphics library, which this R does not have. The PDF figures were written.")
@@ -918,22 +961,24 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
   if ("tables" %in% items) {
     .say("Building the supplement workbook: estimates, settings and the instruments of every pair", "A supplement with every instrument and setting lets reviewers check the analysis.")
     est <- do.call(rbind, lapply(seq_along(ctxs), function(i) { e <- ctxs[[i]]$est; data.frame(pair = i, exposure = ctxs[[i]]$p$exName, outcome = ctxs[[i]]$p$outName, e, check.names = FALSE, stringsAsFactors = FALSE) }))
+    if (nrow(est) && "method" %in% names(est)) { mid <- as.character(est$method); est$method <- vapply(mid, .wb_method, "", USE.NAMES = FALSE); est <- data.frame(est[, seq_len(match("method", names(est))), drop = FALSE], method_id = mid, est[, -seq_len(match("method", names(est))), drop = FALSE], check.names = FALSE, stringsAsFactors = FALSE) }   # Round 118 (I-108): the method by name, its id beside it
     if (nrow(est) && "scale" %in% names(est)) { r <- est$scale %in% "log_or" & est$estimand %in% c("causal_effect", "direct_effect", "indirect_effect", "total_effect", "reverse_effect")   # Round 109: binary outcome as OR (95% CI) beside the log OR
       est$or <- ifelse(r, exp(est$estimate), NA_real_); est$or_ci_lower <- ifelse(r, exp(est$ci_lower), NA_real_); est$or_ci_upper <- ifelse(r, exp(est$ci_upper), NA_real_) }
     dgs <- do.call(rbind, lapply(seq_along(ctxs), function(i) { d <- Filter(function(x) !identical(x$method, "loo"), ctxs[[i]]$pay$diagnostics %||% list()); if (!length(d)) return(NULL)   # Round 103: every method's diagnostics in one sheet
       f <- function(k, num = TRUE) vapply(d, function(x) { v <- x[[k]]; if (is.null(v) || !length(v)) NA_character_ else as.character(v[[1]]) }, ""); nu <- function(x) suppressWarnings(as.numeric(x))
-      data.frame(pair = i, method = vapply(d, function(x) if (x$method %in% names(.short)) .short[[x$method]] else x$method, ""), method_id = f("method"), name = f("name"), value = nu(f("value")), df = nu(f("df")), p = nu(f("p")), note = f("note"), stringsAsFactors = FALSE) }))
+      data.frame(pair = i, method = vapply(d, function(x) .wb_method(x$method), ""), method_id = f("method"), name = f("name"), value = nu(f("value")), df = nu(f("df")), p = nu(f("p")), note = .wb_note(f("note"), ctxs[[i]]), stringsAsFactors = FALSE) }))   # Round 118 (I-108): names, not ids
     mtab <- tryCatch(do.call(rbind, lapply(seq_along(ctxs), function(i) { cx <- ctxs[[i]]; if (isTRUE(cx$mv) || !any(c("mode", "smode", "smode_nome", "wmode_nome", "mbe") %in% (cx$ce$method %||% character()))) return(NULL)   # Round 109: item 9
       m <- mode_table(cx$kept, (cx$ce$ci_level %||% 0.95)[1]); if (is.null(m)) NULL else data.frame(pair = i, exposure = cx$p$exName, outcome = cx$p$outName, m, stringsAsFactors = FALSE) })), error = function(e) NULL)
     sheets <- list(Estimates = est, Settings = do.call(rbind, lapply(seq_along(ctxs), function(i) { s <- ctxs[[i]]$settings; data.frame(pair = i, setting = names(s), value = vapply(s, function(v) paste(v, collapse = ","), ""), stringsAsFactors = FALSE) })))
     if (!is.null(dgs) && nrow(dgs)) sheets <- c(sheets[1], list(Diagnostics = dgs), sheets[-1])
-    for (i in seq_along(ctxs)) sheets[[sprintf("Pair %d variants", i)]] <- if (isTRUE(ctxs[[i]]$mv)) { f <- Sys.glob(file.path(h$dir, "03_pairs", ctxs[[i]]$p$folder, "01_data", "analysis_data_*.csv")); if (length(f)) utils::read.csv(f[1], stringsAsFactors = FALSE) else data.frame() } else transform(ctxs[[i]]$vars, ratio = by / bx, F = (bx / sx)^2)
+    for (i in seq_along(ctxs)) sheets[[sprintf("Pair %d variants", i)]] <- if (isTRUE(ctxs[[i]]$mv)) { f <- Sys.glob(file.path(h$dir, "03_pairs", ctxs[[i]]$p$folder, "01_data", "analysis_data_*.csv")); if (length(f)) .wb_mv_vars(utils::read.csv(f[1], stringsAsFactors = FALSE), ctxs[[i]]) else data.frame() } else transform(ctxs[[i]]$vars, ratio = by / bx, F = (bx / sx)^2)
     for (i in seq_along(ctxs)) { lf <- loo_facts(ctxs[[i]]); if (!is.null(lf)) sheets[[sprintf("Pair %d leave-one-out", i)]] <- stats::setNames(lf, c("variant_left_out", "ivw_estimate_without", "ivw_se_without", "ivw_p_without", "wald_ratio", "wald_ratio_se", "wald_ratio_p")) }
-    if (!is.null(med)) { ms <- as.data.frame(med); attr(ms, "spec") <- NULL; sheets[["Mediation"]] <- ms }   # Round 98
+    if (!is.null(med)) { ms <- as.data.frame(med); attr(ms, "spec") <- NULL; sheets[["Mediation"]] <- .wb_med(ms) }   # Round 98; Round 118 (I-108): not estimable flagged as in the report
     for (m in c(ldsc = "LDSC", mrlap = "MRlap", mrapss = "MR-APSS", cause = "CAUSE", lhcmr = "LHC-MR") |> names()) {   # Round 100: genome-wide methods in the supplement
       fs <- sort(Sys.glob(file.path(h$dir, "04_across_pairs", m, "*_results.csv"))); if (!length(fs)) next
       tb <- tryCatch(do.call(rbind, lapply(fs, function(f) { d <- utils::read.csv(f, stringsAsFactors = FALSE, check.names = FALSE); data.frame(pair = sub("_results\\.csv$", "", basename(f)), d, check.names = FALSE, stringsAsFactors = FALSE) })), error = function(e) NULL)
       if (is.data.frame(tb) && nrow(tb)) sheets[[c(ldsc = "LDSC", mrlap = "MRlap", mrapss = "MR-APSS", cause = "CAUSE", lhcmr = "LHC-MR")[[m]]]] <- tb }
+    st <- tryCatch(sens_table(ctxs), error = function(e) NULL); if (!is.null(st) && nrow(st)) sheets[["Sensitivity analyses"]] <- st   # Round 118 (I-78)
     if (!is.null(mtab) && nrow(mtab)) sheets$`Mode estimates` <- mtab   # Round 109: mode estimates at phi 0.25, 0.5 and 1, simple, weighted and NOME
     f <- file.path(pk, "supplement_tables.xlsx"); xlsx_write(f, sheets); add(f)
   }
@@ -956,13 +1001,17 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
         for (k in names(so)) { pn <- grep("\\.png$", im[[k]][[1]], value = TRUE); if (!length(pn)) next
           w <- if (k == "agreement") min(wmm, 120) else min(wmm, 160); hh <- if (k == "agreement") f$ah else w * im[[k]][[2]]
           b[[length(b) + 1L]] <- list(type = "image", file = pn, width_mm = w, height_mm = hh, alt = so[[k]]); P(so[[k]]) } } }
+    if (with_figs) { xs <- unlist(lapply(figs, function(f) f$xtra %||% list()), recursive = FALSE)   # Round 118 (I-81): the package and layout figures in the PDF and Word reports too
+      if (length(xs) && !any(vapply(figs, function(f) !is.null(f$loo) || !is.null(f$oc), TRUE))) H("Supplementary figures", 2)
+      for (x in xs) { pn <- grep("\\.png$", x$files, value = TRUE); if (!length(pn)) next; w <- min(wmm, 160)
+        b[[length(b) + 1L]] <- list(type = "image", file = pn[1], width_mm = w, height_mm = w * (x$h %||% round(wmm * 0.75)) / wmm, alt = x$caption); P(x$caption) } }
     H("Limitations"); P(txt$limitations); H("Data availability"); P(txt$availability); H("References"); P(vapply(used, function(i) ref_text(REFS[[i]]), "")); b }
   if ("text" %in% items) { .say("Writing the draft Methods, Results and Limitations with your numbers and settings", "The draft names and cites every method; the limitations include every item the Check screen asked you to review."); f <- file.path(pk, "draft_methods_results_limitations.docx"); docx_write(f, c(list(list(type = "title", text = "Draft text: Methods, Results, Limitations")), list(list(type = "note", text = "Draft generated from the saved results and settings. Check every statement and edit it before use.")), blocks_text(FALSE))); add(f) }
   if ("report" %in% items) {
     .say("Writing the full report (Word and PDF): summary table, methods, results, figures, limitations and references")
     est <- do.call(rbind, lapply(seq_along(ctxs), function(i) { ce <- ctxs[[i]]$ce; if (!nrow(ce)) return(NULL); data.frame(Pair = i, Exposure = if (!is.null(ce$exposure_label)) ce$exposure_label else ctxs[[i]]$p$exName, Outcome = ctxs[[i]]$p$outName, Method = ce$name, `Estimate (β or log OR)` = .fnum(ce$estimate), `Lower confidence limit` = ifelse(is.finite(ce$ci_lower), .fnum(ce$ci_lower), "\u2013"), `Upper confidence limit` = ifelse(is.finite(ce$ci_upper), .fnum(ce$ci_upper), "\u2013"), `P value` = ifelse(is.na(ce$p), "\u2013", .fp_res(ce$p, ce$p_resolution)),   # Round 113: a method without a P value (HetPen) shows a dash, as a missing interval does
  `Instruments (variants used)` = ce$n_ivs, check.names = FALSE, stringsAsFactors = FALSE) }))
-    bl <- c(list(list(type = "title", text = sprintf("Mendelian randomization report: %s", basename(h$dir))), list(type = "note", text = sprintf("Generated by MR Studio %s on %s. A draft for the authors to check.", .mrs_ver_build(), format(Sys.Date())))), list(list(type = "h1", text = "Summary of estimates"), list(type = "table", data = est), list(type = "note", text = .est_key(ctxs))), blocks_text(TRUE))
+    bl <- c(list(list(type = "title", text = sprintf("Mendelian randomization report: %s", basename(h$dir))), list(type = "note", text = sprintf("Generated by MR Studio %s on %s. A draft for the authors to check.", .mrs_ver_build(), format(Sys.Date())))), list(list(type = "h1", text = "Summary of estimates"), list(type = "table", data = est), list(type = "note", text = .est_key(ctxs))), sens_blocks(ctxs), blocks_text(TRUE))
     f <- file.path(pk, "report.docx"); docx_write(f, bl); add(f)
     fp <- file.path(pk, "report.pdf"); r46 <- tryCatch({ pdf_write(fp, bl); TRUE }, error = function(e) { if (file.exists(fp)) unlink(fp); note <<- c(note, paste("The PDF report could not be written:", conditionMessage(e))); FALSE }); if (r46) add(fp)   # Round 46
     esc <- function(x) .xe(x); svg_k <- 0L; svgs <- function(files) { s <- grep("\\.svg$", files, value = TRUE); if (!length(s)) return("<p><em>Figure not available on this computer.</em></p>"); svg_k <<- svg_k + 1L; p <- sprintf("f%d-", svg_k)
@@ -977,14 +1026,16 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
     if (nzchar(supph)) supph <- paste0("<h2>Supplementary figures</h2>", supph)
     tab <- paste0("<table><thead><tr>", paste(sprintf("<th>%s</th>", esc(names(est))), collapse = ""), "</tr></thead><tbody>", paste(vapply(seq_len(nrow(est)), function(i) paste0("<tr>", paste(sprintf("<td>%s</td>", esc(unlist(est[i, ]))), collapse = ""), "</tr>"), ""), collapse = ""), "</tbody></table>")
     sim <- if (any(vapply(ctxs, `[[`, TRUE, "simulated"))) "<div class=\"warn\">SIMULATED DATA: not for publication. At least one pair uses simulated demonstration traits.</div>" else ""
-    html <- paste0("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>MR report: ", esc(basename(h$dir)), "</title><style>body{font:16px/1.55 Georgia,'Times New Roman',serif;max-width:46rem;margin:2.5rem auto;padding:0 1.2rem;color:#1b1b1b}h1{font-size:1.9rem}h2{margin-top:2.2rem;font-size:1.3rem;border-bottom:1px solid #ccc;padding-bottom:.2rem}table{border-collapse:collapse;width:100%;font:14px/1.4 system-ui,sans-serif}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left}th{background:#f1f1f1}figure{margin:1.5rem 0}figure svg{max-width:100%;height:auto}figcaption{font-size:.9rem;color:#444}.warn{border:2px solid #b5541c;background:#fff4ec;padding:.7rem 1rem;margin:1rem 0;font:600 15px system-ui,sans-serif}.note{color:#555;font-style:italic}@media print{body{margin:0;max-width:none}h2{break-after:avoid}figure,table{break-inside:avoid}}</style></head><body><h1>Mendelian randomization report: ", esc(basename(h$dir)), "</h1><p class=\"note\">Generated by MR Studio ", esc(.mrs_ver_build()), " on ", format(Sys.Date()), ". A draft for the authors to check. To make a PDF, open this file in a browser and print it.</p>", sim, "<h2>Summary of estimates</h2>", tab, sect("Methods", txt$methods), sect("Results", txt$results), "<h2>Figures</h2>", figh, supph, sect("Limitations", txt$limitations), sect("Data availability", txt$availability), sprintf("<h2>References</h2><ol>%s</ol>", paste(sprintf("<li>%s</li>", esc(vapply(used, function(i) ref_text(REFS[[i]]), ""))), collapse = "")), "</body></html>")
+    html <- paste0("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>MR report: ", esc(basename(h$dir)), "</title><style>body{font:16px/1.55 Georgia,'Times New Roman',serif;max-width:46rem;margin:2.5rem auto;padding:0 1.2rem;color:#1b1b1b}h1{font-size:1.9rem}h2{margin-top:2.2rem;font-size:1.3rem;border-bottom:1px solid #ccc;padding-bottom:.2rem}table{border-collapse:collapse;width:100%;font:14px/1.4 system-ui,sans-serif}th,td{border:1px solid #bbb;padding:.35rem .5rem;text-align:left}th{background:#f1f1f1}figure{margin:1.5rem 0}figure svg{max-width:100%;height:auto}figcaption{font-size:.9rem;color:#444}.warn{border:2px solid #b5541c;background:#fff4ec;padding:.7rem 1rem;margin:1rem 0;font:600 15px system-ui,sans-serif}.note{color:#555;font-style:italic}@media print{body{margin:0;max-width:none}h2{break-after:avoid}figure,table{break-inside:avoid}}</style></head><body><h1>Mendelian randomization report: ", esc(basename(h$dir)), "</h1><p class=\"note\">Generated by MR Studio ", esc(.mrs_ver_build()), " on ", format(Sys.Date()), ". A draft for the authors to check. The same report is in ", if (isTRUE(r46)) "report.pdf and report.docx" else "report.docx", ".</p>", sim, "<h2>Summary of estimates</h2>", tab, sens_html(ctxs, esc), sect("Methods", txt$methods), sect("Results", txt$results), "<h2>Figures</h2>", figh, supph, sect("Limitations", txt$limitations), sect("Data availability", txt$availability), sprintf("<h2>References</h2><ol>%s</ol>", paste(sprintf("<li>%s</li>", esc(vapply(used, function(i) ref_text(REFS[[i]]), ""))), collapse = "")), "</body></html>")
     f <- file.path(pk, "report.html"); writeLines(html, f, useBytes = TRUE); add(f)
   }
   if ("capsule" %in% items) {
     .say("Packing the reproducibility capsule: every pair folder with its scripts, data, results and replay check, and the R version", "Anyone can rerun the whole analysis from the capsule and compare the numbers.")
     fs <- list.files(file.path(h$dir, c("03_pairs", "04_across_pairs")), recursive = TRUE, full.names = TRUE); rel <- substring(fs, nchar(h$dir) + 2L)   # Round 98: with the analyses across pairs
     ent <- setNames(lapply(fs, .file_raw), rel)
-    ent[["SESSION.txt"]] <- .txt(c(sprintf("MR Studio reproducibility capsule, written %s", format(Sys.time())), sprintf("MR Studio version: %s", .mrs_ver_build()), R.version.string, sprintf("Platform: %s", R.version$platform), sprintf("TwoSampleMR commit pinned by the adapters: %s", ADAPTER_IVW_MRE_V11$packages$TwoSampleMR), "", "Each pair folder holds its scripts (02_scripts), data (01_data), results (04_tables), console output and replay check. Open a pair folder and run 02_scripts/00_run_all.R from it."))
+    pkl <- r_package_list(ctxs); tryCatch({ utils::write.csv(pkl, file.path(pk, "R_PACKAGES.csv"), row.names = FALSE); add(file.path(pk, "R_PACKAGES.csv")) }, error = function(e) NULL)
+    ent[["SESSION.txt"]] <- .txt(c(sprintf("MR Studio reproducibility capsule, written %s", format(Sys.time())), sprintf("MR Studio version: %s", .mrs_ver_build()), R.version.string, sprintf("Platform: %s", R.version$platform), sprintf("TwoSampleMR commit pinned by the adapters: %s", ADAPTER_IVW_MRE_V11$packages$TwoSampleMR), "", "R packages used (version, and commit when installed from GitHub; also in R_PACKAGES.csv):", sprintf("  %s %s%s", pkl$package, pkl$version, ifelse(nzchar(pkl$commit), paste0(" (commit ", pkl$commit, ")"), "")), "", "Each pair folder holds its scripts (02_scripts), data (01_data), results (04_tables), console output and replay check. Open a pair folder and run 02_scripts/00_run_all.R from it.", if (any(vapply(ctxs, function(cx) !is.null(cx$p$med), TRUE))) c("", trimws(MED_RERUN_LINES)), ""))   # Round 118 (I-84): every package, and a final newline
+    ent[["R_PACKAGES.csv"]] <- .csv_raw(pkl)
     f <- file.path(pk, "reproducibility_capsule.zip"); zip_write(f, ent); add(f)
   }
   strobe <- NULL
@@ -997,13 +1048,34 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL) {
   vline <- if (is.data.frame(vsum)) { f <- file.path(pk, "validation_summary.csv"); utils::write.csv(vsum, f, row.names = FALSE); add(f)
     sprintf("Data validation (validation_summary.csv): %d to fix before the run, %d for review (in the limitations), %d notes.", sum(vsum$level == "BLOCK"), sum(vsum$level == "REVIEW"), sum(vsum$level == "INFO")) } else NULL
   readme <- c("MR Studio publication package", sprintf("Study: %s", basename(h$dir)), sprintf("Built: %s", format(Sys.time())), "", "Everything here is a draft for the authors to check. Numbers come from the saved result tables; texts are assembled from the recorded settings.",
-              if (any(vapply(ctxs, `[[`, TRUE, "simulated"))) "At least one pair uses SIMULATED demonstration traits: do not report these results as findings." else NULL, "", "Files:", made, if (length(note)) c("", "Notes:", note) else NULL,
+              if (any(vapply(ctxs, `[[`, TRUE, "simulated"))) "At least one pair uses SIMULATED demonstration traits: do not report these results as findings." else NULL, "", "Files (paths within this folder):", pkg_file_lines(made, pk), "", pkg_pair_lines(ctxs), if (length(note)) c("", "Notes:", note) else NULL,
               if (!is.null(vline)) c("", vline) else NULL,
               { pc <- package_self_check(txt); if (length(pc)) c("", "Checks of the texts (fix these before submitting):", paste("-", pc)) else c("", "Checks of the texts: no contradiction found.") })   # Round 116 (I-31)
   rf <- file.path(pk, "README.txt"); writeLines(readme, rf, useBytes = TRUE)
+  tryCatch(pkg_checksums(pk), error = function(e) NULL)   # Round 118 (I-85): SHA-256 of every file of the package
   list(dir = pk, folder = basename(pk), files = made, notes = note, simulated = any(vapply(ctxs, `[[`, TRUE, "simulated")), strobe = strobe)
 }
 
+.eaf_rename <- function(E, xn, yn) { f <- function(e, n) { if (is.null(e)) return(e); old <- as.character(e$trait %||% ""); if (nzchar(old) && !is.null(e$why)) e$why <- gsub(sprintf("\"%s\" reports", old), "the dataset reports", e$why, fixed = TRUE); e$trait <- n; e }
+  E$x <- f(E$x, xn); E$y <- f(E$y, yn); E }
+.steiger_why_not <- function(cx) tryCatch({ fx <- steiger_facts(cx); b <- c(if (isTRUE(fx$bin_x)) cx$p$exName, if (isTRUE(fx$bin_y)) cx$p$outName)
+  if (length(b) && !("steiger" %in% (cx$methods %||% character()))) sprintf(" (the binary trait %s needs its population prevalence, which was not entered)", paste(b, collapse = " and ")) else " (not chosen)" }, error = function(e) "")
+# ---- Round 118 (I-108): the workbook names methods and datasets as the report does, labels the exposures of a multivariable pair, says
+# why a variant was not used, and flags a proportion mediated that is not estimable (the total effect's CI includes 0)
+.wb_method <- function(m) { m <- as.character(m); if (m %in% names(.short)) .short[[m]] else { v <- tryCatch(.short_mv(m), error = function(e) NA_character_); if (length(v) == 1L && !is.na(v)) v else m } }
+.wb_note <- function(note, cx) { note <- as.character(note); ids <- unique(unlist(regmatches(note, gregexpr("lib:[^;,()]+?(?=$|[;,()]| [0-9-]+ )", note, perl = TRUE)))); ids <- trimws(ids)
+  for (id in ids[nzchar(ids)]) note <- gsub(id, .disp_id(id, sub("^lib:", "", id)), note, fixed = TRUE)
+  lb <- cx$labels %||% character(); if (length(lb) >= 2) note <- gsub("(^|; |\\b)([0-9]+)-([0-9]+) (-?[0-9.]+)", "\\1r(\\2,\\3) = \\4", note, perl = TRUE)
+  if (length(lb) >= 2 && any(grepl("r\\([0-9]+,[0-9]+\\)", note))) note <- paste0(note, ifelse(grepl("r\\([0-9]+,[0-9]+\\)", note), sprintf(" (exposures: %s)", paste(sprintf("%d = %s", seq_along(lb), lb), collapse = ", ")), ""))
+  note }
+.wb_mv_vars <- function(d, cx) { lb <- cx$labels %||% character(); bx <- grep("^beta_x_[0-9]+$", names(d), value = TRUE)
+  miss <- function(k) if (k %in% names(d)) !is.finite(suppressWarnings(as.numeric(d[[k]]))) else rep(FALSE, nrow(d))
+  why <- vapply(seq_len(nrow(d)), function(r) { w <- c(vapply(seq_along(bx), function(k) if (miss(bx[k])[r]) sprintf("no association with %s", if (k <= length(lb)) lb[k] else paste("exposure", k)) else "", ""), if (miss("beta_y")[r]) "absent from the outcome" else "")
+    w <- w[nzchar(w)]; if (isTRUE(as.logical(d$mr_keep[r]))) "" else if (length(w)) paste(w, collapse = "; ") else "not used" }, "")
+  for (k in seq_along(lb)) for (p in c("beta_x_", "se_x_", "n_x_")) { o <- paste0(p, k); if (o %in% names(d)) names(d)[names(d) == o] <- sprintf("%s%d (%s)", p, k, lb[k]) }
+  d$reason_not_used <- why; d }
+.wb_med <- function(ms) { if (!nrow(ms)) return(ms); tt <- ms[ms$quantity == "total", , drop = FALSE][1, ]; weak <- isTRUE(tt$ci_lower <= 0 && tt$ci_upper >= 0)
+  ms$flag <- ifelse(ms$quantity == "proportion mediated" & weak, "not estimable: the total effect's confidence interval includes 0", ""); ms }
 #' Round 33: the Methods sentence of the allele-frequency check of both datasets of a pair.
 eaf_check_text <- function(E, anc = list()) {
   one <- function(e, a = NULL) {
@@ -1037,7 +1109,28 @@ eaf_check_text <- function(E, anc = list()) {
 #' Round 116 (I-28): "per year", "per SD" or "per unit" for a pair's exposure (id "lib:<name>"); simulated traits are per unit.
 #' Round 117 (I-56): the outcome's unit as its GWAS states it ("units of eGFR (log eGFR)"), or that the source does not state it.
 .out_units <- function(id, name) { u <- tryCatch({ i <- as.character(unlist(id))[1]; if (startsWith(i, "lib:")) dataset_unit(library_recipe(sub("^lib:", "", i))) else "" }, error = function(e) "")
-  if (nzchar(u)) sprintf("units of %s (%s)", name, u) else sprintf("units of %s (unit not stated by the outcome GWAS)", name) }
+  u <- trimws(gsub("^2", "2", u, fixed = TRUE)); if (!nzchar(u)) return(sprintf("units of %s (unit not stated by the outcome GWAS)", name))
+  sd <- regmatches(u, regexec("^(?i)(SD|standard deviations?)\\b\\s*(?:\\((.*)\\))?\\s*$", u, perl = TRUE))[[1]]   # Round 118 (I-103): no nested brackets
+  if (length(sd)) return(sprintf("SD of %s%s", name, if (nzchar(sd[3])) sprintf(" (%s)", sd[3]) else ""))
+  if (grepl("[()]", u)) sprintf("units of %s: %s", name, u) else sprintf("units of %s (%s)", name, u) }
+#' Round 118 (I-108): figure axes with the recorded units: "SD of Body mass index (kg/m2) per year of Age at menarche", "odds ratio of
+#' Breast cancer per year of Age at menarche (log scale)"; scatter axes "Effect on Age at menarche (years per allele)".
+.fig_unit <- function(cx, ratio) { ex <- cx$p$exName %||% "the exposure"; out <- cx$p$outName %||% "the outcome"; eu <- .ex_unit(cx$p$ex)
+  if (isTRUE(ratio)) sprintf("odds ratio of %s %s of %s (log scale)", out, eu, ex) else sprintf("%s %s of %s", .out_units(cx$p$out, out), eu, ex) }
+.unit_word <- function(u) { w <- sub("^per ", "", u); if (grepl("^[A-Za-z]+$", w) && !grepl("s$", w) && !identical(w, "SD")) paste0(w, "s") else w }
+.fig_axis <- function(cx, which) {
+  if (identical(which, "x")) return(sprintf("Effect on %s (%s per allele)", cx$p$exName %||% "the exposure", .unit_word(.ex_unit(cx$p$ex))))
+  lor <- identical((cx$ce$scale %||% "")[1], "log_or"); u <- tryCatch({ i <- as.character(unlist(cx$p$out))[1]; if (startsWith(i, "lib:")) dataset_unit(library_recipe(sub("^lib:", "", i))) else "" }, error = function(e) "")
+  w <- if (lor) "log odds" else if (grepl("^(SD|standard deviation)", u, ignore.case = TRUE)) "SD" else if (nzchar(u)) gsub("^2", "2", u, fixed = TRUE) else "units"
+  sprintf("Effect on %s (%s per allele)", cx$p$outName %||% "the outcome", w) }
+#' Round 118 (I-108): method lines of the scatter plot that lie on top of each other (same intercept, slopes within 3%) get their own
+#' line types and say so in the legend, so a legend entry is never without a visible line.
+.scatter_overlap <- function(ln) { if (length(ln) < 2) return(ln); lt <- c(3, 4, 5, 6, 2, 1); used <- vapply(ln, function(l) as.numeric(l$lty), 0)
+  for (j in 2:length(ln)) for (i in seq_len(j - 1)) { a <- ln[[i]]; b <- ln[[j]]
+    if (isTRUE(abs(a$a - b$a) < 1e-12 && abs(a$b - b$b) <= 0.03 * max(abs(a$b), abs(b$b), 1e-12))) {
+      if (!grepl("overlaps", ln[[j]]$name, fixed = TRUE)) ln[[j]]$name <- sprintf("%s (overlaps %s)", b$name, sub(" \\(overlaps.*$", "", a$name))
+      if (ln[[j]]$lty %in% used[seq_len(j - 1)]) { nx <- setdiff(lt, used)[1]; if (!is.na(nx)) { ln[[j]]$lty <- nx; used[j] <- nx } } ; break } }
+  ln }
 .ex_unit <- function(id) tryCatch({ i <- as.character(unlist(id))[1]; if (!startsWith(i, "lib:")) "per unit" else unit_phrase(dataset_unit(library_recipe(sub("^lib:", "", i)))) }, error = function(e) "per unit")
 #' Round 116 (I-26): why the palindromic variants were dropped, after the harmonisation sentence.
 .pal_reason_text <- function(m, L) {
@@ -1067,7 +1160,7 @@ gwas_cite <- function(s, lead = "") {
 .fig_quiet <- function(expr) {
   prev <- grDevices::dev.cur(); grDevices::pdf(NULL); d <- grDevices::dev.cur()
   on.exit({ if (d %in% grDevices::dev.list()) grDevices::dev.off(d); if (prev > 1L && prev %in% grDevices::dev.list()) grDevices::dev.set(prev) }, add = TRUE)
-  expr
+  withCallingHandlers(expr, lifecycle_warning_deprecated = function(w) invokeRestart("muffleWarning"))   # Round 118 (I-87): ggplot2 4 deprecations raised inside MendelianRandomization's own plot code
 }
 #' Round 117 (I-57): what the run's SIMEX used, read from the pair's own script and analysis table: the variants in the table's row order
 #' after the script's filters, B (simex_b) and the seed. NULL when the pair did not run MR-Egger with SIMEX.
@@ -1085,7 +1178,7 @@ extra_figures <- function(cx, pk, tag, wmm, ci_level = 0.95) {
   if (!requireNamespace("MendelianRandomization", quietly = TRUE) || !requireNamespace("ggplot2", quietly = TRUE)) return(list())
   mri <- MendelianRandomization::mr_input(bx = k$bx, bxse = k$sx, by = k$by, byse = k$sy, snps = k$id, exposure = cx$p$exName, outcome = cx$p$outName)
   al <- 1 - ci_level; out <- list(); ran <- unique(cx$ce$method %||% character())
-  put <- function(key, h, g, cap) { f <- .fig_write(file.path(pk, "figures", paste0(tag, "_", key)), wmm, h, function() print(g)); if (length(f)) out[[length(out) + 1L]] <<- list(key = key, files = f, caption = cap) }
+  put <- function(key, h, g, cap) { f <- .fig_write(file.path(pk, "figures", paste0(tag, "_", key)), wmm, h, function() print(g)); if (length(f)) out[[length(out) + 1L]] <<- list(key = key, files = f, caption = cap, h = h) }
   pc <- .pct(ci_level); nm <- sprintf("%s on %s", cx$p$exName, cx$p$outName)
   g <- tryCatch(.fig_quiet(mrf_restyle(MendelianRandomization::mr_forest(mri, alpha = al, ordered = TRUE), wmm)), error = function(e) NULL)
   if (!is.null(g)) put("mr_forest_variants", max(60, 20 + 3.2 * nrow(k)), g, sprintf("Variant forest plot (MendelianRandomization mr_forest) of %s: the ratio estimate of each variant with its %s confidence interval, ordered by estimate, and the IVW estimate (diamond).", nm, pc))
@@ -1093,7 +1186,7 @@ extra_figures <- function(cx, pk, tag, wmm, ci_level = 0.95) {
   g <- if (length(mm)) tryCatch(.fig_quiet(.fig_seeded(mrf_methods_plot(mri, al, mm, wmm))), error = function(e) NULL) else NULL
   if (!is.null(g)) put("mr_forest_methods", round(wmm / 1.617), g, sprintf("Methods forest plot (MendelianRandomization mr_forest) of %s: the estimate and %s confidence interval of each method that MendelianRandomization can draw among those run.", nm, pc))
   g <- tryCatch(.fig_quiet(mrf_restyle(MendelianRandomization::mr_funnel(mri, CI = TRUE), wmm)), error = function(e) NULL)
-  if (!is.null(g)) put("mr_funnel", round(wmm / 1.617), g, sprintf("Funnel plot (MendelianRandomization mr_funnel) of %s: each variant's ratio estimate (x) against its precision, |beta_x| / se_y (y), with 95%% intervals; solid line at zero, dashed line at the IVW estimate. It differs from the funnel plot above, which has the standard error on a reversed axis.", nm))
+  if (!is.null(g)) put("mr_funnel", round(wmm / 1.617), g, sprintf("Funnel plot (MendelianRandomization mr_funnel) of %s: each variant's ratio estimate (x) against its precision, |beta_x| / se_y (y), with 95%% intervals; solid line at zero, dashed line at the IVW estimate. It differs from the other funnel plot of this pair, which has the standard error on a reversed axis.", nm))
   g <- tryCatch(.fig_quiet(mrf_restyle(MendelianRandomization::mr_plot(mri, interactive = FALSE, labels = FALSE, line = "ivw", orientate = TRUE), wmm)), error = function(e) NULL)
   if (!is.null(g)) put("mr_plot", round(wmm / 1.617), g, sprintf("Scatter plot (MendelianRandomization mr_plot) of %s, variants oriented to a positive effect on the exposure, with error bars on both axes and the IVW line (variant labels are in the supplement tables).", nm))
   mro <- MendelianRandomization::mr_input(bx = abs(k$bx), bxse = k$sx, by = k$by * sign(k$bx), byse = k$sy, snps = k$id, exposure = cx$p$exName, outcome = cx$p$outName)   # Round 117 (I-59): oriented, as the other scatter plots
@@ -1102,7 +1195,7 @@ extra_figures <- function(cx, pk, tag, wmm, ci_level = 0.95) {
   if (any(c("mode", "smode", "smode_nome", "wmode_nome", "mbe") %in% ran)) { g <- mode_density_plot(k); if (!is.null(g)) put("mode_density", round(wmm * 0.6), g, sprintf("Density of the single-variant ratio estimates of %s (as mrrobust mrmodalplot), smoothed with bandwidth multipliers phi = 0.25, 0.5 and 1; the mode-based estimates are the peaks [Hartwig 2017].", nm)) }
   if (any(c("egger", "radegger", "egger_simex", "egger_boot", "egger_rob") %in% ran)) { g <- egger_plot(k, ci_level); if (!is.null(g)) put("mregger", round(wmm * 0.6), g, sprintf("MR-Egger plot of %s (as mrrobust mreggerplot): variants oriented to a positive effect on the exposure with %s confidence intervals, the MR-Egger line with its own intercept and the shaded %s confidence band.", nm, pc, pc)) }
   kn <- tryCatch(knigge_figures(k, sprintf("%s ~ %s", cx$p$outName, cx$p$exName)), error = function(e) NULL)   # Round 109: item 11
-  if (!is.null(kn)) { qn <- sprintf("Flagged in red: the %d %s whose contribution to Cochran's Q %s the chi-squared cut-off at 0.05 / k (MR Studio's Q step); the lines after Q filtering leave %s out.", kn$n_flag, if (kn$n_flag == 1L) "variant" else "variants", if (kn$n_flag == 1L) "exceeds" else "exceed", if (kn$n_flag == 1L) "it" else "them")
+  if (!is.null(kn)) { qn <- sprintf("Flagged in red: the %d %s whose contribution to Cochran's Q exceeds the chi-squared cut-off at 0.05 / k (MR Studio's Q step); the lines after Q filtering leave %s out.", kn$n_flag, if (kn$n_flag == 1L) "variant" else "variants", if (kn$n_flag == 1L) "it" else "them")
     put("knigge_mr_plot", round(wmm * 0.85), kn$fig5, sprintf("MR plot of %s (layout of mr.plot, matthijsknigge/mendelianrandomization, redrawn): variant effects with 95%% error bars on both axes, coloured by the ratio z, with IVW and MR-Egger lines before and after Q filtering, marginal densities and rug marks. %s", nm, qn))
     put("knigge_forest", max(60, round(25 + 4 * (nrow(k) + 4))), kn$fig6, sprintf("Forest plot of %s (layout of mr.forest.plot, redrawn): each variant's ratio estimate with its 95%% CI, IVW and MR-Egger before and after Q filtering at the top, the IVW interval shaded and a dotted line at zero. %s", nm, qn))
     put("knigge_funnel_ivw", round(wmm * 0.75), kn$fig7, sprintf("Funnel plot for IVW of %s (layout of mr.funnel.plot, redrawn): ratio estimate against its standard error (reversed axis) with funnel limits around the IVW estimate before and after Q filtering. %s", nm, qn))
@@ -1140,7 +1233,7 @@ mv_extra_figures <- function(cx, pk, tag, wmm, ci_level = 0.95) {
   d <- cx$mvdat; if (is.null(d) || nrow(d) < 3L) return(list())
   if (!requireNamespace("MendelianRandomization", quietly = TRUE) || !requireNamespace("ggplot2", quietly = TRUE)) return(list())
   mvi <- .mv_mri(cx); out <- list()
-  put <- function(key, h, g, cap) { f <- .fig_write(file.path(pk, "figures", paste0(tag, "_", key)), wmm, h, function() print(g)); if (length(f)) out[[length(out) + 1L]] <<- list(key = key, files = f, caption = cap) }
+  put <- function(key, h, g, cap) { f <- .fig_write(file.path(pk, "figures", paste0(tag, "_", key)), wmm, h, function() print(g)); if (length(f)) out[[length(out) + 1L]] <<- list(key = key, files = f, caption = cap, h = h) }
   g <- tryCatch(.fig_quiet(mrf_restyle(MendelianRandomization::mr_plot(mvi, interactive = FALSE, error = TRUE, line = TRUE, orientate = FALSE, labels = FALSE), wmm)), error = function(e) NULL)
   if (!is.null(g)) { wr <- function(x, n) if (is.character(x)) paste(strwrap(x, n), collapse = "\n") else x   # the package's axis titles are long: wrapped, at 11 pt, so they fit
     g$labels$x <- wr(g$labels$x, 70); g$labels$y <- wr(g$labels$y, 40); g <- g + ggplot2::theme(axis.title = ggplot2::element_text(size = 11)) }
@@ -1237,6 +1330,20 @@ fig_warmup <- function() tryCatch({ f <- tempfile(fileext = ".png"); grDevices::
     if (is.function(obj)) { g <- codetools::findGlobals(obj); todo <- c(todo, setdiff(g, seen)) } }
   seen
 }
+#' Round 118 (I-108): the mediation figure gets its own redraw script, next to mediation.R, like the figures of each pair.
+write_mediation_figure_script <- function(h, md, wmm, fh) {
+  fd <- file.path(h$dir, "04_across_pairs", "mediation"); dir.create(fd, recursive = TRUE, showWarnings = FALSE); saveRDS(md, file.path(fd, "mediation_forest_data.rds"), version = 2)
+  df <- tempfile(fileext = ".R"); dump(.fig_deps(c(".fig_write", ".draw_forest", "fig_warmup")), file = df, envir = environment(extra_figures)); defs <- readLines(df, warn = FALSE); unlink(df)
+  defs <- vapply(enc2utf8(defs), function(s) { cp <- utf8ToInt(s); if (all(cp < 128L)) return(s); paste(vapply(cp, function(c) if (c < 128L) intToUtf8(c) else sprintf("\\u%04x", c), ""), collapse = "") }, "", USE.NAMES = FALSE)
+  writeLines(c("# make_figures.R: redraws the mediation figure (mediation_forest) of the publication package from mediation_forest_data.rds.",
+    "# Rendering (anti-aliasing, fonts) may differ slightly between R installations, so the files need not be byte-identical.",
+    sprintf("# Written by MR Studio %s with %s. Run from this folder:  Rscript make_figures.R   (written to ./figures as PDF, SVG and PNG)", .mrs_ver_build(), R.version.string),
+    "", "# ---- plotting functions of MR Studio ----", defs, "", "fig_warmup()", "dir.create(\"figures\", showWarnings = FALSE)",
+    "md <- readRDS(\"mediation_forest_data.rds\")",
+    sprintf("invisible(.fig_write(file.path(\"figures\", \"mediation_forest\"), %d, %d, function() .draw_forest(md)))", as.integer(wmm), as.integer(fh))), file.path(fd, "make_figures.R"), useBytes = TRUE)
+  manifest_register(h$dir, file.path("04_across_pairs", "mediation", c("make_figures.R", "mediation_forest_data.rds")), role = "mediation")
+  invisible(file.path(fd, "make_figures.R"))
+}
 write_figures_script <- function(h, cx, i, wmm, items, xkeys) {
   pd <- file.path(h$dir, "03_pairs", cx$p$folder); if (!dir.exists(pd)) return(invisible(NULL)); fd <- file.path(pd, "05_figures"); dir.create(fd, showWarnings = FALSE)
   tag <- sprintf("P%d", i); its <- Filter(function(x) startsWith(x$base, paste0(tag, "_")) && !(sub(paste0("^", tag, "_"), "", x$base) %in% xkeys), items)
@@ -1248,7 +1355,8 @@ write_figures_script <- function(h, cx, i, wmm, items, xkeys) {
   df <- tempfile(fileext = ".R"); dump(deps, file = df, envir = environment(extra_figures)); defs <- readLines(df, warn = FALSE); unlink(df)
   defs <- vapply(enc2utf8(defs), function(s) { cp <- utf8ToInt(s); if (all(cp < 128L)) return(s); paste(vapply(cp, function(c) if (c < 128L) intToUtf8(c) else sprintf("\\u%04x", c), ""), collapse = "") }, "", USE.NAMES = FALSE)   # ASCII only: other characters as \u escapes, so the script reads the same in any locale
   pk <- c("ggplot2", "MendelianRandomization", "cowplot", "simex", "RMVMR", "codetools"); ver <- vapply(pk, function(p) tryCatch(as.character(utils::packageVersion(p)), error = function(e) "not installed"), "")
-  txt <- c("# make_figures.R: redraws every figure of this pair exactly as in the publication package.",
+  txt <- c("# make_figures.R: redraws the figures of this pair of the publication package from the saved data. Rendering (anti-aliasing, fonts)",
+    "# may differ slightly between R installations, so the files need not be byte-identical.",
     sprintf("# Written by MR Studio %s with %s. Packages: %s.", .mrs_ver_build(), R.version.string, paste(sprintf("%s %s", pk, ver), collapse = ", ")),
     "# Run from this folder:  Rscript make_figures.R   (the figures are written to ./figures as PDF, SVG and PNG at 300 dpi)",
     "# The plotting functions below are the ones MR Studio used; figure_inputs.rds holds the data of each figure as drawn,",
@@ -1398,7 +1506,7 @@ knigge_figures <- function(k, title) {
   # zero lines darkgrey; marginal densities steelblue (flagged variants red, alpha 0.3) on the axes, 0.2 of the panel.
   f <- 0.433; ln$alpha <- if (hq) c(0.2, 1, 0.2, 1) else 1
   p5 <- G(d, A(bx, by)) + ggplot2::geom_hline(yintercept = 0, colour = .KN_DARKGREY, linewidth = 0.5 * f) + ggplot2::geom_vline(xintercept = 0, colour = .KN_DARKGREY, linewidth = 0.5 * f) +
-    ggplot2::geom_errorbar(A(ymin = by - 1.96 * sy, ymax = by + 1.96 * sy), width = 0, colour = .KN_DARKBLUE, alpha = 0.3, linewidth = 0.5 * f) + ggplot2::geom_errorbarh(A(xmin = bx - 1.96 * sx, xmax = bx + 1.96 * sx), height = 0, colour = .KN_DARKBLUE, alpha = 0.3, linewidth = 0.5 * f) +
+    ggplot2::geom_errorbar(A(ymin = by - 1.96 * sy, ymax = by + 1.96 * sy), width = 0, colour = .KN_DARKBLUE, alpha = 0.3, linewidth = 0.5 * f) + ggplot2::geom_errorbar(A(xmin = bx - 1.96 * sx, xmax = bx + 1.96 * sx), width = 0, orientation = "y", colour = .KN_DARKBLUE, alpha = 0.3, linewidth = 0.5 * f) +
     ggplot2::geom_abline(A(intercept = a, slope = b, linetype = name, alpha = I(alpha)), data = ln, colour = .KN_DARKBLUE, linewidth = 0.5 * f) + pts(f, "bx", "by", .KN_PT[["fig5"]]) + zcol(3) + qshape(f, 1) +
     ggplot2::scale_linetype_manual("Method", values = c(IVW = "dashed", IVW.Q = "dashed", MRegger = "solid", MRegger.Q = "solid"), labels = c(IVW = "IVW", IVW.Q = "IVW after Q filtering", MRegger = "MR-Egger", MRegger.Q = "MR-Egger after Q filtering")) +
     ggplot2::guides(linetype = ggplot2::guide_legend(order = 2, nrow = 1, override.aes = list(alpha = if (hq) c(0.2, 1, 0.2, 1) else 1, colour = .KN_DARKBLUE))) +
@@ -1423,7 +1531,7 @@ knigge_figures <- function(k, title) {
   band <- function(i, fill, alpha) ggplot2::annotate("rect", xmin = ln$b[i] - 1.96 * ln$se[i], xmax = ln$b[i] + 1.96 * ln$se[i], ymin = -Inf, ymax = nrow(d), fill = fill, alpha = alpha, colour = NA)
   bands <- if (hq) list(band(3, .KN_GREY, 0.6), band(1, .KN_GREY, 0.4), band(4, .KN_STEEL, 0.6), band(2, .KN_PURPLE, 0.4)) else list(band(3, .KN_PURPLE, 0.6), band(1, .KN_DARKBLUE, 0.4))
   f6 <- G(fo, A(est, label)) + ggplot2::geom_point(A(colour = I(col)), size = .KN_PT[["fig6"]], stroke = 0.5 * f) + ggplot2::geom_vline(xintercept = 0, linetype = 3, linewidth = 0.5 * f) +
-    ggplot2::geom_errorbarh(A(xmin = lo, xmax = hi, colour = I(col)), height = 0.5, alpha = 0.5, linewidth = 0.5 * f) + bands +
+    ggplot2::geom_errorbar(A(xmin = lo, xmax = hi, colour = I(col)), width = 0.5, orientation = "y", alpha = 0.5, linewidth = 0.5 * f) + bands +
     ggplot2::labs(title = title, x = expression(beta[IV]), y = "") + .kn_theme(f, bold = TRUE) + ggplot2::theme(legend.position = "none")
   # Figs 7-8 (mr.funnel.plot): f = 0.348. 95 % limits (1.96 se) dotted and 3.29 se limits twodash; before Q grey, after Q darkblue alpha 0.6;
   # estimate lines darkblue (alpha 0.3 before Q), dashed for IVW and solid for MR-Egger; grey alpha 0.3 shading outside the outer limits within the data range.
@@ -1472,3 +1580,146 @@ mrf_restyle <- function(g, w_mm = 140, ref_mm = 185.2) {
 }
 # Methods forest plot (mr_forest with snp_estimates = FALSE), restyled; call in place of the second mr_forest in extra_figures.
 mrf_methods_plot <- function(mri, alpha = 0.05, methods = c("ivw", "median", "egger"), w_mm = 140) mrf_restyle(MendelianRandomization::mr_forest(mri, alpha = alpha, snp_estimates = FALSE, methods = methods), w_mm)
+
+#' Round 118 (I-66, I-97, I-108): the data-check points of the Limitations, one per finding, with the pairs it concerns named once by
+#' their trait names ("a sex-specific GWAS combined with a sex-combined one (Age at menarche -> Body mass index; ...)").
+.val_points <- function(rv, ctxs = list()) {
+  ds <- as.character(rv$dataset %||% rep("", nrow(rv))); ds[is.na(ds)] <- ""; fd <- sub("[.]$", "", as.character(rv$found))
+  fd <- vapply(seq_along(fd), function(i) if (nzchar(ds[i]) && startsWith(fd[i], paste0(ds[i], " "))) paste0(if (grepl(" -> ", ds[i], fixed = TRUE)) "The pair" else "The dataset", substring(fd[i], nchar(ds[i]) + 1L)) else fd[i], "")   # Round 118 (I-108): the names once, in brackets
+  ds <- vapply(ds, function(d) .val_trait_label(d, ctxs), "")
+  keys <- unique(fd)
+  vapply(keys, function(k) { d <- unique(ds[fd == k & nzchar(ds)]); x <- paste0(tolower(substr(k, 1, 1)), substring(k, 2))
+    if (grepl("^[A-Z]{2,}|^GWAS", k)) x <- k
+    if (length(d) > 1L) x <- sub("^the (pair|dataset) ", "each \\1 ", x)
+    if (length(d)) sprintf("%s (%s)", x, paste(d, collapse = "; ")) else x }, "") |> paste(collapse = "; ")
+}
+.val_trait_label <- function(d, ctxs = list()) {
+  if (!nzchar(d)) return(d)
+  one <- function(x) { x <- trimws(x); tryCatch(.disp_id(paste0("lib:", x), x), error = function(e) disp_name(x)) }
+  sides <- strsplit(d, " -> ", fixed = TRUE)[[1]]
+  paste(vapply(sides, function(sd) paste(vapply(strsplit(sd, " + ", fixed = TRUE)[[1]], one, ""), collapse = " + "), ""), collapse = " -> ")
+}
+
+#' Round 118 (I-68): OpenGWAS data are on the forward strand, but palindromic variants are still aligned with action 2, the TwoSampleMR
+#' default, as published TwoSampleMR analyses do; the sentence says so and where the other action can be compared.
+.og_action2_text <- function() "Although OpenGWAS aligns its datasets to the forward strand of the reference genome, palindromic variants were aligned with harmonisation action 2, the TwoSampleMR default, as in most published analyses of these data; keeping them (action 1) can be compared as a sensitivity analysis."
+
+#' Round 118 (I-74, I-78): every sensitivity set of a primary pair (leave-out sets, ties, allele-frequency flags, harmonisation actions),
+#' with its results and a label that says why it was run.
+.sens_label <- function(x) {
+  k <- x$kind %||% ""; n <- length(unlist(x$remove))
+  if (grepl("^harm[123]$", k)) return(sprintf("Harmonisation action %s", x$action %||% sub("^harm", "", k)))
+  if (identical(k, "ties")) return("Ties: strongest variant kept")
+  if (identical(k, "eaf")) return(sprintf("Without the %d variant%s flagged by the allele-frequency check", n, if (n == 1L) "" else "s"))
+  w <- x$why %||% ""; sprintf("Without %d variant%s%s", n, if (n == 1L) "" else "s", if (nzchar(w)) paste0(" ", w) else "")
+}
+.sens_sets <- function(h, folder) {
+  ss <- Filter(function(x) identical(x$parent, folder) && !is.null(x$folder) && dir.exists(file.path(h$dir, "03_pairs", x$folder)), ui_state_get(h$con, "sens") %||% list())
+  lapply(ss, function(x) { x$pay <- pair_payload(h$dir, x$folder); x$label_text <- .sens_label(x); x })
+}
+.sens_q <- function(pay) {
+  q <- Filter(function(d) identical(d$method, "ivw_mre") && identical(d$name, "cochran_q"), pay$diagnostics %||% list())
+  it <- Filter(function(e) identical(e$method, "egger") && identical(e$estimand, "pleiotropy_intercept"), pay$estimates %||% list())
+  nu <- function(x) suppressWarnings(as.numeric(x %||% NA))
+  list(q = if (length(q)) nu(q[[1]]$value) else NA_real_, df = if (length(q)) nu(q[[1]]$df) else NA_real_, qp = if (length(q)) nu(q[[1]]$p) else NA_real_,
+       ie = if (length(it)) nu(it[[1]]$estimate) else NA_real_, il = if (length(it)) nu(it[[1]]$ci_lower) else NA_real_, iu = if (length(it)) nu(it[[1]]$ci_upper) else NA_real_, ip = if (length(it)) nu(it[[1]]$p) else NA_real_)
+}
+#' One row per method and set; the MR-Egger intercept and Cochran's Q with its df of the set on every row of it (full precision).
+sens_table <- function(ctxs) {
+  rows <- list()
+  for (i in seq_along(ctxs)) for (ss in ctxs[[i]]$sens_all %||% list()) {
+    ce <- Filter(function(e) identical(e$estimand, "causal_effect"), ss$pay$estimates %||% list()); if (!length(ce)) next
+    g <- .sens_q(ss$pay); nu <- function(x) suppressWarnings(as.numeric(x %||% NA))
+    rows[[length(rows) + 1L]] <- data.frame(pair = i, exposure = ctxs[[i]]$p$exName, outcome = ctxs[[i]]$p$outName, set = ss$label_text, folder = ss$folder,
+      variants_left_out = paste(unlist(ss$remove), collapse = ";"), method = vapply(ce, function(e) .method_label(e$method), ""), method_id = vapply(ce, `[[`, "", "method"),
+      estimate = vapply(ce, function(e) nu(e$estimate), 0), se = vapply(ce, function(e) nu(e$se), 0), ci_lower = vapply(ce, function(e) nu(e$ci_lower), 0), ci_upper = vapply(ce, function(e) nu(e$ci_upper), 0),
+      p = vapply(ce, function(e) nu(e$p), 0), instruments = vapply(ce, function(e) nu(e$n_ivs_used), 0),
+      egger_intercept = g$ie, egger_intercept_ci_lower = g$il, egger_intercept_ci_upper = g$iu, egger_intercept_p = g$ip, cochran_q = g$q, cochran_q_df = g$df, cochran_q_p = g$qp, stringsAsFactors = FALSE)
+  }
+  if (length(rows)) do.call(rbind, rows) else NULL
+}
+.sens_summary <- function(ctxs) {
+  st <- sens_table(ctxs); if (is.null(st)) return(NULL)
+  d <- data.frame(Pair = st$pair, Set = st$set, Method = st$method, `Estimate (β or log OR)` = .fnum(st$estimate), `Confidence interval` = sprintf("%s to %s", .fnum(st$ci_lower), .fnum(st$ci_upper)), `P value` = .fp(st$p), Instruments = st$instruments, check.names = FALSE, stringsAsFactors = FALSE)
+  k <- !duplicated(paste(st$pair, st$folder))
+  h <- data.frame(Pair = st$pair[k], Set = st$set[k], `MR-Egger intercept (95% CI)` = ifelse(is.finite(st$egger_intercept[k]), sprintf("%s (%s to %s)", .fnum(st$egger_intercept[k]), .fnum(st$egger_intercept_ci_lower[k]), .fnum(st$egger_intercept_ci_upper[k])), "not run"),
+                  `Intercept P` = ifelse(is.finite(st$egger_intercept_p[k]), .fp(st$egger_intercept_p[k]), ""), `Cochran's Q (df)` = ifelse(is.finite(st$cochran_q[k]), sprintf("%s (%s)", .fnum(st$cochran_q[k]), st$cochran_q_df[k]), ""), `Q P` = ifelse(is.finite(st$cochran_q_p[k]), .fp(st$cochran_q_p[k]), ""), check.names = FALSE, stringsAsFactors = FALSE)
+  list(est = d, het = h)
+}
+sens_blocks <- function(ctxs) {
+  s <- .sens_summary(ctxs); if (is.null(s)) return(list())
+  list(list(type = "h2", text = "Sensitivity analyses"), list(type = "table", data = s$est), list(type = "table", data = s$het),
+       list(type = "note", text = "Each set reruns the primary method set on changed instruments; the reason is in the set's name. Every number is in the supplement workbook (sheet Sensitivity analyses)."))
+}
+sens_html <- function(ctxs, esc) {
+  s <- .sens_summary(ctxs); if (is.null(s)) return("")
+  tb <- function(d) paste0("<table><thead><tr>", paste(sprintf("<th>%s</th>", esc(names(d))), collapse = ""), "</tr></thead><tbody>", paste(vapply(seq_len(nrow(d)), function(i) paste0("<tr>", paste(sprintf("<td>%s</td>", esc(unlist(d[i, ]))), collapse = ""), "</tr>"), ""), collapse = ""), "</tbody></table>")
+  paste0("<h2>Sensitivity analyses</h2>", tb(s$est), tb(s$het), "<p>Each set reruns the primary method set on changed instruments; the reason is in the set's name. Every number is in the supplement workbook (sheet Sensitivity analyses).</p>")
+}
+sens_sentence <- function(cx, ss) {
+  ce <- Filter(function(e) identical(e$estimand, "causal_effect"), ss$pay$estimates %||% list()); g <- .sens_q(ss$pay)
+  iv <- Filter(function(e) identical(e$method, "ivw_mre"), ce); eg <- Filter(function(e) identical(e$method, "egger"), ce)
+  ph <- function(e) .ci_phrase(as.data.frame(e[c("estimate", "ci_lower", "ci_upper", "ci_level", "p")]), e$scale)
+  paste0(sprintf("Sensitivity analysis for %s -> %s, %s (%d methods): ", cx$p$exName, cx$p$outName, tolower(substr(ss$label_text, 1, 1)) |> paste0(substring(ss$label_text, 2)), length(ce)),
+         paste(c(if (length(iv)) paste("IVW", ph(iv[[1]])), if (length(eg)) paste("MR-Egger", ph(eg[[1]])), if (is.finite(g$ip)) sprintf("MR-Egger intercept P %s", .fp(g$ip)), if (is.finite(g$q)) sprintf("Cochran's Q %s on %s df, P %s", .fnum(g$q), g$df, .fp(g$qp))), collapse = "; "), ".")
+}
+
+REFS$yavorska2017 <- list(pmid = "28398548", key = "Yavorska2017", authors = "Yavorska OO, Burgess S.", title = "MendelianRandomization: an R package for performing Mendelian randomization analyses using summarized data", journal = "Int J Epidemiol", year = "2017", vol = "46", pages = "1734-1739", doi = "10.1093/ije/dyx034")   # Round 118 (I-83)
+REFS$spiller2019 <- list(pmid = "", key = "Spiller2019", authors = "Spiller W, Davies NM, Palmer TM.", title = "Software application profile: mrrobust, a tool for performing two-sample summary Mendelian randomization analyses", journal = "Int J Epidemiol", year = "2019", vol = "48", pages = "684-690", doi = "10.1093/ije/dyy195")
+REFS$knigge <- list(pmid = "", key = "Knigge", authors = "Knigge M.", title = "mendelianrandomization: R functions for Mendelian randomization plots (GitHub repository matthijsknigge/mendelianrandomization)", journal = "", year = "n.d.", vol = "", pages = "", doi = "")
+REFS$lederer2006 <- list(pmid = "", key = "Lederer2006", authors = "Lederer W, K\u00fcchenhoff H.", title = "A short introduction to the SIMEX and MCSIMEX", journal = "R News", year = "2006", vol = "6", pages = "26-31", doi = "")
+#' Round 118 (I-83, I-108 point 7): one sentence naming the packages and published layouts behind the extra figures, with their references.
+figure_software_text <- function(keys) {
+  v <- function(p) tryCatch(as.character(utils::packageVersion(p)), error = function(e) "?")
+  bits <- character(); refs <- character()
+  if (any(startsWith(keys, "mr_"))) { bits <- c(bits, sprintf("the plotting functions of the MendelianRandomization package (version %s) [Yavorska 2017]", v("MendelianRandomization"))); refs <- c(refs, "yavorska2017") }
+  if (any(keys %in% c("mode_density", "mregger", "mregger_simex"))) { bits <- c(bits, "the layouts of the mrrobust Stata package (redrawn in R) [Spiller 2019]"); refs <- c(refs, "spiller2019") }
+  if ("mregger_simex" %in% keys) { bits <- c(bits, sprintf("the simex package (version %s) [Lederer 2006]", v("simex"))); refs <- c(refs, "lederer2006") }
+  if (any(startsWith(keys, "knigge_"))) { bits <- c(bits, "the layouts of matthijsknigge/mendelianrandomization (redrawn in R) [Knigge]"); refs <- c(refs, "knigge") }
+  if (any(startsWith(keys, "mvmr_radial"))) { bits <- c(bits, sprintf("the RMVMR package (version %s) [Sanderson 2021]", v("RMVMR"))); refs <- c(refs, "sanderson2021") }
+  list(text = if (length(bits)) sprintf("Supplementary figures were drawn in R with ggplot2 (version %s) using %s.", v("ggplot2"), .and_join(bits)) else "", refs = refs)
+}
+
+#' Round 118 (I-84): the R packages behind a package build: those the adapters of the methods used name, the figure packages and the
+#' app's own dependencies, with the installed version and the GitHub commit when the package was installed from GitHub.
+r_package_list <- function(ctxs) {
+  used <- unique(unlist(lapply(ctxs, function(x) x$methods))); ad <- tryCatch(param_adapters(), error = function(e) list())
+  pk <- unique(c(unlist(lapply(intersect(used, names(ad)), function(m) names(ad[[m]]$packages %||% list()))), "TwoSampleMR", "MendelianRandomization", "ggplot2", "jsonlite", "digest", "simex", "RadialMR", "MRPRESSO", "robustbase"))
+  pk <- sort(pk[vapply(pk, function(p) nzchar(system.file(package = p)), TRUE)])
+  d <- lapply(pk, function(p) { ds <- tryCatch(utils::packageDescription(p), error = function(e) list())
+    data.frame(package = p, version = as.character(ds$Version %||% ""), source = if (!is.null(ds$RemoteType)) as.character(ds$RemoteType) else as.character(ds$Repository %||% "unknown"),
+               repository = if (!is.null(ds$RemoteUsername)) paste0(ds$RemoteUsername, "/", ds$RemoteRepo %||% p) else "", commit = as.character(ds$RemoteSha %||% ""), stringsAsFactors = FALSE) })
+  do.call(rbind, d)
+}
+.csv_raw <- function(d) { tc <- textConnection("x", "w", local = TRUE); utils::write.csv(d, tc, row.names = FALSE); close(tc); .txt(c(x, "")) }
+
+#' Round 118 (I-85): the package README names each file by its path inside the package and says what it is for.
+PKG_FILE_ROLES <- c("report.html" = "the report, for a browser", "report.pdf" = "the report as PDF", "report.docx" = "the report in Word, to edit",
+  "draft_methods_results_limitations.docx" = "draft Methods, Results and Limitations text for the manuscript", "supplement_tables.xlsx" = "supplementary tables: every estimate, diagnostic, setting and instrument",
+  "strobe_mr_checklist.docx" = "the STROBE-MR checklist, filled where the analysis records it", "references.bib" = "references (BibTeX)", "references.ris" = "references (RIS, for EndNote or Zotero)",
+  "reproducibility_capsule.zip" = "every pair folder with its scripts, data and results, to rerun the analysis", "validation_summary.csv" = "the data checks before the run",
+  "R_PACKAGES.csv" = "the R packages used, with versions and commits", "SHA256SUMS.txt" = "the SHA-256 checksum of every other file of the package", "README.txt" = "this file")
+pkg_file_lines <- function(made, pk) {
+  rel <- sub(paste0("^.*", basename(pk), "/"), "", made); top <- rel[!grepl("/", rel)]; sub_ <- rel[grepl("/", rel)]
+  isd <- dir.exists(file.path(pk, top)); dtop <- top[isd]; top <- top[!isd]   # Round 118: a folder added whole is a folder, not a file
+  sub_ <- unique(c(sub_, unlist(lapply(dtop, function(d) file.path(d, list.files(file.path(pk, d), recursive = TRUE))))))
+  ln <- vapply(top, function(x) sprintf("  %s: %s", x, if (x %in% names(PKG_FILE_ROLES)) PKG_FILE_ROLES[[x]] else "file of the package"), "")   # Round 118: [[ ]] of an unknown name is an error
+  dd <- unique(sub("/.*$", "", sub_)); role <- c(figures = "figures of every pair, as PDF, SVG and PNG at the chosen width", scripts_and_tables = "a copy of each pair folder (scripts, data, result tables, replay check)")
+  c(ln, vapply(dd, function(d) sprintf("  %s/ (%d files): %s", d, sum(startsWith(sub_, paste0(d, "/"))), if (d %in% names(role)) role[[d]] else "folder of the package"), ""))
+}
+#' Which pair folder is the primary analysis of which pair, and which are its sensitivity sets (and why).
+pkg_pair_lines <- function(ctxs) {
+  out <- "Pair folders (scripts_and_tables and reproducibility_capsule.zip):"
+  for (i in seq_along(ctxs)) { cx <- ctxs[[i]]
+    out <- c(out, sprintf("  %s: primary analysis of pair %d, %s -> %s", cx$p$folder, i, cx$p$exName, cx$p$outName))
+    for (ss in cx$sens_all %||% list()) out <- c(out, sprintf("  %s: sensitivity analysis of pair %d, %s", ss$folder, i, ss$label_text)) }
+  out <- c(out, "  In each pair folder: 01_data, 02_scripts, 03_console, 04_tables, 05_figures (primary analyses only) and 07_replay_check; number 06 is not used.")
+  if (any(vapply(ctxs, function(cx) !is.null(cx$p$med), TRUE))) out <- c(out, MED_RERUN_LINES)   # Round 118 (I-108)
+  out
+}
+MED_RERUN_LINES <- c("  04_across_pairs/mediation: mediation.R reruns the mediation from the estimate tables of the pairs (it finds the study folder itself,",
+  "  so it runs from its own folder or the study folder) and writes mediation_results.csv; make_figures.R redraws mediation_forest from mediation_forest_data.rds.")
+pkg_checksums <- function(pk) {
+  fs <- sort(setdiff(list.files(pk, recursive = TRUE), "SHA256SUMS.txt"))
+  writeLines(sprintf("%s  %s", vapply(file.path(pk, fs), sha256_file, ""), fs), file.path(pk, "SHA256SUMS.txt"), useBytes = TRUE)
+}

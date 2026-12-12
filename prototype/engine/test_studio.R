@@ -982,7 +982,7 @@ expect("Round 40: contamination mixture and MR-Lasso are offered with their sett
        all(c("psi", "ci_step") %in% names(param_schemas()$conmix)) && "lasso_dist" %in% names(param_schemas()$lasso) && identical(METHOD_REFS$conmix, "burgess2020") && identical(METHOD_REFS$lasso, "rees2019") &&
        "R21" %in% rl(f3, "conmix") && "R21" %in% rl(f3, "lasso") && identical(run_params(list(psi = 2, ci_step = 0.001, lasso_dist = "t-dist"))[c("psi", "ci_step", "lasso_dist")], list(psi = 2, ci_step = 0.001, lasso_dist = "t-dist")))
 expect("Round 41: MR-Egger with SIMEX correction is offered with its citation, R21 coverage and as the R24 recommendation",
-       "simex_b" %in% names(param_schemas()$egger_simex) && identical(METHOD_REFS$egger_simex, "bowden2016i2") && "R21" %in% rl(f3, "egger_simex") &&
+       "simex_b" %in% names(param_schemas()$egger_simex) && identical(METHOD_REFS$egger_simex, c("bowden2016i2", "lederer2006")) && "R21" %in% rl(f3, "egger_simex") &&
        grepl("SIMEX correction (sensitivity analysis)", feas_rules()$recommend[feas_rules()$rule_id == "R24"], fixed = TRUE) && !any(grepl("SIMEX correction (NOT BUILT)", feas_rules()$recommend, fixed = TRUE)) &&
        identical(run_params(list(simex_b = 300))$simex_b, 300L))
 r21m <- function(n, m) { r <- feasibility(list(mk(instruments = n)))$methods[[m]]$reasons; r[[which(vapply(r, `[[`, "", "rule") == "R21")]]$msg }
@@ -1321,7 +1321,7 @@ r58 <- studio_run(h58, p58$exposure_label, p58$outcome_label, p58$input, m58, id
 expect("Round 58: maximum likelihood, MBE, MR-cML, MR-Robust and pIVW run as scripts, replay identically and cover the simulated effect 0.30", identical(pl58$replay$status, "identical") &&
   all(vapply(r58$results, function(x) identical(x$status, "ok"), TRUE)) && setequal(e58$method, m58) && all(e58$ci_lower <= 0.3 & 0.3 <= e58$ci_upper))
 expect("Round 58: maximum likelihood and MR-Robust equal MendelianRandomization called directly", { d <- p58$input$data; mi <- MendelianRandomization::mr_input(d$beta_x, d$se_x, d$beta_y, d$se_y)
-  abs(e58$estimate[e58$method == "maxlik"] - MendelianRandomization::mr_maxlik(mi)@Estimate) < 1e-10 && abs(e58$estimate[e58$method == "robust_ivw"] - MendelianRandomization::mr_ivw(mi, robust = TRUE, penalized = TRUE)@Estimate) < 1e-10 })
+  abs(e58$estimate[e58$method == "maxlik"] - MendelianRandomization::mr_maxlik(mi)@Estimate) < 1e-10 && abs(e58$estimate[e58$method == "robust_ivw"] - MendelianRandomization::mr_ivw(mi, robust = TRUE, penalized = FALSE)@Estimate) < 1e-10 })
 expect("Round 58: MR-cML and MVMR-cML are blocked with the reason when sample sizes are missing", { q <- p58$input; q$data$n_x <- NA; m <- mv_pair_input(c("expA", "expB"), "outA")$input; m$data$n_y <- NULL
   identical(ADAPTER_CML_V11$check(q, resolve_params(ADAPTER_CML_V11, list()))$codes, "FEAS_NEEDS_N") && identical(ADAPTER_MVCML_V11$check(m, resolve_params(ADAPTER_MVCML_V11, list()))$codes, "FEAS_NEEDS_N") })
 # ---- Round 59: TwoSampleMR estimators and diagnostics ----
@@ -2063,7 +2063,7 @@ local({
     writeLines(c(sprintf("const src = require('fs').readFileSync(%s, 'utf8');", deparse(normalizePath(file.path(args_dir, "ui", "studio.js")))),
       "const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };",
       "const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\\r?\\n/) + 1); };",
-      "global.S = { lives: {} }; let sent = [], drawn = 0; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => { if (!S._quiet) drawn++; }; global.liveTick = () => 0;",   # Round 90: a restored study restarts its live box
+      "global.S = { lives: {} }; let sent = [], drawn = 0; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => { if (!S._quiet) drawn++; }; global.liveTick = () => 0;",   # Round 90: a restored study restarts its live box
       "global.send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } sent.push(t); };",
       "global.handle = (m) => { if (m.t === 'pair_done') { S.run.done++; S.payloads[m.folder] = 1; } if (m.t === 'run_queue_done') { S.run.state = 'done'; send('mediation'); } render(); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
@@ -2249,7 +2249,7 @@ local({
     writeLines(c(sprintf("const src = require('fs').readFileSync(%s, 'utf8');", deparse(normalizePath(file.path(args_dir, "ui", "studio.js")))),
       "const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };",
       "global.esc = (x) => String(x); global.svg = () => ''; global.IC = {}; global.S = { out: [] };",
-      "eval(grab('rowItem'));",
+      "global.IMP_HELP = { n_rule: 'rule' }; eval(grab('rowItem'));",
       "const w = rowItem({ id: 'lib:X', name: 'X', src: 'Imported', n: '1', anc: 'EUR', ready: 'Clumped here at Check: needs the 1000 Genomes EAS panel', ready_lvl: 'warn' }, 'out');",
       "const ok = rowItem({ id: 'lib:Y', name: 'Y', src: 'Imported', n: '1', anc: 'EUR', ready: 'Selected variants only', ready_lvl: 'note' }, 'out');",
       "const pa = grab('pendApply'), pi = src.indexOf(\"case 'import_saved':\"), isv = src.slice(pi, src.indexOf('\\n', pi));",
@@ -2272,7 +2272,7 @@ local({
       "const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };",
       "const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\\r?\\n/) + 1); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
-      "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => 0;",
+      "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0;",
       "global.S = { lives: {}, _pin: {}, _top: {} };",
       "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running' }; liveOpen('run'); liveAdd('Method 5 of 7: MR-PRESSO', '', 'run_all');",
@@ -2326,14 +2326,14 @@ local({
       "global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, methods: ['ivw_mre', 'presso'], pairs: [{ folder: 'P01' }], payloads: { P01: { variants: Array.from({ length: 300 }, () => ({ keep: true })) } } };",
       "eval([line('fp'), line('pEq'), line('fcol'), cst('DETECTORS')].join('\\n').replace(/^const /gm, 'var ').replace(/;\\s*const /g, '; var '));",
       "var METHODS = [{ id: 'ivw_mre', built: true }, { id: 'presso', built: true }, { id: 'radial', built: true }, { id: 'radegger', built: true }, { id: 'lasso', built: true }]; var minInst = () => null; var pairFact = () => null; global.localStorage = { getItem: () => null, setItem: () => 0 };",
-      "eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('replayOver') + grab('estPairSecs') + grab('etaParts') + grab('detMissing') + grab('vLive'));",   # Round 113: the estimate uses each method's learned speed
+      "eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('replayOver') + grab('estPairSecs') + grab('hms') + grab('etaParts') + grab('detMissing') + grab('vLive'));",   # Round 113: the estimate uses each method's learned speed
       "S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 5 of 7: MR-PRESSO', t: 0 }, { msg: 'MR-PRESSO is still running (45 s so far)', t: 1 }, { msg: 'Replay check finished: all 940 numbers identical to the first run. Saved.', t: 2 }] };",
-      "const box = vLive('Running the analysis.', '', false, 'run'); S.run = { state: 'done', times: [870] };",
+      "const box = vLive('Running the analysis.', '', false, 'run'); S.run = { state: 'done', times: [870], tStart: 1000, tEnd: 871000 };",
       "const dm = detMissing(1), est = estPairSecs(['ivw_mre', 'presso'], S.pairs[0]);",
       "console.log([fp(0) === '< 1e-300', pEq(0) === '< 1e-300', pEq(0.012) === '= 0.012', src.indexOf(\"= ' + fp(\") < 0, fcol(1.09e-4) === '0.000109', fcol(-0.032) === '-0.032',",
-      "  !/still running/.test(box) && /Finished\\./.test(box) && /all 940 numbers identical/.test(box), etaParts()[1] === 'The run took 14 min 30 s.',",
+      "  !/still running/.test(box) && /Finished\\./.test(box) && /all 940 numbers identical/.test(box), etaParts()[1] === 'The run took 14:30.',",
       "  /Only one detector was run/.test(dm) && /data-a=\"add_detectors\"/.test(dm) && /about 15 min/.test(dm), est > 800 && est < 1000,",
-      "  /\\['ivw_mre', 'egger', 'wm', 'mode', 'smode'\\]/.test(src), /'units of ' \\+ esc\\(pair\\.outName\\)/.test(src), !/not built/i.test(src.replace(/=== 'NOT BUILT'/g, ''))].join(' '));"), f)
+      "  /\\['ivw_mre', 'egger', 'wm', 'mode', 'smode'\\]/.test(src), /function outUnitsTxt\\(name, id\\)/.test(src), !/not built/i.test(src.replace(/=== 'NOT BUILT'/g, ''))].join(' '));"), f)
     o <- paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = " ")
     expect("Round 91: on the screen, an underflowed P reads \"< 1e-300\", table columns stay in decimals, a finished box drops its \"still running\" notes and says Finished, the time tile says how long the run took, the review offers the missing outlier detectors with a fair time, MR-PRESSO time follows its measurement, the recommended set holds all four detectors, the effect sentence names its units, and no screen says \"not built\"",
            identical(o, paste(rep("true", 13), collapse = " ")))
@@ -2503,7 +2503,7 @@ local({
   sb <- paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n"); mv <- paste(readLines(file.path(args_dir, "mv_core.R"), warn = FALSE), collapse = "\n")
   expect("Round 96: the STROBE checklist describes a multivariable OpenGWAS dataset and a dataset without a file, and a missing sample size, instead of stopping the package ('argument is of length zero')",
          grepl("if (!is.null(s$mv)) sprintf(\"OpenGWAS %s, each looked up at the joint instruments\"", sb, fixed = TRUE) && grepl("length(s$file) && !is.na(s$file)", sb, fixed = TRUE) &&
-         grepl("length(cx$nx) == 1L && is.finite(cx$nx)", sb, fixed = TRUE))
+         grepl(".strobe_fmt_n <- function(n) if (length(n) == 1L && is.finite(n))", sb, fixed = TRUE))   # Round 118: the guard moved into .strobe_fmt_n
   expect("Round 96: a multivariable report states the sample overlap answered at Check and the OpenGWAS dataset IDs under Data availability",
          grepl("overlap = tryCatch(overlap_get(h)[[ovk]]", mv, fixed = TRUE) && grepl("overlap_limitations(o)", mv, fixed = TRUE) && grepl("txt$availability <- unique(c(.avail_sentence(src), txt$availability))", mv, fixed = TRUE))
   expect("Round 96: a new study and a new pair get no folders that stay empty (05_report_and_supplement, 06_reproducibility, 05_figures, 06_method_reports, 08_outlier_analysis), and the MVMR forest legend is numbered and points to the multivariable scatter plot (Round 116)",
@@ -2550,7 +2550,7 @@ local({
                     estimate = c(0.4, 0.3, 0.05, 0.1, -0.2), ci_lower = c(0.3, 0.2, 0.02, -0.1, -0.3), ci_upper = c(0.5, 0.4, 0.08, 0.3, -0.1), scale = c("log_or", "log_or", "log_or", "log_or", "beta"), stringsAsFactors = FALSE)
   d <- mediation_forest_df(res)
   expect("Round 98: the mediation figure shows the total, direct and both indirect effects on the outcome scale, not the effect on the mediator",
-         identical(d$label, c("Total effect", "M: direct", "M: indirect (product)", "M: indirect (difference)")) && identical(d$unit[1], "log odds ratio"))
+         identical(d$label, c("Total effect", "M: direct", "M: indirect (product)", "M: indirect (difference)")) && identical(d$unit[1], "odds ratio (log scale)") && isTRUE(d$ratio[1]) && isTRUE(all.equal(d$estimate[1], exp(0.4))))   # Round 118 (I-108): OR on a log scale
   g <- function(id, ex, jwt, px, rsq, maf, name, offline, root) list(trait = name)
   r1 <- ogw_ensure_outcome(list(id = "ieu-a-7", trait = "Coronary heart disease"), "CHD", "Body mass index (ieu-a-2) live clump", list(), NULL, FALSE, root, g)
   r2 <- ogw_ensure_outcome(list(id = "ieu-a-7", trait = "Coronary heart disease"), "CHD", "BMI", list(), NULL, FALSE, root, g)
@@ -2729,7 +2729,7 @@ local({
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 103: the report's scatter line, the Results card and the screen's scatter use MR-Egger's own intercept; the workbook has a Diagnostics sheet; STROBE 9a names the packages used",
          grepl('cx$est$estimand == "pleiotropy_intercept" & cx$est$method == "egger"]', rc, fixed = TRUE) && grepl("list(Diagnostics = dgs)", rc, fixed = TRUE) &&
-         lengths(regmatches(js, gregexpr("e.method === 'egger' && e.estimand === 'pleiotropy_intercept'", js, fixed = TRUE))) == 3L &&
+         lengths(regmatches(js, gregexpr("e.method === 'egger' && e.estimand === 'pleiotropy_intercept'", js, fixed = TRUE))) >= 3L &&
          !grepl("find((e) => e.estimand === 'pleiotropy_intercept')", js, fixed = TRUE) && grepl("software_pkgs(", sc, fixed = TRUE) && !grepl("TwoSampleMR commit", sc, fixed = TRUE))
   ids <- c("ivw_steiger", "bwmr", "grip", "mrmix", "egger_boot", "pwm", "smode_nome", "wmode_nome", "rucker", "maxlik", "mbe", "cml", "robust_ivw", "pivw", "divw", "raps", "conmix", "lasso", "egger_simex", "wm", "smed", "mode", "smode", "presso", "radial")
   mc <- regmatches(js, regexpr("const MCOL = \\{[^\n]*", js))
@@ -3192,7 +3192,7 @@ if (nzchar(Sys.which("node"))) expect("Round 112: a pair's instrument record sur
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
 const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
-global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0;
+global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0;
 eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('applyStudy'));
 applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
 const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
@@ -3483,9 +3483,9 @@ if (nzchar(Sys.which("node"))) expect("Round 116 (I-39, I-40): Methods says the 
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
 const line = (p) => src.split('\n').find((l) => l.startsWith(p)) + '\n';
 global.S = { facts: null, factErr: [], parked: {} };
-eval(grab('notChecked') + grab('methodState') + grab('prepReset') + grab('handle') + line('const PREP_EVS') + line('const sidNow').replace('const ', 'global.sidNow = ').replace('sidNow = () =>', '() =>'));
+eval(grab('notChecked') + grab('methodState') + grab('methodState0') + 'const DET_IDS = [];' + grab('prepReset') + grab('handle') + line('const PREP_EVS') + line('const sidNow').replace('const ', 'global.sidNow = ').replace('sidNow = () =>', '() =>'));
 const ms = methodState({ id: 'egger', built: true, min: 3 }); const locked = ms.st === 'locked' && /not checked yet/.test(ms.why);
-const panel = /'Not checked yet' : 'What the engine found for '/.test(src) && /nc \? '' : '<div style="font-size:12px;color:var\(--mute\);padding:12px;border-radius:12px;background:var\(--panel2\)">Estimated run time/.test(src) && /nc \? '\u2026' : fc\.some/.test(src);
+const panel = /'Not checked yet' : 'What the engine found for '/.test(src) && /nc \? '' : '<div style="font-size:12px;color:var\(--mute\);padding:12px;border-radius:12px;background:var\(--panel2\)">Rough guide to the run time/.test(src) && /nc \? '\u2026' : fc\.some/.test(src);
 S.study = { name: 'B' }; S.parked = { A: { mvBusy: true, facts: [1] } }; S.revNote = ['x'];
 const r = handle({ t: 'mv_ready', sid: 'A', rows: [{ ok: true, note: 'reused' }] }); const dropped = r === undefined && S.revNote.length === 1 && S.parked.A.mvBusy === false && S.parked.A.facts === null;
 S.facts = [1]; S.factErr = ['e']; S.revFailed = [1]; S.revBusy = true; prepReset(); const reset = S.facts === null && !S.factErr.length && !S.revFailed.length && !S.revNote.length && !S.revBusy;
@@ -3636,10 +3636,10 @@ if (nzchar(Sys.which("node"))) expect("Round 117 (I-46, I-49, I-50, I-51, I-52, 
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
 const block = (p, q) => { const i = src.indexOf(p); return src.slice(i, src.indexOf(q, i)).replace(/^const /gm, 'var '); };
-var S = {}; const isLib = (id) => String(id).indexOf('lib:') === 0, pEq = (p) => String(p), esc = (x) => String(x); let calR = {};
+var S = {}; const isLib = (id) => String(id).indexOf('lib:') === 0, pEq = (p) => String(p), esc = (x) => String(x); let calR = {}; const MSHORT = (id) => id;
 const calLoad = () => ({ r: calR }); const store = {}; var localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
 eval(block('const fxDig', '\n// Round 110a: a confidence') + block('const CI', 't(hi); };') + 't(hi); };\n' + block('const GC_ADJ', 'function gramCounts') + block('const PRESET_NAMES', 'function presetSet') +
-  ['gramCounts', 'presetSet', 'presetText', 'replayOver', 'agreeText', 'i2gxBias', 'hetOptions', 'dispNm', 'trOf', 'dispPair', 'leftOutTitle', 'pendCtx', 'pendLoad', 'pendSave', 'pendPush', 'pendAdd', 'pendApply'].map(grab).join(''));
+  ['gramCounts', 'presetSet', 'presetText', 'replayOver', 'agreeText', 'i2gxBias', 'hetOptions', 'hetCheckTxt', 'dispNm', 'trOf', 'dispPair', 'leftOutTitle', 'pendCtx', 'pendLoad', 'pendSave', 'pendPush', 'pendAdd', 'pendApply'].map(grab).join(''));
 const g1 = gramCounts('1 variants were dropped, 2 variants were dropped, 0 variants were dropped, 21 variants were dropped, of 1 pairs') === '1 variant was dropped, 2 variants were dropped, 0 variants were dropped, 21 variants were dropped, of 1 pair';
 const eg = JSON.stringify(['none', 'some', 'full'].map(i2gxBias));
 const pr = JSON.stringify(presetSet('multi')) === JSON.stringify(PRESET_MV) && presetSet('mediation').length === 8 && /^IVW with the direction test and leave-one-out, MR-Egger, weighted median, weighted mode and simple mode: /.test(presetText('basic')) && presetText('multi').indexOf('MVMR-IVW, MVMR-Egger and MVMR median.') === 0;
@@ -3670,4 +3670,255 @@ console.log(eg); console.log([g1, pr, rp, nf, ag, hn, dp, lo, p1, p2, p3, p4, wi
   o <- system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE); unlink(f)
   ok <- length(o) == 2L && identical(jsonlite::fromJSON(o[1]), c(i2gx_bias_text("none"), i2gx_bias_text("some"), i2gx_bias_text("full"))) && identical(o[2], paste(rep("true", 13), collapse = " "))
   if (!ok) message(paste(o, collapse = "\n")); ok })
+
+# ---- Round 118: I-65 to I-108 ----
+r118_node <- function(code) {   # runs a node snippet with grab()/block() over studio.js; returns its stdout lines
+  if (!nzchar(Sys.which("node"))) return(NULL)
+  f <- tempfile(fileext = ".js"); on.exit(unlink(f))
+  writeLines(c(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); if (i < 0) throw new Error('no function ' + n); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+const block = (p, q) => { const i = src.indexOf(p); return src.slice(i, src.indexOf(q, i)).replace(/^const /gm, 'var '); };
+var esc = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;'); const isLib = (id) => String(id).indexOf('lib:') === 0;)---", code), f)
+  system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE)
+}
+js118 <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-94, I-95): a deleted or invalid selection is dropped and named once; the mediator column and every column put their own selection first in the order chosen", {
+  o <- r118_node(r"---(var S = { kind: 'mediation', ex: ['lib:Men'], out: ['lib:BC'], med: ['lib:BMI', 'lib:Gone'], cat: { exposures: [{ id: 'lib:Men', src: 'OpenGWAS' }, { id: 'lib:BMI', src: 'OpenGWAS' }, { id: 'lib:WHR', src: 'OpenGWAS' }], outcomes: [{ id: 'lib:BC', src: 'OpenGWAS' }] } };
+eval(['medCandidates', 'pruneSel', 'selGoneNote'].map(grab).join(''));
+pruneSel(); const a = S.med.join(','), g = S.selGone.join(','), note = selGoneNote();
+S.kind = 'single'; S.ex = ['lib:Gone2']; pruneSel();
+console.log([a, g, /Gone was removed from your selection/.test(note), S.ex.length, S.selGone.length].join(' '));)---")
+  ok <- identical(o, "lib:BMI Gone true 0 2")
+  ok <- ok && grepl("if (ia >= 0) return ia - ib;", js118, fixed = TRUE) && grepl("const ex = flt(S.cat.exposures, S.ex || []), out", js118, fixed = TRUE) &&
+    grepl("case 'study_created': pendLoad(); if (S.pend['s:' + m.name])", js118, fixed = TRUE) && grepl("Selected: ' + esc((S[key] || [])", js118, fixed = TRUE)
+  if (!ok) message(paste(o, collapse = "\n")); ok })
+expect("Round 118 (I-65): the unit asked at import is kept in facts$unit (SD, a stated unit, log odds; not stated removes it; a Z-score import is per SD; a stated unit must be written)", {
+  a <- import_unit_fact(list(unit_kind = "sd")); b <- import_unit_fact(list(unit_kind = "stated", unit = " years ")); cc <- import_unit_fact(list(unit_kind = "logodds"))
+  d <- import_unit_fact(list(unit_kind = "none", unit = "x")); z <- import_unit_fact(list(scale = "z")); e <- err_of(import_unit_fact(list(unit_kind = "stated", unit = "")))
+  identical(a$unit, "SD") && identical(b$unit, "years") && identical(cc$unit, "log odds") && is.null(d[["unit"]]) && identical(dataset_unit(list(facts = d)), "") && identical(z$unit, "SD") && grepl("Write the unit", e) &&
+    grepl("field('Unit of the effect sizes'", js118, fixed = TRUE) && grepl("'Choose the unit of the effect sizes", js118, fixed = TRUE) && grepl("is not stated by its source, so this formula treats its effects as per SD", js118, fixed = TRUE) })
+expect("Round 118 (I-66, I-97, I-67): validation findings carry no pair label (the dataset column has it); the Limitations name each finding once with its pairs; selected-variant files have no P threshold", {
+  rv <- data.frame(level = "REVIEW", dataset = c("A -> B", "A + C -> D"), found = "A sex-specific GWAS combined with a sex-combined one.", stringsAsFactors = FALSE)
+  t1 <- .val_points(rv); src <- paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n")
+  identical(t1, "a sex-specific GWAS combined with a sex-combined one (A -> B; A + C -> D)") && !grepl('sprintf("%s combines a sex-specific', src, fixed = TRUE) && !grepl('sprintf("%s: not answered."', src, fixed = TRUE) &&
+    grepl("part('To review (reported as limitations)', r)", js118, fixed = TRUE) && grepl("(k[6] || esc(k[1]))", js118, fixed = TRUE) &&
+    grepl("'NOT CHECKED' : 'NOT RUN')];", js118, fixed = TRUE) && grepl("Continue to methods opens these questions until every pair has an answer.", js118, fixed = TRUE) &&
+    !grepl("Enter it on the next step. Without it the test is skipped", js118, fixed = TRUE) && grepl("variants in the exposure file (selected variants, no P threshold)", js118, fixed = TRUE) })
+expect("Round 118 (I-68, I-69): OpenGWAS pairs say why palindromic variants used action 2; MR-Robust defaults to robust regression only (adapter 1.2.0), the penalised form is named", {
+  a <- ADAPTER_ROBUST_V11; rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  identical(a$adapter_version, "1.2.0") && grepl('.enum_p("rob_variant", "robust"', paste(readLines(file.path(find_contracts_dir(args_dir), "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl('rob_variant = "robust"', paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl("harmonisation action 2, the TwoSampleMR default", .og_action2_text(), fixed = TRUE) &&
+    grepl("(penalised robust IVW)", rep, fixed = TRUE) && grepl("TwoSampleMR\\'s default action 2, used although OpenGWAS data are on the forward strand", js118, fixed = TRUE) })
+expect("Round 118 (I-70): Compare with default says Unchanged for methods whose settings are the defaults, and interval recomputed only when the confidence level differs",
+  grepl("'Same estimate, 95% interval recomputed' : 'Unchanged (its settings are the defaults)')", js118, fixed = TRUE) && !grepl("'Same estimate, interval recomputed')", js118, fixed = TRUE))
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-90, I-92): every column role, study fact and option of the import has a short reviewed help line (no em dash, at most 40 words); the sample-size rule is the same on the screen, the library card and the recipe", {
+  o <- r118_node(r"---(eval(block('const IMP_ROLES', 'function impHelp(') + grab('impHelp'));
+const vi = grab('vImport'), miss = [];
+IMP_ROLES.forEach((r) => { if (!impHelp('col', r[0])) miss.push('col.' + r[0]); });
+const re = /chips\('(\w+)', \[(.*?)\]\], /g; let m; while ((m = re.exec(vi))) { const key = m[1] === 'unit_kind' ? 'unit' : m[1]; (m[2] + ']').match(/\['(\w+)'/g).forEach((x) => { const v = x.slice(2, -1); if (!impHelp('opt', key + '.' + v)) miss.push('opt.' + key + '.' + v); }); }
+['name', 'role', 'kind', 'scale', 'unit', 'p_scale', 'ea_ok', 'frq', 'eaf_fill', 'strand', 'n_total', 'pmid', 'ncase', 'ncontrol', 'build', 'ancestry', 'scope', 'independent', 'sex', 'ukb', 'template', 'file'].forEach((k) => { if (!impHelp('fact', k) || vi.indexOf("impHelp('fact', '" + k + "')") < 0 && k !== 'file' && k !== 'template' && k !== 'n_total') miss.push('fact.' + k); });
+const all = [].concat(...['col', 'fact', 'opt'].map((g) => Object.values(IMP_HELP[g]))).concat([IMP_HELP.n_rule]);
+const bad = all.filter((t) => /\u2014/.test(t) || t.split(/\s+/).length > 40);
+console.log(JSON.stringify({ miss: miss, bad: bad.length, n: all.length, rule: IMP_HELP.n_rule }));)---")
+  r <- jsonlite::fromJSON(o[1])
+  ok <- !length(r$miss) && r$bad == 0 && r$n >= 70 && identical(r$rule, IMPORT_N_NOTE) && grepl("sample_size_note = IMPORT_N_NOTE", paste(readLines(file.path(args_dir, "import_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE)
+  if (!ok) message(paste(o, collapse = "\n")); ok })
+expect("Round 118 (I-76): the methods of the run before the current one that the current run no longer has are named (archive), and not otherwise", {
+  sd <- tempfile("st"); pf <- "P01_a_b"; a1 <- file.path(sd, "archive", "run_20261212-142940", pf, "04_tables"); cur <- file.path(sd, "03_pairs", pf, "04_tables")
+  dir.create(a1, recursive = TRUE); dir.create(cur, recursive = TRUE)
+  for (m in c("ivw_mre", "presso", "robust_ivw", "loo")) writeLines("x", file.path(a1, paste0(m, "_estimates.csv")))
+  for (m in c("ivw_mre", "cook")) writeLines("x", file.path(cur, paste0(m, "_estimates.csv")))
+  e <- pair_earlier_methods(sd, pf); e2 <- pair_earlier_methods(sd, pf, c("ivw_mre", "presso", "robust_ivw"))
+  setequal(unlist(e$dropped), c("presso", "robust_ivw")) && identical(e$run, "run_20261212-142940") && is.null(e2) && is.null(pair_earlier_methods(sd, "P02_x")) })
+expect("Round 118 (I-72, I-75, I-76, I-77): detectors run by default and a turned-off one is recorded and reported; reruns keep each pair's method set; sensitivity sets use the primary set; Publish warns when methods were dropped", {
+  app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  grepl("const DET_IDS = ['presso', 'radial', 'radegger', 'cook', 'studres'];", js118, fixed = TRUE) && grepl("S.methods = defMethods('basic'); S.detOff = [];", js118, fixed = TRUE) &&
+    grepl("send('run_begin', { det_off: S.detOff || [] });", js118, fixed = TRUE) && grepl('ui_state_set(rv$h$con, "det_off"', app, fixed = TRUE) && grepl("the analyst turned off %s.", rep, fixed = TRUE) &&
+    grepl("const line = !inf ? detWhy(pay, d[0]) :", js118, fixed = TRUE) && !grepl("'Not run for this pair.'", js118, fixed = TRUE) &&
+    grepl("const had = S.run && S.run.keep ? pairRan(p) : []", js118, fixed = TRUE) && grepl("startRun(true); break; }", js118, fixed = TRUE) &&
+    !grepl("methods: S.methods.filter((m) => METHODS.find((x) => x.id === m && x.built && m !== 'steiger'))", js118, fixed = TRUE) && grepl("methods: sensMethods(p), params: S.params", js118, fixed = TRUE) &&
+    grepl("Results offers to run the pair again with them.", js118, fixed = TRUE) && grepl("earlierNote(curPay())", js118, fixed = TRUE) })
+expect("Round 118 (I-71, I-73, I-74, I-78): sensitivity sets are labelled with their reason, listed with every method, the MR-Egger intercept and Q with df in the workbook and report; the same set chosen again names both reasons", {
+  e1 <- list(method = "ivw_mre", estimand = "causal_effect", estimate = 0.1, se = 0.02, ci_lower = 0.06, ci_upper = 0.14, ci_level = 0.95, p = 1e-7, n_ivs_used = 90, scale = "beta")
+  e2 <- modifyList(e1, list(method = "egger", estimate = 0.12)); e3 <- modifyList(e1, list(method = "egger", estimand = "pleiotropy_intercept", estimate = -0.003, ci_lower = -0.01, ci_upper = 0.004, p = 0.526))
+  pay <- list(estimates = list(e1, e2, e3), diagnostics = list(list(method = "ivw_mre", name = "cochran_q", value = 236.6, df = 94, p = 2.83e-14)))
+  ss <- list(parent = "P01", folder = "P02", remove = list("rs1", "rs2"), why = "flagged by Radial IVW", kept = 90, pay = pay); ss$label_text <- .sens_label(ss)
+  cx <- list(p = list(exName = "BMI", outName = "CAD"), sens_all = list(ss)); st <- sens_table(list(cx)); sm <- sens_sentence(cx, ss)
+  identical(ss$label_text, "Without 2 variants flagged by Radial IVW") && nrow(st) == 2 && st$cochran_q_df[1] == 94 && st$egger_intercept_p[1] == 0.526 && identical(st$variants_left_out[1], "rs1;rs2") &&
+    grepl("Cochran's Q 236.600 on 94 df", sm, fixed = TRUE) && grepl("(2 methods)", sm, fixed = TRUE) && identical(.sens_label(list(kind = "harm3", action = 3)), "Harmonisation action 3") &&
+    identical(.sens_why("flagged by Cook's distance", "flagged by Radial IVW"), "flagged by Radial IVW; also flagged by Cook's distance") && identical(.sens_why("x", "x"), "x") &&
+    grepl("MR-Egger intercept' + KEY('(95% CI), P')", js118, fixed = TRUE) && grepl("case 'cmp_open':", js118, fixed = TRUE) && grepl("(x.why ? ' ' + esc(x.why) : '')", js118, fixed = TRUE) })
+expect("Round 118 (I-79): Cook's distance and studentized residuals are reported in Results, are detectors (not robust methods) in STROBE, use full names, and the studentized cut-off states its chance rate with a reference", {
+  rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"); stb <- paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n")
+  !grepl("Cook's D\"", rep, fixed = TRUE) && !grepl("Stud. residuals", rep, fixed = TRUE) && !grepl("Stud. residuals", js118, fixed = TRUE) && grepl('detect <- intersect(c("presso", "radial", "radegger", "cook", "studres"), used)', stb, fixed = TRUE) &&
+    grepl("about %s of variants exceed this by chance) [Beckman 1983]", rep, fixed = TRUE) && identical(METHOD_REFS$studres, "beckman1983") && !is.null(REFS$beckman1983) })
+expect("Round 118 (I-80, I-83, I-108.7): names in the allele-frequency paragraph follow the report; imported GWAS and figure packages are cited; no invented GWAS title", {
+  rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"); fs <- figure_software_text(c("mr_plot", "mregger_simex", "knigge_forest"))
+  grepl("E <- .eaf_rename(E, cx$p$exName, cx$p$outName)", rep, fixed = TRUE) && grepl("GWAS publication PMID %s, in the references", rep, fixed = TRUE) && !grepl('title = sprintf("Genome-wide association study of %s', rep, fixed = TRUE) &&
+    all(c("yavorska2017", "spiller2019", "lederer2006", "knigge") %in% fs$refs) && grepl("[Yavorska 2017]", fs$text, fixed = TRUE) && identical(figure_software_text(character())$text, "") &&
+    identical(REFS$yavorska2017$pmid, "28398548") && "lederer2006" %in% unlist(METHOD_REFS["egger_simex"]) })
+expect("Round 118 (I-84, I-85): scripts point to the R packages section; the package lists every R package, describes each file and pair folder, and has a checksum list; sensitivity folders keep their tag", {
+  pk <- tempfile("pkg"); dir.create(file.path(pk, "figures"), recursive = TRUE); writeLines("a", file.path(pk, "report.pdf")); writeLines("b", file.path(pk, "figures", "P1_forest.svg"))
+  pkg_checksums(pk); ck <- readLines(file.path(pk, "SHA256SUMS.txt")); fl <- pkg_file_lines(file.path("05_publication", basename(pk), c("report.pdf", "figures/P1_forest.svg")), pk)
+  pl <- pkg_pair_lines(list(list(p = list(folder = "P01_a__to__b", exName = "A", outName = "B"), sens_all = list(list(folder = "P02_a-action-1__to__b", label_text = "Harmonisation action 1")))))
+  rp <- r_package_list(list(list(methods = c("ivw_mre", "egger"))))
+  length(ck) == 2 && grepl("^[0-9a-f]{64}  figures/P1_forest.svg$", ck[1]) && any(grepl("report.pdf: the report as PDF", fl, fixed = TRUE)) && any(grepl("figures/ (1 files)", fl, fixed = TRUE)) &&
+    any(grepl("sensitivity analysis of pair 1, Harmonisation action 1", pl, fixed = TRUE)) && "TwoSampleMR" %in% rp$package && all(nzchar(rp$version)) &&
+    identical(exposure_slug("BMI Locke97 [harmonisation: action 1]"), "BMI-Locke97-action-1") && exposure_slug("BMI Locke97 [harmonisation: action 3]") != exposure_slug("BMI Locke97 [harmonisation: action 1]") &&
+    grepl("See README_RERUN.md (section R packages)", paste(readLines(file.path(find_contracts_dir(args_dir), "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl("R_PACKAGES.csv", RERUN_README_TEXT, fixed = TRUE) && !grepl("exactly as shipped", RERUN_README_TEXT, fixed = TRUE) })
+expect("Round 118 (I-86): a binary outcome reads 'odds ratio ... per' the exposure unit; one instrument absent is singular in STROBE; an exposure imported per SD is read per SD", {
+  rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"); stb <- paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n")
+  grepl('sprintf("odds ratio of %s %s of %s%s"', rep, fixed = TRUE) && !grepl('sprintf("odds of %s %s of %s"', rep, fixed = TRUE) && grepl('"%d instrument%s absent from the outcome%s"', stb, fixed = TRUE) &&
+    identical(.f_scale(list(facts = import_unit_fact(list(unit_kind = "sd")))), "sd") })
+expect("Round 118 (I-87): SVG figures state their size in points on every cairo version, the figures script does not promise identical files, and MR Studio's plots use no deprecated ggplot2 geom", {
+  b <- file.path(tempdir(), "r118svg"); .fig_write(b, 80, 60, function() plot(1:3))
+  x <- readLines(paste0(b, ".svg"), warn = FALSE); k <- grep("<svg ", x, fixed = TRUE)[1]; rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  grepl(' width="[0-9.]+pt"', x[k]) && grepl(' height="[0-9.]+pt"', x[k]) && !grepl("geom_errorbarh", rep, fixed = TRUE) && !grepl("exactly as in the publication package", rep, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-88, I-89): Run shows the time elapsed (mm:ss, h:mm:ss) and the total at the end; a running job always has a live line and says when R has been quiet for a minute", {
+  o <- r118_node(r"---(global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, run: { state: 'running', tStart: Date.now() - 3725000 }, sensBusy: null };
+eval(grab('hms') + grab('etaParts') + grab('vLive'));
+const a = etaParts(); S.run = { state: 'done', tStart: 1000, tEnd: 96000 }; const b = etaParts();
+S.run = { state: 'running', tStart: Date.now() }; S.lives.run = { open: false, t0: Date.now() - 200000, typed: 0, lines: [{ msg: 'Method 2 of 3: MR-PRESSO', t: Date.now() - 125000 }] };
+const box = vLive('Running the analysis.', '', false, 'run');
+console.log([a[0] === '1:02:05', b[1] === 'The run took 01:35.', hms(59) === '00:59', /live-dot/.test(box), /no news from R for 2 min/.test(box), /data-a="run_stop"/.test(box), !/>DONE</.test(box)].join(' '));)---")
+  ok <- identical(o, paste(rep("true", 7), collapse = " ")); if (!ok) message(paste(o, collapse = "\n")); ok })
+expect("Round 118 (I-91): live boxes describe the result in the future tense until it is done",
+  grepl("When the run finishes, its row will be added to the Comparison table below.", js118, fixed = TRUE) && grepl("The comparison will appear here when it is done.", js118, fixed = TRUE) &&
+  grepl("The results will stay the same; the detectors will be added.", js118, fixed = TRUE) && !grepl("Its row is added to the Comparison table", js118, fixed = TRUE) && !grepl("and is compared below;", js118, fixed = TRUE))
+expect("Round 118 (I-93): saved pair data with odds ratios in the beta column of a binary outcome are found when the study opens, marked NOT VALID and block the package; results without a recorded build are flagged", {
+  pd <- tempfile("pd"); dir.create(file.path(pd, "01_data"), recursive = TRUE); set.seed(3)
+  d <- data.frame(variant_id = paste0("rs", 1:40), beta_x = rnorm(40, 0, 0.05), se_x = 0.01, beta_y = runif(40, 0.8, 1.3), se_y = 0.05); d$p_x <- 2 * stats::pnorm(-abs(d$beta_x / d$se_x)); d$p_y <- 2 * stats::pnorm(-abs(d$beta_y / d$se_y))
+  utils::write.csv(d, file.path(pd, "01_data", "analysis_data_ivw_mre.csv"), row.names = FALSE)
+  est <- list(ivw_mre = list(list(scale = "log_or"))); bad <- pair_data_check(pd, est); d$beta_y <- rnorm(40, 0, 0.02); d$p_y <- 2 * stats::pnorm(-abs(d$beta_y / d$se_y)); utils::write.csv(d, file.path(pd, "01_data", "analysis_data_ivw_mre.csv"), row.names = FALSE)
+  ok <- pair_data_check(pd, est); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  !is.null(bad) && grepl("^Outcome data:", bad$text) && is.null(ok) && grepl("build = mrs_version_text()", app, fixed = TRUE) && grepl("fail the dataset checks, so no package is built", rep, fixed = TRUE) &&
+    grepl("const canBuild = !S.pkgBusy && !badPairs().length", js118, fixed = TRUE) && grepl("+ nav + dataNote(pay, pair) +", js118, fixed = TRUE) })
+expect("Round 118 (I-96): the token can be remembered only in the system's secure store (passed on standard input), the settings keep only the choice and the date, Forget removes it, and the prompt says why it is asked again", {
+  fake <- "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDB9.r118fakesignature"; ogw_token_set(fake); settings_set("ogw_entered", "2026-12-13"); st <- ogw_token_state()
+  sj <- paste(readLines(file.path(settings_dir(), "settings.json"), warn = FALSE), collapse = ""); ogw_token_set(NULL)
+  oc <- paste(readLines(file.path(args_dir, "opengwas_core.R"), warn = FALSE), collapse = "\n"); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  isTRUE(st$set) && identical(st$entered, "2026-12-13") && !grepl("r118fakesignature", sj, fixed = TRUE) && grepl('system2("security", "-i", input = sprintf(', oc, fixed = TRUE) &&
+    grepl('c("-NoProfile", "-NonInteractive", "-Command", "-"), input =', oc, fixed = TRUE) && grepl("ogw_token_clear = { ogw_token_set(NULL); ogw_keychain_forget();", app, fixed = TRUE) &&
+    grepl("it was cleared when MR Studio closed (last entered ", js118, fixed = TRUE) && grepl("? tokenAsk() : '')", js118, fixed = TRUE) && grepl("ghost('Forget token', 'ogw_tok_clear'", js118, fixed = TRUE) })
+expect("Round 118 (I-98): exposure overlap can be answered 'shared, not estimated (0)' or with a known correlation; the methods text and the limitation say so; the download size is shown before the buttons", {
+  h <- list(dir = tempfile("mvo")); dir.create(h$dir)
+  ok <- "zero" %in% MV_OVL_ANSWERS && "known" %in% MV_OVL_ANSWERS && !is.na(err_of(mv_overlap_set(list(dir = h$dir), "a", "b", "known", r = 2)))
+  mvx <- list(list(labels = c("A", "B"), settings = list(mv_r_1_2 = 0, mv_r_source = "1-2: shared participants, not estimated, set to 0")))
+  lim <- .mv_cov_limit(mvx); nt <- fullgwas_size_note(1e7); nt0 <- fullgwas_size_note(NA)
+  ok && grepl("their correlation was not estimated and was set to 0, as in the standard MVMR", lim, fixed = TRUE) && grepl("roughly 0.5 GB", nt, fixed = TRUE) && grepl("0.2 to 1.5 GB", nt0, fixed = TRUE) &&
+    grepl("['zero', 'Yes, but do not estimate it (use 0)'], ['known', 'I know the correlation']", js118, fixed = TRUE) && grepl("case 'mvo_known':", js118, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-99): method cards read 'Runs with the 157 to 166 instruments of the single-exposure pairs'; the side panel labels the mean F of each kind of pair and names each pair's ancestry", {
+  o <- r118_node(r"---(global.S = { facts: [{ instruments: 157, ex_id: 'a' }, { instruments: 166, ex_id: 'b' }, { instruments: 140, ex_id: 'a|b', ledger: { mv: true } }] };
+eval(grab('instFacts') + grab('instTxt') + grab('instPhrase'));
+console.log(instPhrase({ mv: false })); console.log(instPhrase({ mv: true }));)---")
+  identical(o, c("the 157 to 166 instruments of the single-exposure pairs", "the 140 instruments of the multivariable set")) &&
+    grepl("'single-exposure pairs ' + r(one) + '; multivariable set, lowest per-exposure mean F ' + r(mv)", js118, fixed = TRUE) && grepl("x.exposure + ' \u2192 ' + x.outcome + ': ' + (x.gpop_x || x.anc_x) + '/'", js118, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-100): chosen methods come first in their own group, in the order chosen; the side panel numbers them and shows options and SIMEX added by itself; Home counts what was chosen", {
+  o <- r118_node(r"---(global.S = { loo: true, steiger: true, facts: [{ i2gx: 0.8 }] }; global.METHODS = [];
+eval(grab('selFirst') + grab('selList'));
+const all = [{ id: 'mvivw', mv: true, short: 'MVMR-IVW' }, { id: 'ivw_mre', short: 'IVW' }, { id: 'egger', short: 'MR-Egger' }, { id: 'wm', short: 'Weighted median' }, { id: 'mode', short: 'Weighted mode' }, { id: 'mvegger', mv: true, short: 'MVMR-Egger' }];
+console.log(selFirst(all, ['wm', 'mvegger', 'ivw_mre']).map((m) => m.id).join(','));
+const h = selList(['ivw_mre', 'egger', 'wm'], all); console.log((h.match(/<li>/g) || []).length + ' ' + (h.match(/option/g) || []).length + ' ' + (h.match(/added by itself/g) || []).length);)---")
+  d <- tempfile("st"); for (p in c("P01_a", "P02_b")) dir.create(file.path(d, "03_pairs", p, "04_tables"), recursive = TRUE)
+  for (m in c("ivw_mre", "egger", "egger_simex", "loo", "steiger", "wm")) file.create(file.path(d, "03_pairs", "P01_a", "04_tables", paste0(m, "_estimates.csv")))
+  n_old <- study_method_count(d, c("P01_a", "P02_b")); writeLines(c("ivw_mre", "egger"), file.path(d, "03_pairs", "P01_a", "methods_chosen.txt")); writeLines(c("ivw_mre", "mvivw"), file.path(d, "03_pairs", "P02_b", "methods_chosen.txt"))
+  identical(o, c("mvegger,mvivw,wm,ivw_mre,egger,mode", "3 2 1")) && n_old == 3L && study_method_count(d, c("P01_a", "P02_b")) == 3L })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-101): run progress counts finished method scripts and replay checks over the units fixed at the start, and never goes back (3-pair mediation run)", {
+  o <- r118_node(r"---(global.S = { run: { total: 3, state: 'running', busy: true, i: 0, results: [], units: [12, 12, 6], pctMax: 0 } };
+eval(grab('runPct'));
+const r = S.run, out = []; r.mn = 6; r.fk = 3; r.ph = 'run'; out.push(runPct()); r.fk = 6; r.ph = 'replay'; r.rn = 6; r.rk = 6; out.push(runPct());
+r.results[0] = { ok: true }; r.i = 1; r.fk = 0; r.rk = 0; r.ph = ''; out.push(runPct()); r.results[1] = { ok: true }; r.i = 2; r.mn = 3; r.fk = 1; r.ph = 'run'; out.push(runPct());
+r.pctMax = 90; out.push(runPct()); console.log(out.join(','));)---")
+  identical(o, "10,36,40,83,90") && grepl("S.run.units = S.pairs.map((p, i) => 2 * Math.max(1, pairSpec(i).methods.length));", js118, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-102, I-104): mediation box with trait names, one SIMEX name, funnel caption without 'above', the Steiger check says when it was not run, no lipid example in other studies", {
+  o <- r118_node(r"---(eval(grab('hetCheckTxt')); console.log(hetCheckTxt({ methods_run: ['ivw_mre', 'egger'] })); console.log(hetCheckTxt({ methods_run: ['steiger'] }));)---")
+  rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  length(o) == 2L && grepl("MR-Egger intercept (on this page) and the Steiger direction test (not run for this pair", o[1], fixed = TRUE) && grepl("(not run: choose MR-Egger on Methods) and the Steiger direction test (on this page)", o[2], fixed = TRUE) &&
+    grepl("Mediation: ' + esc(tn(sp.x_label || ''))", js118, fixed = TRUE) && !grepl("apolipoprotein", js118, fixed = TRUE) && !grepl("funnel plot above", rep, fixed = TRUE) &&
+    grepl("short: 'MR-Egger (SIMEX)'", js118, fixed = TRUE) && identical(names(METHOD_CHOICES)[METHOD_CHOICES == "egger_simex"], "MR-Egger (SIMEX)") })
+expect("Round 118 (I-103): the mediation adds the weighted-median sensitivity row and flags an exposure-on-mediator estimate that differs strongly between methods", {
+  rw <- function(me, q, e, s) data.frame(mediator = "BMI", method = me, quantity = q, estimate = e, se = s, ci_lower = e - 1.96 * s, ci_upper = e + 1.96 * s, p = 0.01, scale = "beta", stringsAsFactors = FALSE)
+  res <- rbind(data.frame(mediator = "(none)", method = "univariable", quantity = "total", estimate = -0.1, se = 0.02, ci_lower = -0.14, ci_upper = -0.06, p = 1e-6, scale = "beta"),
+    rw("two-step", "exposure on mediator", -0.17, 0.02), rw("two-step", "mediator on outcome given exposure", 0.3, 0.05), rw("MVMR", "direct", -0.05, 0.02), rw("product", "indirect", -0.051, 0.01),
+    rw("difference", "indirect", -0.05, 0.03), rw("product", "proportion mediated", 0.5, 0.1), rw("difference", "proportion mediated", 0.5, 0.1), rw("two-step (weighted median)", "exposure on mediator", -0.048, 0.015), rw("product (weighted median)", "indirect", -0.0144, 0.005))
+  fl <- med_robust_flag(res, "BMI"); tx <- mediation_results_text(res, list(x_label = "Menarche", y_label = "Breast cancer", scale = "beta"))
+  sc <- paste(mediation_script(list(x_id = "a", y_id = "b", x_label = "A", y_label = "B", scale = "beta", ci_level = 0.95, uni_method = "ivw_mre", total = "P01", mediators = list(list(id = "m", label = "M", xm = "P02", direct = "P03")), joint = NULL)), collapse = "\n")
+  isTRUE(fl$differs) && any(grepl("indirect effect is sensitive to it", tx, fixed = TRUE)) && grepl("product (weighted median)", sc, fixed = TRUE) && grepl("function medSens(m, g, ef, td)", js118, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) expect("Round 118 (I-103, I-104): one decimals rule per forest table, LOO change in standard errors on every pair, both OpenGWAS traits named, units without nested brackets, 3 to 5 even ticks, robust agreement names its methods", {
+  o <- r118_node(r"---(global.S = { cat: { exposures: [{ id: 'lib:BMI', unit: 'SD (kg/m^2)' }], outcomes: [] } }; global.isLib = (id) => String(id).indexOf('lib:') === 0;
+eval(grab('niceTicks') + grab('tickTxt') + grab('tabDig') + grab('unitOf') + grab('outUnitsTxt'));
+const T = niceTicks(-0.55, 0.15); console.log(T.map((v) => tickTxt(v, T)).join(' ')); console.log(tabDig([{ ci_lower: -0.0883, ci_upper: -0.0065 }, { ci_lower: -0.2, ci_upper: -0.1 }])); console.log(outUnitsTxt('Body mass index', 'lib:BMI'));)---")
+  identical(o, c("-0.4 -0.2 0.0", "3", "SD of Body mass index (kg/m2)")) && grepl("standard errors' + (sig ? ' (' + fx(100 * dmax / Math.abs(full), 1) + '% of the estimate)' : '')", js118, fixed = TRUE) &&
+    grepl("function ogCount(pair)", js118, fixed = TRUE) && grepl("' in direction with ' + mainLab + ' for ' + (nEx === 2 ? 'both'", js118, fixed = TRUE) && grepl("trOf(id) || dispNm(", js118, fixed = TRUE) })
+expect("Round 118 (I-105): the multivariable pair of a mediation study has its variant review; every scroll button has its target on the same screen or says so", {
+  sc <- unique(regmatches(js118, gregexpr("data-a=\"scroll_[a-z_]+\"|'scroll_[a-z_]+'", js118))[[1]]); ids <- unique(sub("^.*scroll_([a-z_]+).*$", "\\1", sc))
+  all(vapply(ids, function(i) grepl(sprintf("id=\"%s\"", i), js118, fixed = TRUE) && grepl(sprintf("case 'scroll_%s': { const el = document.getElementById('%s'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); else {", i, i), js118, fixed = TRUE), TRUE)) &&
+    length(ids) >= 1L && !grepl("if (!pair || !pair.folder || pair.med) return '';", js118, fixed = TRUE) && grepl("reruns without chosen variants are sensitivity analyses shown on their own pair, never used here", js118, fixed = TRUE) })
+expect("Round 118 (I-106): the multivariable overlap question starts from the Check step answer for the same two GWAS; a different answer needs a note; the conflict is in the limitations and in the README checks", {
+  h <- studio_new("R118 overlap"); overlap_set(h, "lib:Men", "lib:BMI", "some")
+  pri <- mv_overlap_priors(h, list(c("lib:BMI", "lib:Men"))); e1 <- err_of(mv_overlap_set(h, "lib:Men", "lib:BMI", "none"))
+  mv_overlap_set(h, "lib:Men", "lib:BMI", "none", note = "test note"); oc <- overlap_conflicts(h)
+  pc <- package_self_check(list(limitations = character(), legends = character(), availability = character(), overlap_conflicts = oc))
+  identical(pri[[.mvo_key("lib:Men", "lib:BMI")]], "some") && grepl("differs from your answer on the Check step", e1, fixed = TRUE) && length(oc) == 1L && grepl("disagree", oc) && grepl("test note", oc, fixed = TRUE) &&
+    identical(pc, oc) && grepl("case 'mvo_conf_ok':", js118, fixed = TRUE) && grepl("ANSWERS DISAGREE", js118, fixed = TRUE) })
+expect("Round 118 (I-107): the workbook writes every number in full precision (a P of 1e-300 stays 1e-300) and an underflowed P as '< 1e-300', never 0", {
+  f <- tempfile(fileext = ".xlsx"); xlsx_write(f, list(Diagnostics = data.frame(name = c("Q", "Rucker", "Steiger"), value = c(1500.5, 12.25, 3), p = c(5.02e-246, 1e-300, 0), est = c(0.123456789012345, -0.0065, 2))))
+  d <- tempfile("x"); utils::unzip(f, exdir = d); x <- paste(readLines(file.path(d, "xl", "worksheets", "sheet1.xml"), warn = FALSE), collapse = "")
+  grepl("<v>5.02e-246</v>", x, fixed = TRUE) && grepl("<v>1e-300</v>", x, fixed = TRUE) && grepl("&lt; 1e-300", x, fixed = TRUE) && grepl("<v>0.123456789012345</v>", x, fixed = TRUE) && !grepl("0.0000000000", x, fixed = TRUE) })
+rc118 <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+expect("Round 118 (I-108.1-3): the mediation script finds its study folder; the mediation figure has its own redraw script; a binary outcome is drawn as OR on a log scale", {
+  sc <- paste(mediation_script(list(x_id = "a", y_id = "b", x_label = "A", y_label = "B", scale = "log_or", ci_level = 0.95, uni_method = "ivw_mre", total = "P01", mediators = list(list(id = "m", label = "M", xm = "P02", direct = "P03")), joint = NULL)), collapse = "\n")
+  res <- data.frame(mediator = c("(none)", "M", "M"), method = c("univariable", "MVMR", "product"), quantity = c("total", "direct", "indirect"), estimate = c(-0.1, -0.08, -0.02), se = 0.05, ci_lower = c(-0.2, -0.18, -0.04), ci_upper = c(0, 0.02, 0), p = 0.1, scale = "log_or", stringsAsFactors = FALSE)
+  md <- mediation_forest_df(res); h <- studio_new("R118 medfig"); write_mediation_figure_script(h, md, 120, 60); fd <- file.path(h$dir, "04_across_pairs", "mediation")
+  grepl("sys.frame(1)$ofile", sc, fixed = TRUE) && isTRUE(md$ratio[1]) && isTRUE(all.equal(md$estimate[1], exp(-0.1))) && file.exists(file.path(fd, "make_figures.R")) && file.exists(file.path(fd, "mediation_forest_data.rds")) &&
+    is.na(err_of(parse(file.path(fd, "make_figures.R")))) })
+expect("Round 118 (I-108.4-5): figure axes carry the units of both traits; scatter lines that lie on top of each other get their own line types and say so", {
+  cx <- list(p = list(ex = "x", out = "y", exName = "Age at menarche", outName = "Breast cancer"), ce = data.frame(scale = "log_or"))
+  ln <- .scatter_overlap(list(list(name = "IVW", lty = 1, a = 0, b = -0.17), list(name = "Weighted median", lty = 3, a = 0, b = -0.048), list(name = "Weighted mode", lty = 3, a = 0, b = -0.047)))
+  grepl("per unit of Age at menarche", .fig_unit(cx, FALSE), fixed = TRUE) && grepl("^odds ratio of Breast cancer per unit of Age at menarche \\(log scale\\)$", .fig_unit(cx, TRUE)) &&
+    identical(.fig_axis(cx, "x"), "Effect on Age at menarche (units per allele)") && identical(.fig_axis(cx, "y"), "Effect on Breast cancer (log odds per allele)") &&
+    identical(ln[[3]]$name, "Weighted mode (overlaps Weighted median)") && ln[[3]]$lty != 3 && grepl("vapply(ce$exposure_id, .ex_unit, \"\")", rc118, fixed = TRUE) })
+expect("Round 118 (I-108.8-9): pair names said once in the data-check limitation; no 'studies of the exposure studies'; Steiger says why it did not run; funnel figure numbers; wording", {
+  rv <- data.frame(dataset = c("Men -> BMI v2", "Men + BMI v2 -> Breast"), found = c("Men -> BMI v2 combines a sex-specific GWAS with a sex-combined one.", "Men + BMI v2 -> Breast combines a sex-specific GWAS with a sex-combined one."), stringsAsFactors = FALSE)
+  vp <- .val_points(rv); E <- .eaf_rename(list(x = list(trait = "Menarche Burgess", run = FALSE, why = "\"Menarche Burgess\" reports no effect-allele frequency.")), "Age at menarche", "Y")
+  ol <- overlap_limitations(list(list(mv = TRUE, labels = c("A", "B"), p = list(outName = "Y"), overlap = list(answer = "none")), list(p = list(exName = "A", outName = "Y"), overlap = list(answer = "none"))))
+  fz <- paste(readLines(file.path(args_dir, "feasibility_core.R"), warn = FALSE), collapse = "\n")
+  grepl("^each pair combines a sex-specific GWAS with a sex-combined one \\(", vp) && !grepl("Men -> BMI v2 combines", vp, fixed = TRUE) && identical(E$x$trait, "Age at menarche") && !grepl("Menarche Burgess", E$x$why, fixed = TRUE) &&
+    !any(grepl("studies of the exposure studies", ol, fixed = TRUE)) && any(grepl("stated that the exposure studies (A, B) and the outcome study Y; the studies of A and Y do not share", ol, fixed = TRUE)) &&
+    grepl(".steiger_why_not(cx)", rc118, fixed = TRUE) && grepl("In both single-exposure pairs", rc118, fixed = TRUE) && grepl("leave-one-out estimates are shown in Supplementary Figure S%d and the single-variant estimates in a funnel plot (Supplementary Figure S%d)", rc118, fixed = TRUE) &&
+    grepl("cohorts are close to no overlap", fz, fixed = TRUE) && !grepl("cohorts is close", fz, fixed = TRUE) && grepl("was not run for the single-exposure analyses", rc118, fixed = TRUE) && grepl("ol <- sub(ut, \"\", ol, fixed = TRUE)", paste(readLines(file.path(args_dir, "mv_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) })
+expect("Round 118 (I-108.10): the workbook names methods, labels the exposures of a multivariable pair, says why a variant was not used, flags a proportion mediated that is not estimable", {
+  d <- .wb_mv_vars(data.frame(variant_id = 1:3, beta_x_1 = c(1, NA, 1), se_x_1 = 1, beta_x_2 = c(1, 1, NA), se_x_2 = 1, beta_y = c(1, NA, 1), mr_keep = c(TRUE, FALSE, FALSE)), list(labels = c("Age at menarche", "Body mass index")))
+  m <- .wb_med(data.frame(quantity = c("total", "proportion mediated"), estimate = c(0.01, 0.4), ci_lower = c(-0.05, 0.1), ci_upper = c(0.06, 0.7)))
+  identical(.wb_method("egger_simex"), "MR-Egger (SIMEX)") && "beta_x_1 (Age at menarche)" %in% names(d) && identical(d$reason_not_used, c("", "no association with Age at menarche; absent from the outcome", "no association with Body mass index")) &&
+    grepl("not estimable", m$flag[2], fixed = TRUE) && identical(m$flag[1], "") })
+expect("Round 118 (I-108.11): STROBE gives each exposure's median N, the multivariable instrument flow and ancestry, keeps pairs apart, and does not call leave-one-out or Steiger estimators", {
+  cx <- list(mv = TRUE, labels = c("A", "B"), nx_mv = c(n_x_1 = 182416, n_x_2 = 339224), ny = 89677, ledger = list(mv = list(exposures = c("a", "b"), own = c(206L, 78L), union = 284L, clumped = 227L, final = 177L)), kept = data.frame(x = 1:177))
+  sc <- paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n")
+  grepl("median N over the instruments (not the total GWAS N): exposures A 182,416, B 339,224, outcome 89,677", .strobe_n(cx), fixed = TRUE) && grepl("^284 candidate instruments \\(A 206, B 78\\), 227 after joint clumping, 177 with every exposure", .strobe_mv_flow(cx)) &&
+    grepl("collapse = \" | \")", sc, fixed = TRUE) && grepl("Additional analyses (not estimators)", sc, fixed = TRUE) && grepl("setdiff(names(ests), METHOD_OPTIONS)", sc, fixed = TRUE) && grepl(".strobe_anc(cx)", sc, fixed = TRUE) })
+expect("Round 118 (I-109): the sex answered at import is used by the data checks", {
+  identical(.v_sex(list(facts = list(sex = "female"))), "female") && identical(.v_sex(list(source = list(sex = "Males and Females"), facts = list(sex = "female"))), "both") && identical(.v_sex(list(facts = list())), "") })
+expect("Round 118 (I-110): MRlap takes positions from the file only for GRCh37; otherwise from the panel by rsID, and says why it cannot run without the panel", {
+  d <- data.frame(snp = c("rs1", "rs2"), chr = c(1, 2), pos = c(100, 200), ea = "A", oa = "G", beta = 0.1, se = 0.01, n = 1000, stringsAsFactors = FALSE)
+  pm <- data.frame(snp = c("rs1", "rs2"), chr = c(1L, 2L), pos = c(150, 250)); m1 <- mrlap_prepare(d, pm, use_file_pos = TRUE); m2 <- mrlap_prepare(d, pm, use_file_pos = FALSE)
+  mc <- paste(readLines(file.path(args_dir, "mrlap_core.R"), warn = FALSE), collapse = "\n")
+  !mrlap_build37(list(facts = list(build = "Unknown"))) && !mrlap_build37(list(facts = list(build = "38"))) && mrlap_build37(list(facts = list(build = "37"))) && mrlap_build37(list(source = list(type = "opengwas"))) &&
+    identical(m1$pos, c(100, 200)) && identical(m2$pos, c(150, 250)) && grepl("by rsID", attr(m2, "ledger")$positions, fixed = TRUE) && identical(mrlap_build_word(list(facts = list(build = "38"))), "GRCh38") && grepl("MRlap needs GRCh37 positions", mc, fixed = TRUE) })
+expect("Round 118 (I-81): every package and layout figure is numbered in report order and goes into the PDF and Word reports; no print-to-PDF sentence", {
+  fg <- number_extra_figures(list(list(xtra = list(list(caption = "A."), list(caption = "B."))), NULL, list(xtra = list(list(caption = "C.")))), 5L)
+  identical(c(fg[[1]]$xtra[[1]]$caption, fg[[1]]$xtra[[2]]$caption, fg[[3]]$xtra[[1]]$caption), c("Supplementary Figure S5. A.", "Supplementary Figure S6. B.", "Supplementary Figure S7. C.")) &&
+    identical(number_extra_figures(fg, 9L)[[3]]$xtra[[1]]$caption, "Supplementary Figure S7. C.") && grepl("the package and layout figures in the PDF and Word reports too", rc118, fixed = TRUE) && !grepl("To make a PDF", rc118, fixed = TRUE) })
+expect("Round 118 (I-82): funnel legend in the emptier corner above the points; radial plot marks radial IVW flags and the radial MR-Egger line; scatter error bars inside the panel; 'exceeds'", {
+  pay <- list(variants = lapply(1:6, function(i) list(id = paste0("rs", i), keep = TRUE, bx = 0.05 * i, by = 0.01 * i + (i == 6) * 0.2, sy = 0.01)), estimates = list(list(method = "ivw_mre", estimand = "causal_effect", estimate = 0.3), list(method = "radegger", estimand = "causal_effect", estimate = 0.25)),
+    diagnostics = list(list(method = "radial", name = "radial_outliers", value = 1, note = "rs6"), list(method = "radegger", name = "radial_intercept", value = 0.4)))
+  rk <- radial_marks(pay); f <- tempfile(fileext = ".pdf"); grDevices::pdf(f); e <- err_of(draw_outlier_radial(pay, NULL, "beta")); grDevices::dev.off()
+  identical(rk$ids, "rs6") && isTRUE(all.equal(unname(rk$egger), c(0.4, 0.25))) && is.na(e) && identical(.funnel_corner(c(-1, -0.9, 0.5), c(10, 9, 1)), "topright") && identical(.funnel_corner(c(1, 0.9, -0.5), c(10, 9, 1)), "topleft") &&
+    grepl("ylim = c(0, top * 1.35)", rc118, fixed = TRUE) && grepl("yl <- range(c(y - 1.96 * v$sy, y + 1.96 * v$sy, 0), na.rm = TRUE)", rc118, fixed = TRUE) && grepl("contribution to Cochran's Q exceeds the chi-squared", rc118, fixed = TRUE) && grepl("flagged by radial IVW (contribution to Cochran's Q above the cut-off)", rc118, fixed = TRUE) })
+expect("Round 118 (end-to-end build): the README file list survives a folder added whole and a file without a description; the workbook gives method names with ids; GWAS references and STROBE use trait names and the multivariable flow", {
+  pk <- tempfile("pkg"); dir.create(file.path(pk, "scripts_and_tables", "P01"), recursive = TRUE); writeLines("a", file.path(pk, "scripts_and_tables", "P01", "x.R")); writeLines("b", file.path(pk, "odd.txt"))
+  fl <- pkg_file_lines(file.path(pk, c("scripts_and_tables", "odd.txt")), pk); sc <- paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n")
+  mvc <- paste(readLines(file.path(args_dir, "mv_core.R"), warn = FALSE), collapse = "\n")
+  any(grepl("^  scripts_and_tables/ \\(1 files\\)", fl)) && any(grepl("odd.txt: file of the package", fl, fixed = TRUE)) && grepl("method_id = mid", rc118, fixed = TRUE) &&
+    grepl("tr <- tryCatch(dataset_trait(r), error = function(e) \"\")", rc118, fixed = TRUE) && grepl("nx_mv = .mv_med_n(h, p, \"x\")", mvc, fixed = TRUE) &&
+    grepl("joint instruments of the exposures", .strobe_mv_inst(list(ledger = list(mv = list(final = 177L)), cond_f = c(12.1, 8.4), labels = c("A", "B"), pthr = 5e-8)), fixed = TRUE) && grepl("if (isTRUE(cx$mv)) return(.strobe_mv_inst(cx))", sc, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

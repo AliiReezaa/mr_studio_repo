@@ -83,13 +83,20 @@ BG_ACTIONS$run_sens <- function(h, a, ev) { t <- "run_sens"
           if (inherits(r, "error")) { ev("sens_done", ok = FALSE, msg = conditionMessage(r)); return() }
           bad <- if (isTRUE(r$reused)) character() else names(Filter(function(x) !identical(x$status, "ok"), r$results))
           if (length(bad) && length(bad) == length(r$results)) { ev("sens_done", ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder)))); return() }   # Round 113: kept when at least one method finished; the failed ones are named in its results
+          same <- Filter(function(x) identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem), sens)
           sens <- Filter(function(x) !(identical(x$parent, parent) && identical(sort(unlist(x$remove)), rem)), sens)
           rec <- list(parent = parent, remove = as.list(rem), folder = r$pair_folder, label = r$label, kept = r$kept)
           if (identical(a$kind, "eaf")) rec$kind <- "eaf"
-          if (!is.null(a$why)) rec$why <- as.character(a$why)[1]   # Round 72e: why these variants were left out (MVMR review)   # Round 34: without the variants flagged by the allele-frequency check
+          if (!is.null(a$why)) rec$why <- .sens_why(as.character(a$why)[1], if (length(same)) same[[1]]$why else NULL)   # Round 118 (I-74): the same variants chosen again from another detector name both   # Round 72e: why these variants were left out (MVMR review)   # Round 34: without the variants flagged by the allele-frequency check
           sens[[length(sens) + 1L]] <- rec; ui_state_set(h$con, "sens", sens)
           ev("sens_done", ok = TRUE, rec = rec, payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused))
         }
+
+#' Round 118 (I-74): why a set of variants was left out; when the same set was chosen before for another reason, both are kept.
+.sens_why <- function(now, before = NULL) {
+  if (is.null(before) || !nzchar(before %||% "") || identical(before, now) || grepl(now, before, fixed = TRUE)) return(now)
+  paste0(before, "; also ", now)
+}
 
 BG_ACTIONS$run_outliers <- function(h, a, ev) { t <- "run_outliers"   # Round 42: outlier module (FR-90 to FR-102). Every eligible set is analysed as its own labelled pair; the primary stays as it is.
           req(h)
@@ -174,7 +181,9 @@ BG_ACTIONS$build_package <- function(h, a, ev) { t <- "build_package"
 # Round 116 (I-1, I-2): whether both exposures of each pair have complete summary statistics, and what can be downloaded
 mv_overlap_full <- function(pairs) lapply(pairs %||% list(), function(pr) { pr <- unlist(pr)
   s <- tryCatch(full_gwas_status(pr[1], pr[2]), error = function(e) list(ok = FALSE, why = "instruments"))
-  list(key = .mvo_key(pr[1], pr[2]), ok = isTRUE(s$ok), why = s$why %||% "", need = s$need %||% list()) })
+  cat <- tryCatch(ogw_catalogue_read(), error = function(e) NULL)   # Round 118 (I-98): size and time of each download, shown before the buttons
+  need <- lapply(s$need %||% list(), function(n) { ns <- if (!is.null(cat) && !is.null(n$id)) cat$nsnp[match(n$id, cat$id)] else NA_real_; c(n, list(dl_note = fullgwas_size_note(ns))) })
+  list(key = .mvo_key(pr[1], pr[2]), ok = isTRUE(s$ok), why = s$why %||% "", need = need) })
 BG_ACTIONS$validate <- function(h, a, ev) {
   pairs <- lapply(a$pairs %||% list(), function(p) list(ex = unlist(p$ex), out = unlist(p$out), med = p$med))
   r <- tryCatch(study_validate(h, pairs), error = function(e) e)
@@ -183,7 +192,7 @@ BG_ACTIONS$validate <- function(h, a, ev) {
 }
 BG_ACTIONS$mv_corr <- function(h, a, ev) {
   r <- tryCatch(mv_corr_compute(h, a$a, a$b, accept = a$accept), error = function(e) e)   # Round 116 (I-41)
-  ev("mv_overlap", ov = mv_overlap_get(h), full = mv_overlap_full(a$pairs), corr_key = .mvo_key(a$a, a$b), msg = if (inherits(r, "error")) conditionMessage(r) else "")
+  ev("mv_overlap", ov = mv_overlap_get(h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(h, a$pairs), conflicts = as.list(overlap_conflicts(h)), corr_key = .mvo_key(a$a, a$b), msg = if (inherits(r, "error")) conditionMessage(r) else "")
 }
 BG_ACTIONS$ldsc <- function(h, a, ev) { t <- "ldsc"
           req(h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(h$con, "pairs") %||% list()); if (is.null(p)) return()
@@ -221,9 +230,10 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       if (length(bad)) r$left_out <- c(r$left_out, stats::setNames(vapply(bad, function(m) { f <- .fail_info(file.path(h$dir, "03_pairs", r$pair_folder), m); sprintf("did not finish: %s. %s", f$reason, f$remedy) }, ""), bad))   # Round 113: the reason and what to do
       tryCatch(save_instrument_selection(h$dir, r$pair_folder, inp$selection), error = function(e) NULL)
       tryCatch(save_eaf_check(h$dir, r$pair_folder, inp$eaf_rows), error = function(e) NULL)   # Round 33
+      tryCatch(writeLines(setdiff(unlist(a$methods), METHOD_OPTIONS), file.path(h$dir, "03_pairs", r$pair_folder, "methods_chosen.txt")), error = function(e) NULL)   # Round 118 (I-100): what the analyst chose, for the counts
       pl <- ui_state_get(h$con, "pairs") %||% list()
       pl <- Filter(function(p) !(identical(p$ex, a$ex) && identical(p$out, a$out)), pl)
-      pl[[length(pl) + 1L]] <- list(ex = a$ex, out = a$out, rev = isTRUE(a$rev), mv = mvp, med = a$med, exNames = if (mvp) as.list(inp$exposure_labels) else NULL, exName = inp$exposure_label, outName = inp$outcome_label, folder = r$pair_folder, methods = as.list(meths), ci = ci, params = as.list(prm), prev = list(x = a$prev$x, y = a$prev$y), pthr = inp$ledger$threshold %||% inp$ledger$mv$threshold %||% pt, simulated = isTRUE(inp$simulated), ledger = inp$ledger, anc_x = inp$anc_x, anc_y = inp$anc_y)
+      pl[[length(pl) + 1L]] <- list(ex = a$ex, out = a$out, rev = isTRUE(a$rev), mv = mvp, med = a$med, exNames = if (mvp) as.list(inp$exposure_labels) else NULL, exName = inp$exposure_label, outName = inp$outcome_label, folder = r$pair_folder, methods = as.list(meths), build = mrs_version_text(), ci = ci, params = as.list(prm), prev = list(x = a$prev$x, y = a$prev$y), pthr = inp$ledger$threshold %||% inp$ledger$mv$threshold %||% pt, simulated = isTRUE(inp$simulated), ledger = inp$ledger, anc_x = inp$anc_x, anc_y = inp$anc_y)
       ui_state_set(h$con, "pairs", pl)
       rp <- if (isTRUE(r$reused)) NULL else tryCatch(pair_replay(h$dir, r$pair_folder), error = function(e) NULL)   # Round 91: the run's last line says how the replay check ended
       .say(if (isTRUE(r$reused)) "These results were already saved with the same data and settings, so they are reused" else if (is.null(rp)) "Saved. The replay check did not run" else
@@ -291,7 +301,7 @@ mr_server <- function(engine_dir) {
     }
     bg_studies <- function() tryCatch(studies_ev(), error = function(e) NULL)   # the list shows RUNNING while a job of a study runs
     bg_go <- function(t, a) { req(rv$h); bg_watch(bg_start(rv$h$dir, t, a, act = t), study_id(rv$h$dir)) }
-    ogw_ev <- function() ev("ogw_state", token = ogw_token_info(ogw_token_get()), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline))
+    ogw_ev <- function() { tryCatch(ogw_token_restore(), error = function(e) NULL); ev("ogw_state", token = ogw_token_state(), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline)) }
     close_study <- function() { if (!is.null(rv$h)) try(DBI::dbDisconnect(rv$h$con), silent = TRUE); rv$h <- NULL }
     onSessionEnded(function() { isolate(close_study()); remove_commit_all() })   # Round 115: a confirmed removal is finished when the window closes
     studies_ev <- function(t = "studies", ...) ev(t, studies = studies_overview(), root = studies_root(), projects = projects_list(), hidden = hidden_counts(), ...)
@@ -321,7 +331,7 @@ mr_server <- function(engine_dir) {
       orph <- tryCatch(bg_orphan_runs(h$dir, names(bg$jobs)), error = function(e) list())
       for (o in orph) bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev("bg_finished", study = name))
       orph <- lapply(orph, function(o) o[c("started", "pair")])
-      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, pairs = pairs, design = ui_state_get(h$con, "design") %||% list(), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
+      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, pairs = pairs, design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
     }
 
     # Round 55: individual-level file for the MVMR covariances. Only its header is read here; the covariances are computed on request.
@@ -424,10 +434,10 @@ mr_server <- function(engine_dir) {
           ev("overlap", overlap = overlap_get(rv$h))
         },
         mv_overlap_save = {   # Round 116 (I-1, I-2): answers per pair of exposures of a multivariable model
-          req(rv$h); for (it in a$items) mv_overlap_set(rv$h, it$a, it$b, it$answer)
-          ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs))
+          req(rv$h); err <- ""; for (it in a$items) { r <- tryCatch(mv_overlap_set(rv$h, it$a, it$b, it$answer, it$r, it$r_note, it$note), error = function(e) e); if (inherits(r, "error")) err <- conditionMessage(r) }
+          ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h)), msg = err)
         },
-        mv_overlap_status = { req(rv$h); ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs)) },
+        mv_overlap_status = { req(rv$h); ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h))) },
         mv_corr = bg_go("mv_corr", a),
         validate = bg_go("validate", a),   # Round 116 (I-23)
         plan_update = { req(rv$h); study_plan_save(rv$h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg))) },
@@ -563,7 +573,8 @@ mr_server <- function(engine_dir) {
           rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)),
                                                         error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
           ev("bidir_ready", sid = a$sid, rows = rows) },
-        run_begin = { if (isTRUE(settings_read()$awake)) keep_awake_start() },   # Round 72c
+        run_begin = { if (isTRUE(settings_read()$awake)) keep_awake_start()   # Round 72c
+          if (!is.null(rv$h)) tryCatch(ui_state_set(rv$h$con, "det_off", as.list(as.character(unlist(a$det_off)))), error = function(e) NULL) },   # Round 118 (I-72): detectors the analyst turned off, for the report
         run_end = { keep_awake_stop()
           if (isTRUE(settings_read()$notify)) { d <- as.integer(a$done %||% 0); n <- as.integer(a$total %||% 0)
             notify_done("MR Studio", sprintf("%s finished: %d of %d pair%s saved.", if (nzchar(a$study %||% "")) a$study else "The analysis", d, n, if (n == 1) "" else "s")) } },
@@ -594,9 +605,14 @@ mr_server <- function(engine_dir) {
         ogw_token_save = {
           tok <- ogw_clean_token(a$token)
           if (is.null(tok)) { ev("ogw_token", ok = FALSE, msg = "That does not look like an OpenGWAS token. A token is one long line made of three parts separated by dots, and it starts with eyJ. Copy all of it from api.opengwas.io."); return() }
-          ogw_token_set(tok); ev("ogw_token", ok = TRUE, token = ogw_token_info(tok), msg = "Token kept in memory until you close MR Studio.")
+          ogw_token_set(tok); tryCatch(settings_set("ogw_entered", format(Sys.Date())), error = function(e) NULL)   # Round 118 (I-96): the date only, never the token
+          rem <- isTRUE(a$remember) && tryCatch({ ogw_keychain_save(tok); settings_set("ogw_remember", TRUE); TRUE }, error = function(e) FALSE)
+          ev("ogw_token", ok = TRUE, token = ogw_token_state(), msg = if (rem) sprintf("Token remembered in the %s. It is never written to a file.", if (identical(ogw_keychain_kind(), "mac")) "macOS Keychain" else "Windows Credential Manager")
+             else if (isTRUE(a$remember)) "The secure store did not accept the token, so it is kept in memory until you close MR Studio." else "Token kept in memory until you close MR Studio.")
         },
-        ogw_token_clear = { ogw_token_set(NULL); ev("ogw_token", ok = TRUE, token = ogw_token_info(NULL), msg = "Token removed.") },
+        ogw_token_clear = { ogw_token_set(NULL); ogw_keychain_forget(); tryCatch(settings_set("ogw_remember", FALSE), error = function(e) NULL); ev("ogw_token", ok = TRUE, token = ogw_token_state(), msg = "Token forgotten: removed from memory and from the secure store.") },
+        ogw_token_remember = { tok <- ogw_token_get(); ok <- !is.null(tok) && tryCatch({ if (isTRUE(a$on)) ogw_keychain_save(tok) else ogw_keychain_forget(); settings_set("ogw_remember", isTRUE(a$on)); TRUE }, error = function(e) FALSE)
+          ev("ogw_token", ok = ok, token = ogw_token_state(), msg = if (!ok) "The secure store could not be used; the token stays in memory only." else if (isTRUE(a$on)) "Token remembered on this computer (secure store only)." else "Token no longer remembered; it stays in memory until you close MR Studio.") },
         pair_figs = {   # Round 109: the package's extra figures of one pair, drawn for the Results screen (same code as the package)
           r <- tryCatch({ req(rv$h); pr <- Filter(function(x) identical(x$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (!length(pr)) stop("This pair has no saved results yet.")
             mv <- isTRUE(pr[[1]]$mv); cx <- .ctx_display(if (mv) mv_context(rv$h, pr[[1]]) else pair_context(rv$h, pr[[1]]))   # Round 110: a multivariable pair too; Round 117 (I-56): trait names

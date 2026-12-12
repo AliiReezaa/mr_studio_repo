@@ -27,10 +27,10 @@ feas_rules <- local({
 #' Round 117 (I-50): one sentence for the direction of the MR-Egger bias when I2GX is low, by the sample overlap answer (Check screen, method
 #' cards, report). Without overlap the uncertainty in the variant-exposure associations dilutes MR-Egger toward the null [Bowden 2016]; with
 #' shared participants the bias also goes toward the observational association, in proportion to the share of participants in both GWAS
-#' [Burgess 2016, Genet Epidemiol]; a few shared cohorts is close to no overlap.
+#' [Burgess 2016, Genet Epidemiol]; a few shared cohorts are close to no overlap.
 i2gx_bias_text <- function(answer = NULL) {
   a <- if (is.null(answer) || !length(answer)) "" else as.character(answer)[1]
-  if (a %in% c("some", "unknown")) "the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations and, because the GWAS may share participants, also pulled toward the observational association between exposure and outcome, in proportion to the share of participants in both (a few shared cohorts is close to no overlap)"
+  if (a %in% c("some", "unknown")) "the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations and, because the GWAS may share participants, also pulled toward the observational association between exposure and outcome, in proportion to the share of participants in both (a few shared cohorts are close to no overlap)"
   else if (a %in% c("all", "full", "one_sample")) "the GWAS share their participants, so the MR-Egger estimate is pulled toward the observational association between exposure and outcome by the uncertainty in the variant-exposure associations"
   else "the MR-Egger estimate is diluted toward the null by the uncertainty in the variant-exposure associations"
 }

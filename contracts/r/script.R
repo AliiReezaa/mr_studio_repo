@@ -41,7 +41,7 @@ write_analysis_csv <- function(data, path) {
   "if (!file.exists(DATA_FILE))",
   "  stop(\"Wrong working directory. Set it to the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.\")",
   "if (!requireNamespace(\"TwoSampleMR\", quietly = TRUE))",
-  "  stop(\"Package TwoSampleMR is not installed. See README_RERUN.md (renv::restore()).\")",
+  "  stop(\"Package TwoSampleMR is not installed. See README_RERUN.md (section R packages).\")",
   "")
 
 .script_lines_repro <- function(seed) c(
@@ -273,7 +273,14 @@ RERUN_README_TEXT <- paste(c(
   "You do not need to set a working folder or copy anything.",
   "",
   "Figures: when the publication package is made, 05_figures/make_figures.R is added. Run it (Rscript make_figures.R",
-  "in that folder) to redraw every figure of this pair exactly as shipped, from the saved data.",
+  "in that folder) to redraw the same figures of this pair from the saved data. Rendering (anti-aliasing, fonts) may differ",
+  "slightly between R installations, so the files need not be byte-identical.",
+  "",
+  "R packages",
+  "----------",
+  "R_PACKAGES.csv in the publication package and in reproducibility_capsule.zip lists every package the analysis used,",
+  "with its version and, for packages installed from GitHub, the commit. Install those versions (for example with",
+  "remotes::install_version() or remotes::install_github(\"owner/repo@commit\")) before running the scripts.",
   ""), collapse = "\n")
 
 #' Write the verification files at the top of a pair folder when they are missing. Existing files are never rewritten

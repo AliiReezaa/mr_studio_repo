@@ -304,7 +304,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
   "if (!file.exists(DATA_FILE))",
   "  stop(\"Wrong working directory. Set it to the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.\")",
   sprintf("if (!requireNamespace(\"%s\", quietly = TRUE))", pkg),
-  sprintf("  stop(\"Package %s is not installed. See README_RERUN.md (renv::restore()).\")", pkg),
+  sprintf("  stop(\"Package %s is not installed. See README_RERUN.md (section R packages).\")", pkg),
   "")
 
 # Round 110a: mv = TRUE (MVMR GRAPPLE) writes the multivariable data head: the table as saved, no single-exposure F filter (its min_f
@@ -1010,11 +1010,11 @@ PIN_SIMEX <- "1.8"
 }
 ADAPTER_EGGER_SIMEX_V11 <- NULL
 ADAPTER_EGGER_SIMEX_V11 <- mrgui_adapter(
-  id = "egger_simex", adapter_version = "1.1.0", label = "MR-Egger with SIMEX correction", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "egger_simex", adapter_version = "1.1.0", label = "MR-Egger (SIMEX)", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(simex = PIN_SIMEX), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .simex_b_param_v11, .minf_param_v11),
-  check = .mr_pkg_check("MR-Egger with SIMEX correction", 3L),
+  check = .mr_pkg_check("MR-Egger (SIMEX)", 3L),
   run = function(input, params, ctx) {
     d <- .usable(input$data); RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(as.integer(ctx$seed))
     r <- .simex_core(d, params$simex_b, params$ci_level)
@@ -1227,9 +1227,9 @@ ADAPTER_MVLASSO_V11 <- .mv_adapter("mvlasso", "MVMR-Lasso", 2L, .mv_orient_param
   "  n_ivs_used = as.integer(n), stringsAsFactors = FALSE)",
   "drow <- function(name, value, df = NA_real_, p = NA_real_, note = NA_character_) data.frame(name = name, value = as.numeric(value), df = as.numeric(df), p = as.numeric(p),",
   "  note = as.character(note), stringsAsFactors = FALSE)")
-.mrpkg_adapter <- function(id, label, min_ivs, params, stochastic, body, needs_n = FALSE, check_extra = NULL, pkg = "MendelianRandomization", estimands = "causal_effect") {
+.mrpkg_adapter <- function(id, label, min_ivs, params, stochastic, body, needs_n = FALSE, check_extra = NULL, pkg = "MendelianRandomization", estimands = "causal_effect", version = "1.1.0") {
   a <- NULL
-  a <- mrgui_adapter(id = id, adapter_version = "1.1.0", label = label, input_kind = "pair_iv", estimands = estimands,
+  a <- mrgui_adapter(id = id, adapter_version = version, label = label, input_kind = "pair_iv", estimands = estimands,
     requires = list(min_ivs = min_ivs, needs_ld = "none", needs_eaf = FALSE, needs_n = needs_n, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
     packages = switch(pkg, stats = stats::setNames(list(), character(0)), mrclust = list(mrclust = PIN_MRCLUST_V11), TwoSampleMR = list(TwoSampleMR = PIN_TWOSAMPLEMR_V11), MRMix = list(MRMix = PIN_MRMIX_V11), list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION)), stochastic = stochastic, supports_checkpoint = FALSE, runtime_class = "fast",
     params = c(.ci_param_v11, params, .minf_param_v11),
@@ -1302,12 +1302,12 @@ ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 3L, c(
 
 # MR-Robust (Burgess et al. 2016; Rees et al. 2019): IVW with robust regression (MM-estimation) and/or penalised weights.
 ADAPTER_ROBUST_V11 <- .mrpkg_adapter("robust_ivw", "MR-Robust", 3L,
-  .enum_p("rob_variant", "both", c("both", "robust", "penalized"), c(both = "Robust regression with penalised weights (MR-Robust)", robust = "Robust regression (MM-estimation) only", penalized = "Penalised weights only"),
+  .enum_p("rob_variant", "robust", c("robust", "both", "penalized"), c(robust = "Robust regression (MM-estimation), as published (MR-Robust)", both = "Robust regression with penalised weights (penalised robust IVW)", penalized = "Penalised weights only"),
           "Variant", "Robust regression down-weights outlying variants; penalised weights shrink the weight of variants whose ratio estimate is heterogeneous.", "robust, penalized",
-          "Rees et al. 2019 (PLoS One): the robust and penalised IVW performed best together."), FALSE, c(
+          "Rees et al. 2019 (PLoS One); Slob and Burgess 2020 use robust regression only, the default here (Round 118, I-69)."), FALSE, c(
   "fit <- MendelianRandomization::mr_ivw(mri, robust = rob_variant %in% c(\"both\", \"robust\"), penalized = rob_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
-  "diagnostics <- drow(\"robust_variant\", NA, note = rob_variant)"))
+  "diagnostics <- drow(\"robust_variant\", NA, note = rob_variant)"), version = "1.2.0")
 
 # Penalised IVW (Xu, Wang, Fung and Liu 2023): penalised and debiased IVW with a bootstrap Fieller interval.
 ADAPTER_PIVW_V11 <- .mrpkg_adapter("pivw", "Penalised IVW", 3L, c(

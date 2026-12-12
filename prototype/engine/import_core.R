@@ -461,8 +461,8 @@ dataset_validate <- function(d, facts = list(), label = "") {
     if (!is.null(se) && !is.null(f) && !binary) { k <- is.finite(se) & se > 0 & is.finite(f) & f > 0.01 & f < 0.99 & is.finite(n) & n > 0
       if (sum(k) > 50) { sdy <- se[k] * sqrt(2 * f[k] * (1 - f[k]) * n[k]); md <- stats::median(sdy); spread <- stats::IQR(sdy) / md
         if (spread > 0.5) add("REVIEW", "C13", "One unit across variants", sprintf("The trait standard deviation implied by SE, frequency and N varies a lot between variants (median %.2f, interquartile range %.0f%% of it).", md, 100 * spread), "The effects may not all be on one scale; check the source.")
-        else if (grepl("sd|standard deviation", tolower(facts$unit %||% "")) && (md < 0.5 || md > 2)) add("REVIEW", "C13", "Per SD units", sprintf("The unit is per SD but the implied trait SD is %.2f, not near 1.", md), "Check the unit of the effects.") } } }
-  if (!nzchar(facts$unit %||% "") && !binary) add("INFO", "C12", "Units", "The unit of the effects is not recorded.", "Estimates are reported per unit of the exposure as stored.")
+        else if (grepl("sd|standard deviation", tolower(facts[["unit"]] %||% "")) && (md < 0.5 || md > 2)) add("REVIEW", "C13", "Per SD units", sprintf("The unit is per SD but the implied trait SD is %.2f, not near 1.", md), "Check the unit of the effects.") } } }
+  if (!nzchar(facts[["unit"]] %||% "") && !binary) add("INFO", "C12", "Units", "The unit of the effects is not recorded.", "Estimates are reported per unit of the exposure as stored.")
   r <- do.call(rbind, out); if (is.null(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE)
   if (nzchar(label) && nrow(r)) r$dataset <- label; r
 }
@@ -497,6 +497,7 @@ values_check <- function(d, binary = FALSE) {
   list(block = blk, review = rev)
 }
 import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) {
+  facts <- tryCatch(import_unit_fact(facts), error = function(e) facts)   # Round 118 (I-65): the chosen unit, for the C12 and C13 checks
   err <- character(); warn <- character(); mp <- mapping[nzchar(unlist(mapping))]
   err <- c(err, import_missing(mp, facts))
   if (!all(unlist(mp) %in% columns)) err <- c(err, "A chosen column is not in the file.")
@@ -618,13 +619,14 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   if (identical(facts$scale, "z")) facts$scale_saved <- "beta"   # per SD of the trait
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   lib_table_write(d, dest, "standardised")
+  facts <- import_unit_fact(facts)
   if (length(facts$pmid) && nzchar(as.character(facts$pmid))) { facts$pmid <- sub("^PMID:? *", "", trimws(as.character(facts$pmid)), ignore.case = TRUE)   # Round 109: optional PubMed ID of the GWAS (item 10)
     if (!grepl("^[0-9]{1,9}$", facts$pmid)) stop("The PubMed ID must be digits only (for example 30054458), or empty.", call. = FALSE) } else facts$pmid <- NULL
   rec <- list(trait = nm, role = facts$role, facts = facts, mapping = mp, original = list(file = orig_name, bytes = file.size(orig_path), sha256 = sha256_file(orig_path)),
               rows_in_file = n_all, rows_kept = nrow(d), warnings = v$warnings[!startsWith(v$warnings, "This check looked at the first")], changes = as.list(c(prep_notes, pan, tr$changes)), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               build_saved = if ((facts$build %||% "unknown") %in% c("37", "38")) "GRCh37" else "as in the file (build not known)", liftover = if (identical(facts$build, "38")) LIFTOVER_CHAIN[c("file", "sha256", "source")] else NULL,
               usable_as_exposure = isTRUE(facts$role %in% c("exposure", "either")) && (identical(facts$independent, "yes") || identical(facts$independent, "clump")),
-              usable_as_outcome = facts$role %in% c("outcome", "either"), usable_in_runs = TRUE)
+              usable_as_outcome = facts$role %in% c("outcome", "either"), usable_in_runs = TRUE, sample_size_note = IMPORT_N_NOTE)
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
   rec
 }
@@ -683,3 +685,17 @@ recipe_read <- function(rf) {
     fx <- fix_uesc(gsub("<U\\+([0-9A-Fa-f]{4})>", "\\\\u\\1", txt)); if (!identical(fx, txt)) { txt <- fx; try(atomic_write_text(rf, txt), silent = TRUE) } }
   jsonlite::fromJSON(txt, simplifyVector = FALSE)
 }
+
+#' Round 118 (I-65): the unit of the effect sizes, asked at import (SD, a stated unit, log odds, not stated) and kept in facts$unit
+#' like the unit OpenGWAS gives. A Z-score import is per SD. Returns facts with unit set (or removed when not stated).
+import_unit_fact <- function(facts) {
+  uk <- as.character(facts$unit_kind %||% "")[1]; if (is.na(uk)) uk <- ""
+  if (!nzchar(uk) && identical(facts$scale, "z")) uk <- "sd"
+  u <- switch(uk, sd = "SD", logodds = "log odds", none = "", stated = trimws(as.character(facts[["unit"]] %||% "")[1]), trimws(as.character(facts[["unit"]] %||% "")[1]))   # exact name: $unit would match unit_kind
+  if (identical(uk, "stated") && (is.na(u) || !nzchar(u))) stop("Write the unit of the effect sizes, for example years or mmol/L.", call. = FALSE)
+  if (is.na(u) || !nzchar(u)) facts[["unit"]] <- NULL else facts[["unit"]] <- u
+  facts
+}
+
+#' Round 118 (I-90): what the sample size is used for, the same words as the import screen and the Data library card (IMP_HELP.n_rule)
+IMPORT_N_NOTE <- "A sample-size column gives N per variant. Without one, enter the total N (or cases and controls) from the paper. If unknown, leave it empty; F from variance explained, power, Steiger, Z-score conversion, LDSC and MRlap are not run."

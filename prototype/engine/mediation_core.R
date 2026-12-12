@@ -63,10 +63,14 @@ mediation_script <- function(spec) {
   q <- function(s) encodeString(s, quote = "\"")
   med_rows <- vapply(spec$mediators, function(m) sprintf("  list(id = %s, label = %s, xm = %s, direct = %s)", q(m$id), q(m$label), q(m$xm), q(m$direct)), "")
   c("# MR Studio: mediation analysis by Mendelian randomization (Carter et al. 2021, Eur J Epidemiol 36:465-478; Carter et al. 2019, BMJ 365:l1855).",
-    "# Reads the estimate tables of the pairs below (run from the study folder) and writes 04_across_pairs/mediation/mediation_results.csv.",
+    "# Reads the estimate tables of the pairs below and writes 04_across_pairs/mediation/mediation_results.csv. It finds the study folder (the one",
+    "# that holds 03_pairs) itself, so it runs from the study folder, from its own folder, or with Source in RStudio.",
     "# Product of coefficients (two-step MR): indirect = a x b, with a the effect of the exposure on the mediator (univariable) and b the effect of",
     "# the mediator on the outcome given the exposure (MVMR-IVW). Difference in coefficients: indirect = total - direct, with the direct effect from",
     "# the same MVMR. Proportion mediated = indirect / total. Delta-method standard errors, treating the estimates as independent, as for summary data.",
+    "here <- tryCatch(dirname(normalizePath(sys.frame(1)$ofile)), error = function(e) getwd())",
+    "for (d in c(\".\", here, file.path(here, \"..\"), file.path(here, \"..\", \"..\"))) if (dir.exists(file.path(d, \"03_pairs\"))) { setwd(d); break }",
+    "if (!dir.exists(\"03_pairs\")) stop(\"The study folder (the one that holds 03_pairs) was not found. Run this script from the study folder.\")",
     "# ---- Settings ----",
     sprintf("EXPOSURE_ID <- %s   # %s", q(spec$x_id), spec$x_label), sprintf("OUTCOME_ID <- %s   # %s", q(spec$y_id), spec$y_label), sprintf("SCALE <- %s", q(spec$scale)),
     sprintf("CI_LEVEL <- %s", format(spec$ci_level)), sprintf("UNI_METHOD <- %s   # univariable method for the total effect and the exposure-mediator effect", q(spec$uni_method)),
@@ -92,6 +96,9 @@ mediation_script <- function(spec) {
     "  out <- rbind(out, row(m$label, \"two-step\", \"exposure on mediator\", a[[\"b\"]], a[[\"se\"]], if (length(attr(a, \"scale\"))) attr(a, \"scale\") else \"beta\"), row(m$label, \"two-step\", \"mediator on outcome given exposure\", b[[\"b\"]], b[[\"se\"]]),",
     "    row(m$label, \"MVMR\", \"direct\", dd[[\"b\"]], dd[[\"se\"]]), row(m$label, \"product\", \"indirect\", ip, sp), row(m$label, \"difference\", \"indirect\", id, sd),",
     "    row(m$label, \"product\", \"proportion mediated\", pp, spp, \"proportion\"), row(m$label, \"difference\", \"proportion mediated\", pd, spd, \"proportion\"))",
+    "  aw <- tryCatch(one(m$xm, \"wm\", \"causal_effect\"), error = function(e) NULL)   # sensitivity: exposure on mediator by the weighted median, robust to invalid instruments",
+    "  if (!is.null(aw)) { iw <- aw[[\"b\"]] * b[[\"b\"]]; sw <- sqrt(aw[[\"b\"]]^2 * b[[\"se\"]]^2 + b[[\"b\"]]^2 * aw[[\"se\"]]^2)",
+    "    out <- rbind(out, row(m$label, \"two-step (weighted median)\", \"exposure on mediator\", aw[[\"b\"]], aw[[\"se\"]], if (length(attr(aw, \"scale\"))) attr(aw, \"scale\") else \"beta\"), row(m$label, \"product (weighted median)\", \"indirect\", iw, sw)) }",
     "}",
     "if (!is.null(JOINT)) {   # all mediators together: difference in coefficients only (the product method does not combine mediators that affect each other)",
     "  dj <- one(JOINT, \"mvivw\", \"direct_effect\", EXPOSURE_ID); ij <- tt[[\"b\"]] - dj[[\"b\"]]; sj <- sqrt(tt[[\"se\"]]^2 + dj[[\"se\"]]^2)",
@@ -139,7 +146,9 @@ mediation_forest_df <- function(res) {
     list(pick("(all together)", "MVMR", "direct", "All mediators: direct"), pick("(all together)", "difference", "indirect", "All mediators: indirect (difference)")))
   d <- do.call(rbind, Filter(Negate(is.null), rows)); if (is.null(d)) return(data.frame())
   d$col <- ifelse(d$label == "Total effect", "#1b1b1b", ifelse(grepl("direct$", d$label) & !grepl("indirect", d$label), "#2b3fc7", "#b5552b"))
-  d$unit <- if (identical(sc, "log_or")) "log odds ratio" else "effect on outcome per unit of exposure"; d$ratio <- FALSE; d
+  if (identical(sc, "log_or")) { for (k in c("estimate", "ci_lower", "ci_upper")) d[[k]] <- exp(d[[k]]); d$unit <- "odds ratio (log scale)"; d$ratio <- TRUE }   # Round 118 (I-108): the same scale as the other figures
+  else { d$unit <- "effect on outcome per unit of exposure"; d$ratio <- FALSE }
+  d
 }
 mediation_legend <- function(spec, n) sprintf("Figure %d. Mediation of the effect of %s on %s: the total effect (univariable IVW), and for each mediator the direct effect (MVMR-IVW) and the indirect effect by the product and by the difference of coefficients, with 95%% confidence intervals (delta method).", as.integer(n), spec$x_label, spec$y_label)
 
@@ -155,9 +164,12 @@ mediation_results_text <- function(res, spec) {
   out <- sprintf("Mediation of the effect of %s on %s. Total effect: %s.", spec$x_label, spec$y_label, f(res[res$quantity == "total", ][1, ]))
   for (m in setdiff(unique(res$mediator), c("(none)", "(all together)"))) {
     out <- c(out, sprintf("Through %s: effect of the exposure on the mediator %s; effect of the mediator on the outcome given the exposure %s; direct effect %s; indirect effect %s by the product of coefficients and %s by the difference in coefficients; proportion mediated %s (product) and %s (difference).",
-      m, sprintf("%s (%s CI %s to %s)", .fnum(g(m, "two-step", "exposure on mediator")$estimate), "95%", .fnum(g(m, "two-step", "exposure on mediator")$ci_lower), .fnum(g(m, "two-step", "exposure on mediator")$ci_upper)),
+      m, sprintf("%s (%s CI %s to %s%s)", .fnum(g(m, "two-step", "exposure on mediator")$estimate), "95%", .fnum(g(m, "two-step", "exposure on mediator")$ci_lower), .fnum(g(m, "two-step", "exposure on mediator")$ci_upper), .med_unit(spec, m)),
       f(g(m, "two-step", "mediator on outcome given exposure")), f(g(m, "MVMR", "direct")), f(g(m, "product", "indirect")), f(g(m, "difference", "indirect")),
       pc(g(m, "product", "proportion mediated")), pc(g(m, "difference", "proportion mediated"))))
+    sens <- med_robust_flag(res, m)   # Round 118 (I-103): the exposure-on-mediator estimate by the weighted median, as a sensitivity row
+    if (!is.null(sens)) out <- c(out, sprintf("With the exposure-on-mediator effect from the weighted median (%s) instead of IVW (%s), the indirect effect through %s was %s.%s", .fnum(sens$a_wm), .fnum(sens$a_ivw), m, f(g(m, "product (weighted median)", "indirect")),
+      if (sens$differs) " The exposure-on-mediator estimate differs strongly between methods, so the indirect effect is sensitive to it." else ""))
   }
   if (any(res$mediator == "(all together)")) out <- c(out, sprintf("All mediators together: direct effect %s; proportion mediated %s (difference in coefficients).", f(g("(all together)", "MVMR", "direct")), pc(g("(all together)", "difference", "proportion mediated"))))
   tt <- res[res$quantity == "total", ][1, ]
@@ -188,3 +200,17 @@ mediation_prepare <- function(x, ms, y, jwt = NULL, offline = FALSE, root = stud
   if (length(ms) > 1) { r <- ogw_mv_build(c(x, m_inst), y, jwt, offline, root, backend, panel); notes <- c(notes, sprintf(if (isTRUE(r$reused)) "reused \"%s\"" else "prepared \"%s\"", r$name)) }
   list(m_out = as.list(m_out), m_inst = as.list(m_inst), y_tot = yt$out, notes = notes[nzchar(notes)])
 }
+
+#' Round 118 (I-103): whether the exposure-on-mediator effect differs strongly between IVW and the weighted median (|difference| above
+#' 1.96 times the standard error of the difference, or opposite signs). NULL when the weighted median was not run for that step.
+med_robust_flag <- function(res, m) {
+  a <- res[res$mediator == m & res$method == "two-step" & res$quantity == "exposure on mediator", , drop = FALSE]
+  w <- res[res$mediator == m & res$method == "two-step (weighted median)" & res$quantity == "exposure on mediator", , drop = FALSE]
+  if (!nrow(a) || !nrow(w)) return(NULL)
+  z <- abs(a$estimate[1] - w$estimate[1]) / sqrt(a$se[1]^2 + w$se[1]^2)
+  list(a_ivw = a$estimate[1], a_wm = w$estimate[1], z = z, differs = isTRUE(z > stats::qnorm(0.975)) || sign(a$estimate[1]) != sign(w$estimate[1]))
+}
+
+#' Round 118 (I-108): the unit of the exposure-on-mediator effect ("; SD of Body mass index (kg/m2) per year of Age at menarche").
+.med_unit <- function(spec, m) tryCatch({ k <- Filter(function(z) identical(z$label, m) || identical(.disp_id(z$id %||% "", z$label %||% ""), m), spec$mediators %||% list())
+  if (!length(k)) return(""); sprintf("; %s %s of %s", .out_units(k[[1]]$id, m), .ex_unit(spec$x_id), spec$x_label) }, error = function(e) "")

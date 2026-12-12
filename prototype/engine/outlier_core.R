@@ -257,15 +257,19 @@ draw_outlier_agreement <- function(ag) {
 draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (radial MR without an outlier analysis)
   v <- Filter(function(x) isTRUE(x$keep), pay$variants); bx <- vapply(v, function(x) .outl_num(x$bx), 0); by <- vapply(v, function(x) .outl_num(x$by), 0); sy <- vapply(v, function(x) .outl_num(x$sy), 0)
   id <- vapply(v, function(x) as.character(x$id), ""); xr <- abs(bx) / sy; yr <- (by / bx) * xr
-  fl <- if (is.null(ol)) character() else unique(unlist(lapply(Filter(function(x) x$set %in% names(OUTLIER_DETECTORS), ol$scenarios), function(x) unlist(x$ids))))
+  rk <- radial_marks(pay)   # Round 118 (I-82): without an outlier analysis, the variants radial IVW flagged and the radial MR-Egger line
+  fl <- if (is.null(ol)) rk$ids else unique(unlist(lapply(Filter(function(x) x$set %in% names(OUTLIER_DETECTORS), ol$scenarios), function(x) unlist(x$ids))))
   ch <- if (is.null(ol)) list() else Filter(function(x) identical(x$set, ol$chosen), ol$scenarios); rm <- if (length(ch)) unlist(ch[[1]]$ids) else character()
   iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), pay$estimates); b <- if (length(iv)) .outl_num(iv[[1]]$estimate) else sum(bx * by / sy^2) / sum(bx^2 / sy^2)
   op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
   graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), xlab = "Square root of weight (absolute exposure effect / SE of the outcome effect)", ylab = "", bty = "l"); graphics::title(ylab = "Ratio estimate x square root of weight", line = 3.6)
   graphics::abline(h = 0, col = "grey75"); graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2)
+  eg <- is.null(ol) && !is.null(rk$egger); if (eg) graphics::abline(a = rk$egger[["a"]], b = rk$egger[["b"]], col = "#c2703a", lwd = 2, lty = 2)
   f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1, col = "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = 1.3, col = "#d4874f")   # Round 113: larger points
   r <- id %in% rm; if (any(r)) graphics::points(xr[r], yr[r], pch = 1, cex = 1.7, lwd = 1.3, col = "#2b3fc7")
-  if (is.null(ol)) graphics::legend("bottomright", legend = sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), col = "#2b3fc7", lty = 1, lwd = 2, bty = "n", cex = 0.85) else
+  if (is.null(ol)) { k <- c(TRUE, eg, any(f))
+    graphics::legend("bottomright", legend = c(sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), if (eg) sprintf("Radial MR-Egger (slope %s)", format(round(rk$egger[["b"]], 3), nsmall = 3)) else "", "flagged by radial IVW")[k],
+                     col = c("#2b3fc7", "#c2703a", "#d4874f")[k], lty = c(1, 2, NA)[k], pch = c(NA, NA, 16)[k], lwd = c(2, 2, NA)[k], bty = "n", cex = 0.85) } else
   graphics::legend("bottomright", legend = c(sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), "flagged by a detector", "removed in the adopted set"), col = c("#2b3fc7", "#d4874f", "#2b3fc7"),
                    lty = c(1, NA, NA), pch = c(NA, 16, 1), lwd = c(2, NA, 1.3), bty = "n", cex = 0.85)
 }
@@ -340,3 +344,14 @@ outlier_lookup_text <- function(ol) {
                if (is.null(r$n_other_traits) || is.na(r$n_other_traits)) "other traits not looked up" else sprintf("%d other trait%s", as.integer(r$n_other_traits), if (identical(as.integer(r$n_other_traits), 1L)) "" else "s")), "")
   sprintf(" Flagged variants, with nearest gene and number of other traits at P < 5e-8 (looked up on %s): %s.", L$date, paste(it, collapse = ", "))
 }
+
+#' Round 118 (I-82): what radial MR left in the payload: the variants radial IVW flagged (its diagnostic note) and the radial
+#' MR-Egger line (intercept and slope, on the radial scale), when those methods ran.
+radial_marks <- function(pay) {
+  dg <- pay$diagnostics %||% list(); g <- function(m, n) Filter(function(x) identical(x$method, m) && identical(x$name, n), dg)
+  o <- g("radial", "radial_outliers"); if (!length(o)) o <- g("radegger", "radial_outliers")
+  ids <- if (length(o) && !is.null(o[[1]]$note) && !is.na(o[[1]]$note[1])) strsplit(as.character(o[[1]]$note[1]), ";", fixed = TRUE)[[1]] else character()
+  ic <- g("radegger", "radial_intercept"); sl <- Filter(function(e) identical(e$method, "radegger") && identical(e$estimand, "causal_effect"), pay$estimates %||% list())
+  eg <- if (length(ic) && length(sl)) c(a = .outl_num(ic[[1]]$value), b = .outl_num(sl[[1]]$estimate)) else NULL
+  if (!is.null(eg) && !all(is.finite(eg))) eg <- NULL
+  list(ids = trimws(ids[nzchar(trimws(ids))]), egger = eg) }

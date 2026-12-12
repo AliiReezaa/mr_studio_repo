@@ -48,7 +48,7 @@ settings_dir <- function() {
   d <- Sys.getenv("MRGUI_CONFIG_DIR", "")
   if (nzchar(d)) d else tools::R_user_dir("MRStudio", "config")
 }
-SETTINGS_DEFAULT <- list(theme = "paper", setup_done = FALSE, offline = FALSE, update = TRUE, awake = TRUE, notify = TRUE,
+SETTINGS_DEFAULT <- list(ogw_remember = FALSE, ogw_entered = "", theme = "paper", setup_done = FALSE, offline = FALSE, update = TRUE, awake = TRUE, notify = TRUE,
                          studies_root = "")
 SETTINGS_THEMES <- c("aurora", "paper", "graphite", "ocean", "rose", "lilac", "sage", "peach")   # Sage and Peach added 2026-11-05
 settings_read <- function() {
@@ -306,7 +306,7 @@ demo_catalogue <- function() {
 #' Round 116 (I-28): the unit of a dataset's effects as its source states it ("year", "SD (kg/m^2)", "log odds"), or "" when unknown.
 #' Round 117 (I-56): the trait as the GWAS source names it (OpenGWAS trait, complete GWAS), or "" when the source does not say (an import).
 dataset_trait <- function(r) { u <- as.character(r$source$trait %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
-dataset_unit <- function(r) { u <- as.character(r$source$unit %||% r$facts$unit %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
+dataset_unit <- function(r) { u <- as.character(r$source[["unit"]] %||% r$facts[["unit"]] %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 #' "per year", "per SD", or "per unit" when the unit is not known.
 unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u)) return("per unit"); if (grepl("^SD\\b|standard deviation", u, ignore.case = TRUE)) return("per SD")
   if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
@@ -616,7 +616,7 @@ full_gwas_status <- function(exp_id, out_id, root = studies_root()) {
 .lib_recipe0 <- function(name, root) { f <- file.path(library_dir(root), basename(name), "recipe.json")
   if (file.exists(f)) tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL) else NULL }
 
-METHOD_CHOICES <- c("Inverse-variance weighted, multiplicative random effects" = "ivw_mre", "Debiased IVW (dIVW)" = "divw", "MR-RAPS (robust adjusted profile score)" = "raps", "Contamination mixture" = "conmix", "MR-Lasso" = "lasso", "MR-Egger with SIMEX correction" = "egger_simex", "MR-Egger regression" = "egger", "Weighted median" = "wm", "Simple median" = "smed", "Weighted mode" = "mode", "Simple mode" = "smode", "MR-PRESSO" = "presso", "Radial IVW" = "radial", "Radial MR-Egger" = "radegger", "MR Steiger directionality" = "steiger")
+METHOD_CHOICES <- c("Inverse-variance weighted, multiplicative random effects" = "ivw_mre", "Debiased IVW (dIVW)" = "divw", "MR-RAPS (robust adjusted profile score)" = "raps", "Contamination mixture" = "conmix", "MR-Lasso" = "lasso", "MR-Egger (SIMEX)" = "egger_simex", "MR-Egger regression" = "egger", "Weighted median" = "wm", "Simple median" = "smed", "Weighted mode" = "mode", "Simple mode" = "smode", "MR-PRESSO" = "presso", "Radial IVW" = "radial", "Radial MR-Egger" = "radegger", "MR Steiger directionality" = "steiger")
 
 param_adapters <- function() list(grapple = ADAPTER_GRAPPLE_V11, mvgrapple = ADAPTER_MVGRAPPLE_V11, ppmr = ADAPTER_PPMR_V11, gsmr = ADAPTER_GSMR_V11, mrclust = ADAPTER_MRCLUST_V11, cook = ADAPTER_COOK_V11, studres = ADAPTER_STUDRES_V11, egger_rob = ADAPTER_EGGER_ROB_V11, hetpen = ADAPTER_HETPEN_V11, clr = ADAPTER_CLR_V11, mvivwme = ADAPTER_MVIVWME_V11, mvgmm = ADAPTER_MVGMM_V11, ivw_steiger = ADAPTER_IVW_STEIGER_V11, mvivw = ADAPTER_MVIVW_V11, mvegger = ADAPTER_MVEGGER_V11, mvmedian = ADAPTER_MVMEDIAN_V11, mvlasso = ADAPTER_MVLASSO_V11, mvqhet = ADAPTER_MVQHET_V11, mvcml = ADAPTER_MVCML_V11, mrmix = ADAPTER_MRMIX_V11, grip = ADAPTER_GRIP_V11, bwmr = ADAPTER_BWMR_V11, egger_boot = ADAPTER_EGGER_BOOT_V11, pwm = ADAPTER_PWM_V11, smode_nome = ADAPTER_SMODE_NOME_V11, wmode_nome = ADAPTER_WMODE_NOME_V11, rucker = ADAPTER_RUCKER_V11, sign = ADAPTER_SIGN_V11, maxlik = ADAPTER_MAXLIK_V11, mbe = ADAPTER_MBE_V11, cml = ADAPTER_CML_V11, robust_ivw = ADAPTER_ROBUST_V11, pivw = ADAPTER_PIVW_V11, ivw_mre = ADAPTER_IVW_MRE_V11, divw = ADAPTER_DIVW_V11, raps = ADAPTER_RAPS_V11, conmix = ADAPTER_CONMIX_V11, lasso = ADAPTER_LASSO_V11, egger_simex = ADAPTER_EGGER_SIMEX_V11, egger = ADAPTER_EGGER_V11, wm = ADAPTER_WM_V11, smed = ADAPTER_SMED_V11, mode = ADAPTER_MODE_V11, smode = ADAPTER_SMODE_V11, presso = ADAPTER_PRESSO_V11, radial = ADAPTER_RADIAL_V11, radegger = ADAPTER_RADEGGER_V11, steiger = ADAPTER_STEIGER_V11, loo = ADAPTER_LOO_V11)
 
@@ -661,7 +661,7 @@ IVW_MODEL_NAMES <- c(mre_floor = "IVW (multiplicative random effects)", mre = "I
 
 #' The settings a pair was run with, read back from the settings lines of its scripts (the scripts are the record).
 pair_settings <- function(study, pair_folder) {
-  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, rob_variant = "both", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_nsnps = 10, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0.01, lasso_dist = "normal", simex_b = 100)
+  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, rob_variant = "robust", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_nsnps = 10, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0.01, lasso_dist = "normal", simex_b = 100)
   for (f in Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_*.R"))) {
     lns <- readLines(f, warn = FALSE)   # Round 84: once per script (it was read again for every setting, about 775 reads for 31 methods)
     for (k in names(out)) {
@@ -832,6 +832,16 @@ age_label <- function(t) {
   if (d < 1) "today" else if (d < 2) "yesterday" else if (d < 14) paste(floor(d), "days ago") else if (d < 60) paste(floor(d / 7), "weeks ago") else format(t, "%b %Y")
 }
 
+#' Round 118 (I-100): methods counted as the Methods screen counts them: what the analyst chose, without the options inside a card
+#' (Steiger, leave-one-out) and without methods the app added by itself (MR-Egger with SIMEX). Studies run before this round have no
+#' methods_chosen.txt, so their result files are counted without those.
+METHOD_OPTIONS <- c("steiger", "loo")
+study_method_count <- function(dir, pf) {
+  ch <- unlist(lapply(pf, function(p) { f <- file.path(dir, "03_pairs", p, "methods_chosen.txt"); if (file.exists(f)) readLines(f, warn = FALSE) else NULL }))
+  if (length(ch)) return(length(unique(ch[nzchar(ch)])))
+  m <- unique(unlist(lapply(pf, function(p) sub("_estimates\\.csv$", "", basename(Sys.glob(file.path(dir, "03_pairs", p, "04_tables", "*_estimates.csv")))))))
+  length(setdiff(m, c(METHOD_OPTIONS, "egger_simex")))
+}
 #' Recent studies for Home and Studies: status comes from the files (results present means complete).
 studies_overview <- function(root = studies_root(), hidden = FALSE) {
   nm <- studies_list(root, hidden)
@@ -839,7 +849,7 @@ studies_overview <- function(root = studies_root(), hidden = FALSE) {
     dir <- file.path(root, n)
     pf <- list.dirs(file.path(dir, "03_pairs"), recursive = FALSE, full.names = FALSE); pf <- pf[grepl("^P[0-9]+_", pf)]
     has_res <- any(vapply(pf, function(p) length(Sys.glob(file.path(dir, "03_pairs", p, "04_tables", "*_estimates.csv"))) > 0, logical(1)))
-    nmeth <- length(unique(unlist(lapply(pf, function(p) sub("_estimates\\.csv$", "", basename(Sys.glob(file.path(dir, "03_pairs", p, "04_tables", "*_estimates.csv"))))))))
+    nmeth <- study_method_count(dir, pf)
     mt <- file.mtime(file.path(dir, ".engine", "project.sqlite"))
     # Round 83: RUNNING while an analysis of the study runs in the background
     list(name = n, status = if (exists("bg_running", mode = "function") && length(bg_running(file.path(root, n)))) "RUNNING" else if (has_res) "COMPLETE" else "DRAFT", pairs = length(pf), methods = nmeth, when = age_label(mt), mtime = as.numeric(mt),
@@ -1113,6 +1123,8 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   out <- list(folder = pair_folder, estimates = unname(unlist(est, recursive = FALSE)), diagnostics = unname(unlist(dg, recursive = FALSE)), variants = vars, settings = pair_settings(study, pair_folder),
        replay = pair_replay(study, pair_folder))
   out$failed <- .pair_failed(study, pair_folder)   # Round 112
+  out$data_check <- tryCatch(pair_data_check(pd, est), error = function(e) NULL)   # Round 118 (I-93)
+  out$methods_run <- union(names(est), names(dg)); out$earlier <- tryCatch(pair_earlier_methods(study, pair_folder, out$methods_run), error = function(e) NULL)   # Round 118 (I-76)
   out$timing <- tryCatch(.pair_timing(file.path(study, "03_pairs", pair_folder)), error = function(e) NULL)   # Round 113: for the run time estimate
   if (exists("feasibility_results")) out$advice <- feasibility_results(out)   # rules that need results (R25 to R27)
   out
@@ -1310,7 +1322,7 @@ maf_filter <- function(d, maf_min = MAF_MIN) {
   if (identical(recipe$facts$kind, "binary")) return("binary")
   # Round 110a: OpenGWAS writes units in many forms (49 in its catalogue): "SD", "SD (mg/dL)" (SD units, original scale in brackets),
   # "1 SD = 0.780 litres", "Standardised rank-transformed ...", "log odds", "logOR", and placeholders ("NA", "beta and SE", a stray "\n").
-  u <- tolower(trimws(gsub("\\\\+n", " ", as.character(recipe$source$unit %||% recipe$facts$unit %||% "")[1])))
+  u <- tolower(trimws(gsub("\\\\+n", " ", as.character(recipe$source[["unit"]] %||% recipe$facts[["unit"]] %||% "")[1])))
   if (is.na(u) || !nzchar(u) || u %in% c("na", "n/a", "null", "?", "none", "unknown", "beta", "beta and se", "beta_bolt")) return("unknown")
   if (grepl("^(1 )?(sd|s\\.d\\.?|sds)\\b|^standard deviations?\\b|standardi[sz]ed|^z\\b|z-?scores?|inverse[- ]normal|rank-?based inverse|^ivnt\\b", u)) return("sd")
   if (grepl("^(log ?odds( ratios?)?|logor|log\\(or\\)|log\\(odds( ratio)?\\))$", u)) return("binary")
@@ -1494,7 +1506,7 @@ dataset_validate_cached <- function(name, root = studies_root()) {
   tryCatch(atomic_write_text(cf, jsonlite::toJSON(list(sig = sig, checked_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), rows = r), auto_unbox = TRUE, dataframe = "rows")), error = function(e) NULL)
   r
 }
-.v_sex <- function(rec) { s <- tolower(rec$source$sex %||% "")
+.v_sex <- function(rec) { s <- tolower(rec$source$sex %||% rec$facts$sex %||% "")   # Round 118 (I-109): the import answer when there is no source
   if (!nzchar(s) && identical(rec$source$type, "opengwas")) s <- tolower(tryCatch({ ct <- ogw_catalogue_read(); x <- if (is.null(ct)) "" else ct$sex[ct$id == rec$source$id][1]; if (is.na(x)) "" else x }, error = function(e) ""))   # the saved catalogue only, never a network call
   .sex_class(s) }
 #' Round 117 (I-48): "Males and Females", "both", "combined" are sex-combined; female or male words alone are sex-specific; "NA", "not reported"
@@ -1521,13 +1533,13 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
     for (e in ex) if (same_gwas(e, out)) add("BLOCK", "G27", "Same GWAS on both sides", sprintf("%s: the exposure %s and the outcome are the same GWAS.", lab, nm(e)), "Choose a different GWAS for the outcome.", dataset = lab)
     sx <- vapply(c(ex, out), function(i) .v_sex(rec[[i]]), "")
     if (any(sx == "female") && any(sx == "male")) add("BLOCK", "G29", "Sex of the samples", sprintf("%s mixes a female-only and a male-only GWAS.", lab), "Use GWAS of the same sex, or sex-combined ones.", dataset = lab)
-    else if (any(sx %in% c("female", "male")) && any(sx == "both")) add("REVIEW", "G29", "Sex of the samples", sprintf("%s combines a sex-specific GWAS with a sex-combined one.", lab), "Effects may differ by sex; say so in the limitations.", dataset = lab)
+    else if (any(sx %in% c("female", "male")) && any(sx == "both")) add("REVIEW", "G29", "Sex of the samples", "A sex-specific GWAS combined with a sex-combined one.", "Effects may differ by sex; say so in the limitations.", dataset = lab)
     an <- unique(stats::na.omit(vapply(c(ex, out), function(i) toupper(rec[[i]]$facts$ancestry %||% NA_character_), "")))
-    if (length(an) > 1) add("REVIEW", "G28", "Ancestry", sprintf("%s uses GWAS of different ancestries (%s).", lab, paste(an, collapse = ", ")), "Two-sample MR assumes one population; report it as a limitation.", dataset = lab)
-    if (is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", sprintf("%s: not answered.", lab), "Answer the sample overlap question on the Check screen.", dataset = lab)
+    if (length(an) > 1) add("REVIEW", "G28", "Ancestry", sprintf("GWAS of different ancestries (%s).", paste(an, collapse = ", ")), "Two-sample MR assumes one population; report it as a limitation.", dataset = lab)
+    if (is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", "The sample overlap question is not answered.", "Answer the sample overlap question on the Check screen.", dataset = lab)
     if (length(ex) > 1) {
       miss <- Filter(function(pr) is.null(mvo[[.mvo_key(pr[1], pr[2])]]), mv_overlap_pairs(ex))
-      if (length(miss)) add("BLOCK", "G30", "Sample overlap between exposures", sprintf("%s: %d pair%s of exposures not answered (%s).", lab, length(miss), if (length(miss) == 1) "" else "s", paste(vapply(miss, function(pr) paste(nm(pr[1]), "and", nm(pr[2])), ""), collapse = "; ")), "Answer for every pair of exposures on the Check screen.", dataset = lab)
+      if (length(miss)) add("BLOCK", "G30", "Sample overlap between exposures", sprintf("%d pair%s of exposures with the overlap question not answered (%s).", length(miss), if (length(miss) == 1) "" else "s", paste(vapply(miss, function(pr) paste(nm(pr[1]), "and", nm(pr[2])), ""), collapse = "; ")), "Answer for every pair of exposures on the Check screen.", dataset = lab)
       e <- tryCatch({ mv_corr_params(h, ex, list()); "" }, error = function(err) conditionMessage(err)); if (nzchar(e)) add("BLOCK", "H33", "Correlation matrix", e, "Check the overlap answers.", dataset = lab)
       inp <- tryCatch(mv_pair_input(ex, out), error = function(err) NULL)
       if (!is.null(inp)) { d <- inp$input$data; d <- d[d$mr_keep %in% TRUE, , drop = FALSE]; bx <- as.matrix(d[, grep("^beta_x_[0-9]+$", names(d)), drop = FALSE])
@@ -1541,4 +1553,31 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
   if (!is.null(h$dir)) tryCatch({ rel <- "02_datasets/validation_summary.csv"; dir.create(file.path(h$dir, "02_datasets"), showWarnings = FALSE, recursive = TRUE)
     utils::write.csv(r, file.path(h$dir, rel), row.names = FALSE); manifest_register(h$dir, rel, role = "validation_summary") }, error = function(e) NULL)
   r
+}
+
+#' Round 118 (I-76): the methods of the run before the current one of a pair (archive/run_<time>/<pair>/04_tables), and those of them the
+#' current run no longer has. NULL when there is no earlier run or nothing was dropped. The app offers to run the pair again with them;
+#' the archived files themselves are left as they are.
+pair_earlier_methods <- function(study, pair_folder, now = NULL) {
+  runs <- sort(Sys.glob(file.path(study, "archive", "run_*", pair_folder, "04_tables")), decreasing = TRUE)
+  if (!length(runs)) return(NULL)
+  ids <- function(d) unique(sub("_(estimates|diagnostics)\\.csv$", "", basename(Sys.glob(file.path(d, "*_estimates.csv")) |> c(Sys.glob(file.path(d, "*_diagnostics.csv"))))))
+  if (is.null(now)) now <- ids(file.path(study, "03_pairs", pair_folder, "04_tables"))
+  old <- intersect(ids(runs[1]), names(METHOD_NAMES)); gone <- setdiff(old, c(now, "steiger", "loo"))
+  if (!length(gone)) return(NULL)
+  list(run = basename(dirname(dirname(runs[1]))), methods = as.list(old), dropped = as.list(gone), names = as.list(unname(METHOD_NAMES[gone])))
+}
+
+#' Round 118 (I-93): the saved analysis data of a pair checked again with the dataset validator (values_check), so results built on
+#' data that fail it (odds ratios stored as beta, P or frequencies out of range) are never shown as valid, even when the dataset has
+#' left the Data library. NULL when the data pass; else the problems, side by side.
+pair_data_check <- function(pd, est = NULL) {
+  f <- Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv")); if (!length(f)) return(NULL)
+  d <- utils::read.csv(f[1], stringsAsFactors = FALSE); if (!all(c("beta_y", "se_y") %in% names(d))) return(NULL)
+  sc <- unique(unlist(lapply(est %||% list(), function(m) vapply(m, function(e) as.character(e$scale %||% ""), ""))))
+  side <- function(b, s, p, f, bin) { x <- data.frame(beta = b, se = s); if (!is.null(p)) x$p <- p; if (!is.null(f)) x$eaf <- f; values_check(x, bin)$block }
+  g <- function(k) if (k %in% names(d)) d[[k]] else NULL
+  by <- side(d$beta_y, d$se_y, g("p_y"), g("eaf_y"), "log_or" %in% sc); bx <- if (all(c("beta_x", "se_x") %in% names(d))) side(d$beta_x, d$se_x, g("p_x"), g("eaf_x"), FALSE) else character()
+  if (!length(by) && !length(bx)) return(NULL)
+  list(outcome = as.list(by), exposure = as.list(bx), text = paste(c(if (length(bx)) paste("Exposure data:", paste(bx, collapse = " ")), if (length(by)) paste("Outcome data:", paste(by, collapse = " "))), collapse = " "))
 }

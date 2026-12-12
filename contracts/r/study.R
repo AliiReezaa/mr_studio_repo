@@ -59,6 +59,10 @@ pair_folder_name <- function(index, exposure_label, outcome_label) {
 #' Round 116: a multivariable model ("A + B + C") is named MV- and a short part of every exposure, so the folder shows all of them
 #' (before, the joined label was cut at 30 characters and only the first exposure showed).
 exposure_slug <- function(label) {
+  # Round 118 (I-85): a sensitivity tag at the end ("[harmonisation: action 1]", "[without 5]") is kept whole, so two sets of one pair never share a folder name
+  tag <- regmatches(as.character(label), regexpr(" \\[[^]]+\\]$", as.character(label)))
+  if (length(tag) && nzchar(tag)) { ts <- slugify(sub("^harmonisation-", "", slugify(tag, 30L)), 18L); base <- sub(" \\[[^]]+\\]$", "", as.character(label))
+    return(paste0(exposure_slug(base) |> substr(1L, 29L - nchar(ts)) |> sub(pattern = "-+$", replacement = ""), "-", ts)) }
   parts <- strsplit(as.character(label), " + ", fixed = TRUE)[[1]]
   if (length(parts) < 2L) return(slugify(label, 30L))
   w <- max(4L, floor((30L - 3L) / length(parts)) - 1L)

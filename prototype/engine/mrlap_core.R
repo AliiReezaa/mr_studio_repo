@@ -9,12 +9,14 @@ MRLAP_SAFE_SHARE <- 0.85   # Round 86: measured on real data, like CAUSE (Round 
 
 #' MRlap's input for one trait: rsid chr pos a1 a2 beta se N. Positions come from the dataset, or from the 1000 Genomes panel's .bim
 #' (`posmap`, rsID -> chr/pos) when the dataset has none; variants without a position are left out.
-mrlap_prepare <- function(d, posmap = NULL) {
+mrlap_prepare <- function(d, posmap = NULL, use_file_pos = TRUE) {
   led <- list(rows = nrow(d))
   if (!("snp" %in% names(d))) stop("MRlap needs rsIDs; this dataset identifies variants by position only.")
   if (!("n" %in% names(d)) || all(is.na(d$n))) stop("MRlap needs the sample size; give it when importing the dataset.")
   chr <- if ("chr" %in% names(d)) suppressWarnings(as.integer(sub("^chr", "", d$chr, ignore.case = TRUE))) else rep(NA_integer_, nrow(d))
   pos <- if ("pos" %in% names(d)) suppressWarnings(as.numeric(d$pos)) else rep(NA_real_, nrow(d))
+  if (!isTRUE(use_file_pos)) { chr[] <- NA_integer_; pos[] <- NA_real_ }
+  led$positions <- if (isTRUE(use_file_pos)) "from the dataset (GRCh37)" else "from the 1000 Genomes panel (GRCh37) by rsID, because the dataset's build is not GRCh37 or is unknown"   # Round 118 (I-110): a build other than GRCh37 (or unknown) takes every position from the panel by rsID
   miss <- is.na(chr) | is.na(pos)
   if (any(miss) && !is.null(posmap)) { i <- match(d$snp[miss], posmap$snp); chr[miss] <- posmap$chr[i]; pos[miss] <- posmap$pos[i] }
   out <- data.frame(rsid = d$snp, chr = chr, pos = pos, a1 = d$ea, a2 = d$oa, beta = d$beta, se = d$se, N = d$n, stringsAsFactors = FALSE)
@@ -61,9 +63,11 @@ mrlap_pair_prepare <- function(h, pair, root = studies_root(), ldsc = ldsc_ref_d
     if (!file.exists(file.path(h$dir, f))) {
       d <- ds[[k]]$data
       bim <- Find(file.exists, file.path(ld_panel_dir(), paste0(c(lr$pop, "EUR", "EAS", "AFR", "AMR", "SAS"), ".bim")))   # Round 81: positions are the same in every panel
-      if (is.null(posmap) && (!all(c("chr", "pos") %in% names(d)) || anyNA(d$pos)) && !is.null(bim)) {
+      b37 <- mrlap_build37(ds[[k]]$recipe)   # Round 118 (I-110): MRlap's LD scores and the panel are GRCh37
+      if (is.null(posmap) && (!b37 || !all(c("chr", "pos") %in% names(d)) || anyNA(d$pos)) && !is.null(bim)) {
         b <- data.table::fread(bim, select = c(1, 2, 4), col.names = c("chr", "snp", "pos")); posmap <- as.data.frame(b) }
-      m <- mrlap_prepare(d, posmap)
+      if (!b37 && is.null(posmap)) stop(sprintf("MRlap needs GRCh37 positions. \"%s\" was declared genome build %s, and the 1000 Genomes panel that gives GRCh37 positions from rsIDs is not installed. Install the panel (Settings) or import a GRCh37 file.", tr, mrlap_build_word(ds[[k]]$recipe)), call. = FALSE)
+      m <- mrlap_prepare(d, posmap, use_file_pos = b37)
       if (nrow(m) < 200000L) stop(sprintf("\"%s\" has %s usable variants; MRlap needs genome-wide summary statistics.", tr, format(nrow(m), big.mark = ",")))
       data.table::fwrite(m, file.path(h$dir, f), sep = "\t")
       jf <- sub("\\.tsv\\.gz$", "_preparation.json", f); atomic_write_text(file.path(h$dir, jf), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
@@ -107,3 +111,8 @@ mrlap_text <- function(res) {
           o$instruments, o$int_crosstrait, l[["x"]], l[["y"]], f(o), f(k), if (is.finite(ch)) sprintf(", a change of %s%.0f%%", if (ch > 0) "+" else "", ch) else "", format(signif(d$p, 2)),
           if (is.finite(d$p) && d$p < 0.05) "; the difference is statistically detectable, and its size shows how much these biases matter" else "; no detectable bias from these sources")
 }
+
+#' Round 118 (I-110): whether a dataset's positions are GRCh37 (OpenGWAS data always are); "Unknown" is not.
+mrlap_build37 <- function(rec) { if (identical(rec$source$type, "opengwas")) return(TRUE)
+  b <- tolower(trimws(as.character(rec$facts$build %||% rec$source$build %||% "")[1])); isTRUE(b %in% c("37", "grch37", "hg19", "b37")) }
+mrlap_build_word <- function(rec) { b <- trimws(as.character(rec$facts$build %||% rec$source$build %||% "")[1]); if (is.na(b) || !nzchar(b) || tolower(b) == "unknown") "unknown" else if (grepl("^[0-9]+$", b)) paste0("GRCh", b) else b }
