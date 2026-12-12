@@ -3863,7 +3863,8 @@ expect("Round 118 (I-106): the multivariable overlap question starts from the Ch
 expect("Round 118 (I-107): the workbook writes every number in full precision (a P of 1e-300 stays 1e-300) and an underflowed P as '< 1e-300', never 0", {
   f <- tempfile(fileext = ".xlsx"); xlsx_write(f, list(Diagnostics = data.frame(name = c("Q", "Rucker", "Steiger"), value = c(1500.5, 12.25, 3), p = c(5.02e-246, 1e-300, 0), est = c(0.123456789012345, -0.0065, 2))))
   d <- tempfile("x"); utils::unzip(f, exdir = d); x <- paste(readLines(file.path(d, "xl", "worksheets", "sheet1.xml"), warn = FALSE), collapse = "")
-  grepl("<v>5.02e-246</v>", x, fixed = TRUE) && grepl("<v>1e-300</v>", x, fixed = TRUE) && grepl("&lt; 1e-300", x, fixed = TRUE) && grepl("<v>0.123456789012345</v>", x, fixed = TRUE) && !grepl("0.0000000000", x, fixed = TRUE) })
+  vs <- as.numeric(regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]); near <- function(a) any(abs(vs - a) <= abs(a) * 1e-13)   # Round 118: arm64 R parses tiny literals a few ulps apart, so compare numbers, not strings
+  near(5.02e-246) && near(1e-300) && near(0.123456789012345) && near(-0.0065) && grepl("&lt; 1e-300", x, fixed = TRUE) && !any(vs == 0) && !grepl("0.0000000000", x, fixed = TRUE) })
 rc118 <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 expect("Round 118 (I-108.1-3): the mediation script finds its study folder; the mediation figure has its own redraw script; a binary outcome is drawn as OR on a log scale", {
   sc <- paste(mediation_script(list(x_id = "a", y_id = "b", x_label = "A", y_label = "B", scale = "log_or", ci_level = 0.95, uni_method = "ivw_mre", total = "P01", mediators = list(list(id = "m", label = "M", xm = "P02", direct = "P03")), joint = NULL)), collapse = "\n")
