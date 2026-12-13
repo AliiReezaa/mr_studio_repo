@@ -3864,7 +3864,9 @@ expect("Round 118 (I-107): the workbook writes every number in full precision (a
   f <- tempfile(fileext = ".xlsx"); xlsx_write(f, list(Diagnostics = data.frame(name = c("Q", "Rucker", "Steiger"), value = c(1500.5, 12.25, 3), p = c(5.02e-246, 1e-300, 0), est = c(0.123456789012345, -0.0065, 2))))
   d <- tempfile("x"); utils::unzip(f, exdir = d); x <- paste(readLines(file.path(d, "xl", "worksheets", "sheet1.xml"), warn = FALSE), collapse = "")
   vs <- as.numeric(regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]); near <- function(a) any(abs(vs - a) <= abs(a) * 1e-13)   # Round 118: arm64 R parses tiny literals a few ulps apart, so compare numbers, not strings
-  near(5.02e-246) && near(1e-300) && near(0.123456789012345) && near(-0.0065) && grepl("&lt; 1e-300", x, fixed = TRUE) && !any(vs == 0) && !grepl("0.0000000000", x, fixed = TRUE) })
+  ok <- c(a = near(5.02e-246), b = near(1e-300), c = near(0.123456789012345), d = near(-0.0065), e = grepl("&lt; 1e-300", x, fixed = TRUE), f = !any(vs == 0), g = !grepl("0.0000000000", x, fixed = TRUE))
+  if (!all(ok %in% TRUE)) message("I-107 detail: ", paste(names(ok), ok, collapse = " "), " | ", R.version$arch, " | ", substr(gsub("^.*<sheetData>|</sheetData>.*$", "", x), 1, 1500))
+  all(ok %in% TRUE) })
 rc118 <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 expect("Round 118 (I-108.1-3): the mediation script finds its study folder; the mediation figure has its own redraw script; a binary outcome is drawn as OR on a log scale", {
   sc <- paste(mediation_script(list(x_id = "a", y_id = "b", x_label = "A", y_label = "B", scale = "log_or", ci_level = 0.95, uni_method = "ivw_mre", total = "P01", mediators = list(list(id = "m", label = "M", xm = "P02", direct = "P03")), joint = NULL)), collapse = "\n")
