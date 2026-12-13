@@ -22,6 +22,7 @@ h <- studio_new("Test study")
 expect("new study has the folder tree and appears in the list", all(dir.exists(file.path(h$dir, STUDY_FOLDERS))) && "Test study" %in% studies_list())
 expect("creating the same name twice is refused", grepl("already exists", err_of(studio_new("Test study"))))
 r <- studio_run(h, "Demo exposure", "Demo outcome", d$input)
+if (!identical(r$replay$status, "identical")) message("replay detail: ", r$replay$status, " | max_rel_diff ", r$replay$max_rel_diff, " | ", paste(r$replay$console_tail, collapse = " / "))   # Round 118: a Windows runner failed the replays once
 expect("first run finished with both methods ok and an identical replay",
        !r$reused && all(vapply(r$results, function(x) x$status, "") == "ok") && identical(r$replay$status, "identical"))
 res <- pair_results(h$dir, r$pair_folder)
@@ -3863,7 +3864,7 @@ expect("Round 118 (I-106): the multivariable overlap question starts from the Ch
 expect("Round 118 (I-107): the workbook writes every number in full precision (a P of 1e-300 stays 1e-300) and an underflowed P as '< 1e-300', never 0", {
   f <- tempfile(fileext = ".xlsx"); xlsx_write(f, list(Diagnostics = data.frame(name = c("Q", "Rucker", "Steiger"), value = c(1500.5, 12.25, 3), p = c(5.02e-246, 1e-300, 0), est = c(0.123456789012345, -0.0065, 2))))
   d <- tempfile("x"); utils::unzip(f, exdir = d); x <- paste(readLines(file.path(d, "xl", "worksheets", "sheet1.xml"), warn = FALSE), collapse = "")
-  vs <- as.numeric(regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]); near <- function(a) any(abs(vs - a) <= abs(a) * 1e-13)   # Round 118: arm64 R parses tiny literals a few ulps apart, so compare numbers, not strings
+  vs <- as.numeric(regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]); near <- function(a) any(abs(vs / a - 1) <= 1e-12)   # Round 118: arm64 R reads the literal 1e-300 as 9.99999999999999e-301, so compare ratios (a tolerance near 1e-313 is below the normal range)
   ok <- c(a = near(5.02e-246), b = near(1e-300), c = near(0.123456789012345), d = near(-0.0065), e = grepl("&lt; 1e-300", x, fixed = TRUE), f = !any(vs == 0), g = !grepl("0.0000000000", x, fixed = TRUE))
   if (!all(ok %in% TRUE)) message("I-107 detail: ", paste(names(ok), ok, collapse = " "), " | ", R.version$arch, " | ", substr(gsub("^.*<sheetData>|</sheetData>.*$", "", x), 1, 1500))
   all(ok %in% TRUE) })
