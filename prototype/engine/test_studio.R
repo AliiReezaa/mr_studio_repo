@@ -3864,10 +3864,13 @@ expect("Round 118 (I-106): the multivariable overlap question starts from the Ch
 expect("Round 118 (I-107): the workbook writes every number in full precision (a P of 1e-300 stays 1e-300) and an underflowed P as '< 1e-300', never 0", {
   f <- tempfile(fileext = ".xlsx"); xlsx_write(f, list(Diagnostics = data.frame(name = c("Q", "Rucker", "Steiger"), value = c(1500.5, 12.25, 3), p = c(5.02e-246, 1e-300, 0), est = c(0.123456789012345, -0.0065, 2))))
   d <- tempfile("x"); utils::unzip(f, exdir = d); x <- paste(readLines(file.path(d, "xl", "worksheets", "sheet1.xml"), warn = FALSE), collapse = "")
-  vs <- as.numeric(regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]); near <- function(a) any(abs(vs / a - 1) <= 1e-12)   # Round 118: arm64 R reads the literal 1e-300 as 9.99999999999999e-301, so compare ratios (a tolerance near 1e-313 is below the normal range)
-  ok <- c(a = near(5.02e-246), b = near(1e-300), c = near(0.123456789012345), d = near(-0.0065), e = grepl("&lt; 1e-300", x, fixed = TRUE), f = !any(vs == 0), g = !grepl("0.0000000000", x, fixed = TRUE))
-  if (!all(ok %in% TRUE)) message("I-107 detail: ", paste(names(ok), ok, collapse = " "), " | ", R.version$arch, " | ", substr(gsub("^.*<sheetData>|</sheetData>.*$", "", x), 1, 1500))
-  all(ok %in% TRUE) })
+  # Round 118: compare with the value as it is held in memory, written the same way (15 significant digits). R on Apple Silicon has no
+  # extended precision, so it reads the literal 1e-300 as 9.99999999999999e-301 and reads such strings back with a larger error (CI runs 72 to 74);
+  # comparing text with text avoids reading numbers back at all.
+  vs <- regmatches(x, gregexpr("(?<=<v>)[^<]+(?=</v>)", x, perl = TRUE))[[1]]; want <- sprintf("%.15g", c(1500.5, 12.25, 3, 5.02e-246, 1e-300, 0.123456789012345, -0.0065, 2))
+  ok <- c(cells = setequal(vs, want), lt = grepl("&lt; 1e-300", x, fixed = TRUE), digits = "0.123456789012345" %in% vs, nozero = !("0" %in% vs))
+  if (!all(ok)) message("I-107 detail: ", paste(names(ok), ok, collapse = " "), " | written ", paste(vs, collapse = " "), " | expected ", paste(want, collapse = " "))
+  all(ok) })
 rc118 <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
 expect("Round 118 (I-108.1-3): the mediation script finds its study folder; the mediation figure has its own redraw script; a binary outcome is drawn as OR on a log scale", {
   sc <- paste(mediation_script(list(x_id = "a", y_id = "b", x_label = "A", y_label = "B", scale = "log_or", ci_level = 0.95, uni_method = "ivw_mre", total = "P01", mediators = list(list(id = "m", label = "M", xm = "P02", direct = "P03")), joint = NULL)), collapse = "\n")
