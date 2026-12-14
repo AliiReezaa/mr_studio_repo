@@ -5551,4 +5551,77 @@ local({
   expect("Round 119 I-176: the engine tests start in the background once the runtime and BUILD_INFO.json are final, run whole beside the contract tests and the installer build, and a later step waits and fails the build on any failure or unfinished run; package downloads and compiled crates are cached, the environment is solved fresh and the bundle folder is emptied before building",
     order && runs && waits && cache)
 })
+# Round 119 (I-180): build-77 failed on both Macs and the smoke test failed everywhere. gfortran and gfortran_osx-* are built only from
+# their recipe files (symlinks and activation scripts; the compiler itself comes from gfortran_impl with its GCC source), so their recipe
+# folder is their whole source and they are not missing. A comment with an apostrophe inside a single-quoted PowerShell block broke the
+# bash script of the smoke test; every bash run block of the workflows is now checked with bash -n.
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); ci <- file.path(rd, "prototype", "ci")
+  py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]; coll <- FALSE
+  if (!is.na(py)) {
+    w <- tempfile("cs180_"); f <- tempfile(fileext = ".py")
+    writeLines(c(
+      "import json, pathlib, subprocess, sys, tarfile",
+      "w = pathlib.Path(sys.argv[1]); ci = sys.argv[2]; sys.path.insert(0, ci); import collect_sources as c",
+      "def rec(name, files):",
+      "    d = w / 'pkgs' / name / 'info' / 'recipe'",
+      "    for k, v in files.items(): (d / k).parent.mkdir(parents=True, exist_ok=True); (d / k).write_text(v)",
+      "    return d",
+      "ok = [c.recipe_only(rec('w-1-0', {'meta.yaml': 'package:\\n  name: w\\nbuild:\\n  number: 0\\n', 'parent/meta.yaml': 'package:\\n  name: wp\\noutputs:\\n  - name: w\\n', 'install_symlink.sh': 'ln -s a b\\n'})),",
+      "      not c.recipe_only(rec('p-1-0', {'meta.yaml': 'package:\\n  name: p\\n', 'parent/meta.yaml': 'package:\\n  name: pp\\nsource:\\n  url: https://x.org/p.tgz\\n'})),",
+      "      not c.recipe_only(rec('q-1-0', {'meta.yaml': 'package:\\n  name: q\\nsource:  # [osx]\\n  path: ../src\\n'})),",
+      "      not c.recipe_only(rec('r-1-0', {'rendered_recipe.yaml': 'recipe:\\n  package:\\n    name: r\\nfinalized_sources:\\n- path: src\\n'})),",
+      "      c.recipe_only(rec('t-1-0', {'rendered_recipe.yaml': 'recipe:\\n  package:\\n    name: t\\nfinalized_sources: []\\n'})),",
+      "      not c.recipe_only(rec('s-1-0', {'build.sh': 'make\\n'}))]",
+      "(w / 'rt' / 'conda-meta').mkdir(parents=True); (w / 'rt' / 'lib').mkdir(); (w / 'rt' / 'lib' / 'x.so').write_text('x')",
+      "(w / 'rt' / 'conda-meta' / 'w.json').write_text(json.dumps({'name': 'w', 'version': '1', 'fn': 'w-1-0.conda', 'license': 'GPL-3.0-or-later', 'files': ['lib/x.so']}))",
+      "pl = w / 'pl'; (pl / 'plink-ng-x' / '1.9').mkdir(parents=True); (pl / 'plink-ng-x' / '1.9' / 'p.c').write_text('x')",
+      "with tarfile.open(w / 'plink.tgz', 'w:gz') as t: t.add(pl / 'plink-ng-x', arcname='plink-ng-x')",
+      "out = w / 'o.tar.gz'",
+      "r = subprocess.run([sys.executable, '-I', ci + '/collect_sources.py', '--runtime', str(w / 'rt'), '--pkgs', str(w / 'pkgs'), '--system', 't', '--out', str(out), '--plink-url', (w / 'plink.tgz').as_uri()], capture_output=True, text=True)",
+      "names = tarfile.open(out).getnames() if out.exists() else []",
+      "ok += [r.returncode == 0, 'MR-Studio-sources-t/conda/w-1/recipe/install_symlink.sh' in names, 'MR-Studio-sources-t/MISSING.txt' not in names, 'w-1: built only from its recipe files, which are included' in r.stdout]",
+      "(w / 'rt' / 'conda-meta' / 'q.json').write_text(json.dumps({'name': 'q', 'version': '1', 'fn': 'q-1-0.conda', 'license': 'GPL-2.0', 'files': ['lib/x.so']}))",
+      "r = subprocess.run([sys.executable, '-I', ci + '/collect_sources.py', '--runtime', str(w / 'rt'), '--pkgs', str(w / 'pkgs'), '--system', 't', '--out', str(out), '--dry-run'], capture_output=True, text=True)",
+      "ok += [r.returncode == 1, 'q-1: no source in its recipe' in r.stdout]",
+      "print(' '.join(str(x) for x in ok))"), f)
+    o <- suppressWarnings(system2(py, c("-I", shQuote(f), shQuote(w), shQuote(ci)), stdout = TRUE, stderr = FALSE))
+    coll <- identical(o, paste(rep("True", 12), collapse = " "))
+    unlink(c(w, f), recursive = TRUE); unlink(file.path(ci, "__pycache__"), recursive = TRUE)
+  }
+  run_blocks <- function(wl) {
+    out <- list(); i <- 1L
+    while (i <= length(wl)) {
+      m <- regmatches(wl[i], regexec("^( *)(- )?run: *(.*)$", wl[i]))[[1]]
+      if (length(m)) {
+        ind <- nchar(m[2]) + nchar(m[3]); st <- max(which(grepl("^ *- ", wl[seq_len(i)]))); sh <- grep("^ *shell: *", wl[st:i], value = TRUE)
+        if (m[4] %in% c("|", ">")) {
+          j <- i + 1L; body <- character()
+          while (j <= length(wl) && (!nzchar(trimws(wl[j])) || (nchar(wl[j]) - nchar(sub("^ +", "", wl[j]))) > ind)) { body <- c(body, wl[j]); j <- j + 1L }
+          txt <- sub(paste0("^ {0,", ind + 2L, "}"), "", body)
+        } else { txt <- m[4]; j <- i + 1L }
+        if (!length(sh) || grepl("bash", sh[1])) out[[length(out) + 1L]] <- list(line = i, text = gsub("\\$\\{\\{[^}]*\\}\\}", "X", txt))
+        i <- j
+      } else i <- i + 1L
+    }
+    out
+  }
+  bash_bad <- function(blocks) {
+    bad <- integer()
+    for (b in blocks) {
+      tf <- tempfile(fileext = ".sh"); writeBin(charToRaw(paste0(paste(b$text, collapse = "\n"), "\n")), tf)
+      r <- suppressWarnings(system2("bash", c("-n", shQuote(normalizePath(tf, winslash = "/"))), stdout = TRUE, stderr = TRUE)); unlink(tf)
+      if (!is.null(attr(r, "status"))) bad <- c(bad, b$line)
+    }
+    bad
+  }
+  have_bash <- nzchar(Sys.which("bash")); syn <- FALSE; nb <- 0L
+  if (have_bash) {
+    blocks <- unlist(lapply(Sys.glob(file.path(rd, ".github", "workflows", "*.yml")), function(p) run_blocks(readLines(p, warn = FALSE))), recursive = FALSE); nb <- length(blocks)
+    broken <- c("jobs:", "  b:", "    steps:", "      - name: x", "        run: |", "          powershell -Command '", "            # the app's engine", "            if (1) { exit 1 }'", "      - name: y", "        shell: python", "        run: print('a')")
+    syn <- nb >= 20L && !length(bash_bad(blocks)) && identical(bash_bad(run_blocks(broken)), 5L) && length(run_blocks(broken)) == 1L
+  } else syn <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
+  expect("Round 119 I-180: packages built only from their recipe files (gfortran) are covered by their recipe, a recipe that names a source it cannot give stays missing, and every bash run block of the workflows parses (a stray apostrophe in a quoted PowerShell block is caught)",
+    isTRUE(coll) && isTRUE(syn))
+})
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

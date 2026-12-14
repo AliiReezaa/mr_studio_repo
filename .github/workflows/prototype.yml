@@ -507,7 +507,7 @@ jobs:
               if (-not $exe) { Write-Error "installed app not found"; exit 1 }
               $p = Start-Process -FilePath $exe.FullName -Wait -PassThru
               Start-Sleep -Seconds 3
-              # Round 119 (I-176): only the app's own engine counts; the engine tests run their own Rterm beside this step
+              # Round 119 (I-176): only the engine of the installed app counts; the engine tests run their own Rterm beside this step
               if (Get-Process -Name Rterm -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$($exe.DirectoryName)*" }) { Write-Error "engine left running"; exit 1 }
               exit $p.ExitCode'
           fi
@@ -539,7 +539,7 @@ jobs:
           cat "$RUNNER_TEMP/engine-tests.log"
           CODE="$(tr -d '\r\n' < "$RUNNER_TEMP/engine-tests.exit")"
           SUMMARY="$(tr -d '\r' < "$RUNNER_TEMP/engine-tests.log" | grep -E '^[0-9]+ passed, [0-9]+ failed$' | tail -n 1)"
-          LINES="$(grep -cE '^(PASS|FAIL) ' "$RUNNER_TEMP/engine-tests.log")"
+          LINES="$(grep -cE '^(PASS|FAIL) ' "$RUNNER_TEMP/engine-tests.log" || true)"
           echo "exit code $CODE; summary: ${SUMMARY:-none}; PASS/FAIL lines: $LINES"
           [[ "$CODE" == 0 && -n "$SUMMARY" ]] || exit 1
           [[ "$SUMMARY" == "$LINES passed, 0 failed" ]] || { echo "the summary does not match the tests in the log"; exit 1; }

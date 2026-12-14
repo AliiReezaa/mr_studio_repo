@@ -84,6 +84,17 @@ def fetch(url, dest, tries=3, deadline=300, quiet=False):
     return False
 
 
+def recipe_only(recipe_dir):
+    """True when no recipe file (the package's own or its parent's) has a source key: the package was built only from its recipe files.
+    A recipe that names a source that cannot be read is not this case and stays missing."""
+    files = [f for f in recipe_dir.rglob("*") if f.is_file() and f.name in ("meta.yaml", "recipe.yaml", "rendered_recipe.yaml")]
+    if not files:
+        return False
+    # an empty list or map (rattler-build writes "finalized_sources: []" for recipe-only packages) is not a source
+    pat = re.compile(r"^[ \t]*(-[ \t]*)?(source|finalized_sources|finalized_cache_sources)[ \t]*:(?![ \t]*(\[\]|\{\}|null|~)[ \t]*(#.*)?$)", re.M)
+    return not any(pat.search(f.read_text(encoding="utf-8", errors="replace")) for f in files)
+
+
 def recipe_sources(recipe_dir):
     """The source entries of a rendered conda recipe: list of dicts with urls (alternatives), sha256, md5, git_url, git_rev.
     rattler-build packages keep their recipe.yaml as a template (urls with ${{ version }}) and the filled-in one in
@@ -215,6 +226,12 @@ def main():
             srcs = recipe_sources(c["recipe"]) if c["recipe"] else []
             if c["name"] in BINARY_REPACKAGED:
                 srcs = [{"urls": [u.format(v=c["version"]) for u in BINARY_REPACKAGED[c["name"]]], "sha256": None, "md5": None, "git_url": None, "git_rev": None}]
+            if not srcs and c["recipe"] and recipe_only(c["recipe"]):
+                # Round 119 (I-180): built only from its recipe files (wrapper scripts, symlinks, activation scripts, e.g. gfortran),
+                # so the recipe folder added below is its complete source
+                index.append((tag, c["license"], "", "", f"conda/{tag}/recipe (built only from its recipe files)"))
+                print(f"{tag}: built only from its recipe files, which are included", flush=True)
+                continue
             if not srcs:
                 missing.append(f"{tag}: no source in its recipe ({'no recipe' if not c['recipe'] else c['recipe']})")
                 continue
