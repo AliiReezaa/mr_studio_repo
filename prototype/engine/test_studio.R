@@ -22,6 +22,7 @@ h <- studio_new("Test study")
 expect("new study has the folder tree and appears in the list", all(dir.exists(file.path(h$dir, STUDY_FOLDERS))) && "Test study" %in% studies_list())
 expect("creating the same name twice is refused", grepl("already exists", err_of(studio_new("Test study"))))
 r <- studio_run(h, "Demo exposure", "Demo outcome", d$input)
+message("cpu: ", Sys.getenv("PROCESSOR_IDENTIFIER", "not reported"), " | BLAS: ", basename(La_library()))
 if (!identical(r$replay$status, "identical")) message("replay detail: ", r$replay$status, " | max_rel_diff ", r$replay$max_rel_diff, " | ", paste(r$replay$console_tail, collapse = " / "))   # Round 118: a Windows runner failed the replays once
 expect("first run finished with both methods ok and an identical replay",
        !r$reused && all(vapply(r$results, function(x) x$status, "") == "ok") && identical(r$replay$status, "identical"))
@@ -5613,17 +5614,24 @@ local({
     bad <- integer()
     for (b in blocks) {
       tf <- tempfile(fileext = ".sh"); writeBin(charToRaw(paste0(paste(b$text, collapse = "\n"), "\n")), tf)
-      r <- suppressWarnings(system2("bash", c("-n", shQuote(normalizePath(tf, winslash = "/"))), stdout = TRUE, stderr = TRUE)); unlink(tf)
+      r <- suppressWarnings(system2(bash, c("-n", shQuote(normalizePath(tf, winslash = "/"))), stdout = TRUE, stderr = TRUE)); unlink(tf)
       if (!is.null(attr(r, "status"))) bad <- c(bad, b$line)
     }
     bad
   }
-  have_bash <- nzchar(Sys.which("bash")); syn <- FALSE; nb <- 0L
+  # Round 119 (I-182): bash by its full path, checked to answer. On Windows a bare "bash" is looked up in System32 before PATH, where the
+  # runner has the WSL launcher (no Linux installed), so every block failed there; Git for Windows' bash is the one the workflow uses
+  cand <- c(if (.Platform$OS.type == "windows") file.path(Sys.getenv(c("ProgramFiles", "ProgramW6432")), "Git", "usr", "bin", "bash.exe"), unname(Sys.which("bash")))
+  cand <- unique(cand[nzchar(cand) & file.exists(cand) & !grepl("[/\\\\]system32[/\\\\]", cand, ignore.case = TRUE)]); bash <- ""
+  for (b in cand) if (identical(suppressWarnings(tryCatch(system2(b, c("-c", shQuote("echo ok")), stdout = TRUE, stderr = FALSE), error = function(e) "")), "ok")) { bash <- b; break }
+  have_bash <- nzchar(bash); syn <- FALSE; nb <- 0L
   if (have_bash) {
     blocks <- unlist(lapply(Sys.glob(file.path(rd, ".github", "workflows", "*.yml")), function(p) run_blocks(readLines(p, warn = FALSE))), recursive = FALSE); nb <- length(blocks)
     broken <- c("jobs:", "  b:", "    steps:", "      - name: x", "        run: |", "          powershell -Command '", "            # the app's engine", "            if (1) { exit 1 }'", "      - name: y", "        shell: python", "        run: print('a')")
-    syn <- nb >= 20L && !length(bash_bad(blocks)) && identical(bash_bad(run_blocks(broken)), 5L) && length(run_blocks(broken)) == 1L
-  } else syn <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
+    bb <- bash_bad(blocks); syn <- nb >= 20L && !length(bb) && identical(bash_bad(run_blocks(broken)), 5L) && length(run_blocks(broken)) == 1L
+    if (!syn) message("I-180 detail: bash ", bash, " | blocks ", nb, " | failing lines ", paste(utils::head(bb, 5), collapse = " "))
+  } else { syn <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true"); if (!syn) message("I-180 detail: no working bash among ", paste(cand, collapse = "; ")) }
+  if (!isTRUE(coll)) message("I-180 detail: collector checks gave ", if (exists("o", inherits = FALSE)) paste(o, collapse = " ") else "no python")
   expect("Round 119 I-180: packages built only from their recipe files (gfortran) are covered by their recipe, a recipe that names a source it cannot give stays missing, and every bash run block of the workflows parses (a stray apostrophe in a quoted PowerShell block is caught)",
     isTRUE(coll) && isTRUE(syn))
 })
@@ -5635,16 +5643,48 @@ local({
   wf <- paste(readLines(file.path(rd, ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n")
   ga <- readLines(file.path(rd, ".gitattributes"), warn = FALSE); ts <- readLines(file.path(args_dir, "test_studio.R"), warn = FALSE)
   pd <- tempfile("p181-"); dir.create(file.path(pd, "02_scripts"), recursive = TRUE); dir.create(file.path(pd, "03_console"))
-  writeLines("cat('MKL=', Sys.getenv('MKL_NUM_THREADS'), ' LAYER=', Sys.getenv('MKL_THREADING_LAYER'), ' OMP=', Sys.getenv('OMP_NUM_THREADS'), '\\n', sep = '')", file.path(pd, "02_scripts", "00_run_all.R"))
+  writeLines("cat('MKL=', Sys.getenv('MKL_NUM_THREADS'), ' LAYER=', Sys.getenv('MKL_THREADING_LAYER'), ' CBWR=', Sys.getenv('MKL_CBWR'), ' OMP=', Sys.getenv('OMP_NUM_THREADS'), '\\n', sep = '')", file.path(pd, "02_scripts", "00_run_all.R"))
   old <- Sys.getenv("MKL_NUM_THREADS", unset = NA); Sys.setenv(MKL_NUM_THREADS = "4")
   o <- tryCatch(run_in_dir(pd, run_pair_script(pd)), error = function(e) NULL)
   after <- Sys.getenv("MKL_NUM_THREADS"); if (is.na(old)) Sys.unsetenv("MKL_NUM_THREADS") else Sys.setenv(MKL_NUM_THREADS = old); unlink(pd, recursive = TRUE)
-  child <- !is.null(o) && any(grepl("MKL=1 LAYER=SEQUENTIAL OMP=1", o$console, fixed = TRUE)) && identical(after, "4")
-  stat <- grepl("OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\")", sc, fixed = TRUE) && grepl("Sys.setenv(OMP_NUM_THREADS = \"1\", OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\", RHOME = R.home())", sc, fixed = TRUE) &&
-    grepl("echo \"MKL_NUM_THREADS=1\" >> \"$GITHUB_ENV\"\n          echo \"MKL_THREADING_LAYER=SEQUENTIAL\" >> \"$GITHUB_ENV\"", wf, fixed = TRUE) &&
-    grepl(".env(\"MKL_THREADING_LAYER\", \"SEQUENTIAL\")", paste(readLines(file.path(rd, "prototype", "shell", "src", "engine.rs"), warn = FALSE), collapse = "\n"), fixed = TRUE) && identical(unname(lab_engine_cmd("/x", r_home = "/r")$env["MKL_THREADING_LAYER"]), "SEQUENTIAL") && "prototype/engine/data/** -text" %in% ga && !grepl("actions/checkout@v[0-6]\\b", wf) &&
+  child <- !is.null(o) && any(grepl("MKL=1 LAYER=SEQUENTIAL CBWR=COMPATIBLE OMP=1", o$console, fixed = TRUE)) && identical(after, "4")
+  stat <- grepl("OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\", MKL_CBWR = \"COMPATIBLE\")", sc, fixed = TRUE) && grepl("Sys.setenv(OMP_NUM_THREADS = \"1\", OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\", MKL_CBWR = \"COMPATIBLE\", RHOME = R.home())", sc, fixed = TRUE) &&
+    grepl("echo \"MKL_NUM_THREADS=1\" >> \"$GITHUB_ENV\"\n          echo \"MKL_THREADING_LAYER=SEQUENTIAL\" >> \"$GITHUB_ENV\"\n          echo \"MKL_CBWR=COMPATIBLE\" >> \"$GITHUB_ENV\"", wf, fixed = TRUE) &&
+    all(vapply(c(".env(\"MKL_THREADING_LAYER\", \"SEQUENTIAL\")", ".env(\"MKL_CBWR\", \"COMPATIBLE\")"), grepl, TRUE, paste(readLines(file.path(rd, "prototype", "shell", "src", "engine.rs"), warn = FALSE), collapse = "\n"), fixed = TRUE)) && identical(unname(lab_engine_cmd("/x", r_home = "/r")$env[c("MKL_THREADING_LAYER", "MKL_CBWR")]), c("SEQUENTIAL", "COMPATIBLE")) && "prototype/engine/data/** -text" %in% ga && !grepl("actions/checkout@v[0-6]\\b", wf) &&
     !any(grepl("xml2::", ts, fixed = TRUE) & !grepl("grepl(\"xml2::", ts, fixed = TRUE)) && any(grepl("writeLines(\"x\", ro132); Sys.setenv(MRGUI_CONFIG_DIR = file.path(ro132, \"cfg\"))", ts, fixed = TRUE))
   expect("Round 119 I-181: script processes get one MKL thread (the Windows BLAS threads through TBB, which OMP_NUM_THREADS does not limit) and the caller's setting is restored; the CI sets it too; checksummed data files are kept byte for byte on Windows; no test needs xml2, which the runtime lacks",
     isTRUE(child) && isTRUE(stat))
+})
+# Round 119 (I-182): build-79. A root written one way and paths written the other way (on Windows RUNNER~1 against runneradmin, here a
+# link to the folder) are both made relative; an absolute path never gets the current drive put before it.
+local({
+  td <- tempfile("r182-"); dir.create(td); ln <- paste0(td, "-link"); made <- isTRUE(file.symlink(td, ln)) || (.Platform$OS.type == "windows" && isTRUE(Sys.junction(td, ln)))
+  real <- normalizePath(td, winslash = "/"); x <- list(list(data = list(s = c(paste0(real, "/03_pairs/a.R"), paste0(ln, "/03_pairs/b.R"), "/elsewhere/c.R"))))
+  y <- .fig_rel(x, ln); z <- .fig_rel(x, real); unlink(c(ln, td), recursive = TRUE)
+  expect("Round 119 I-182: a study root given through a link (or a Windows short name) and paths written in its full form are both made relative; an absolute file address keeps its form; the replay log names the CPU",
+    made && identical(y[[1]]$data$s, c("03_pairs/a.R", "03_pairs/b.R", "/elsewhere/c.R")) && identical(z[[1]]$data$s[1], "03_pairs/a.R") &&
+      identical(.file_url("/x y/z.html"), "file:///x%20y/z.html") && identical(.file_url("D:\\a b\\c.html"), "file:///D:/a%20b/c.html") &&
+      any(grepl("message(\"cpu: \", Sys.getenv(\"PROCESSOR_IDENTIFIER\"", readLines(file.path(args_dir, "test_studio.R"), warn = FALSE), fixed = TRUE)))
+})
+# Round 119 (I-182): build-79 Intel. Two GNU sources were lost when the main server failed and the GNU mirror network sent the runner to
+# a mirror without the files; three full GNU mirrors are now tried after them (checksum still required) and every failed address is printed.
+local({
+  ci <- file.path(normalizePath(file.path(args_dir, "..", "..")), "prototype", "ci"); src <- paste(readLines(file.path(ci, "collect_sources.py"), warn = FALSE), collapse = "\n")
+  py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]; alt <- FALSE
+  if (!is.na(py)) {
+    f <- tempfile(fileext = ".py")
+    writeLines(c("import sys; sys.path.insert(0, sys.argv[1]); import collect_sources as c",
+      "a = c.gnu_alternatives(['https://ftp.gnu.org/pub/gnu/gettext/gettext-1.0.tar.xz', 'https://x.org/g.tgz'])",
+      "b = c.gnu_alternatives(['http://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz'])",
+      "ok = [a[:2] == ['https://ftp.gnu.org/pub/gnu/gettext/gettext-1.0.tar.xz', 'https://x.org/g.tgz'], a[2] == 'https://ftpmirror.gnu.org/gnu/gettext/gettext-1.0.tar.xz',",
+      "      a[3:] == [m + 'gettext/gettext-1.0.tar.xz' for m in c.GNU_MIRRORS], len(c.GNU_MIRRORS) == 3, b[-1] == c.GNU_MIRRORS[-1] + 'libiconv/libiconv-1.18.tar.gz',",
+      "      c.gnu_alternatives(['https://cran.r-project.org/src/contrib/x.tar.gz']) == ['https://cran.r-project.org/src/contrib/x.tar.gz'], len(set(a)) == len(a),",
+      "      len(c.gnu_alternatives(['https://ftpmirror.gnu.org/readline/readline-8.3.tar.gz'])) == 5, len(c.gnu_alternatives(['https://mirrors.ocf.berkeley.edu/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.gz'])) == 4]",
+      "print(' '.join(str(x) for x in ok))"), f)
+    o <- suppressWarnings(system2(py, c("-I", shQuote(f), shQuote(ci)), stdout = TRUE, stderr = FALSE)); unlink(f); unlink(file.path(ci, "__pycache__"), recursive = TRUE)
+    alt <- identical(o, paste(rep("True", 9), collapse = " "))
+  } else alt <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
+  expect("Round 119 I-182: a GNU source is also tried on the GNU mirror network and three full GNU mirrors (checksum still required), and every failed address is printed",
+    isTRUE(alt) && grepl("urls = gnu_alternatives(s[\"urls\"])", src, fixed = TRUE) && grepl("if not (fetch(u, dest) if u in s[\"urls\"] else fetch(u, dest, tries=1, deadline=120)):", src, fixed = TRUE) && !grepl("quiet=u != urls[-1]", src, fixed = TRUE))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

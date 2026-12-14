@@ -188,8 +188,10 @@ local({
   say("Running ", length(scripts), " method script(s) in a fresh R process. Slow methods can take a few minutes.")
   old <- setwd(run); on.exit(setwd(old), add = TRUE)
   # RHOME: Rscript finds this R even when it was moved. Round 119 (I-181): MKL (the BLAS of the Windows runtime) threads through TBB,
-  # which OMP_NUM_THREADS does not limit (nor, per Intel, MKL_NUM_THREADS), so MKL is also switched to its sequential layer
-  env_new <- c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep), RHOME = R.home(), OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", MKL_THREADING_LAYER = "SEQUENTIAL")
+  # which OMP_NUM_THREADS does not limit (nor, per Intel, MKL_NUM_THREADS), so MKL is also switched to its sequential layer. Build-79:
+  # even then a run and its replay differed on some Windows runners, because MKL picks its code path by CPU and by the alignment of
+  # the data in memory; MKL_CBWR=COMPATIBLE fixes one path on every CPU and for any alignment
+  env_new <- c(R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep), RHOME = R.home(), OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", MKL_THREADING_LAYER = "SEQUENTIAL", MKL_CBWR = "COMPATIBLE")
   env_old <- Sys.getenv(names(env_new), unset = NA)    # the same on every operating system; restored afterwards
   do.call(Sys.setenv, as.list(env_new))
   on.exit(for (n in names(env_old)) if (is.na(env_old[[n]])) Sys.unsetenv(n) else do.call(Sys.setenv, stats::setNames(list(env_old[[n]]), n)), add = TRUE)
@@ -334,8 +336,8 @@ run_pair_script <- function(pair_dir, rscript = default_rscript(), console_name 
   # RHOME tells Rscript where this R lives (a moved runtime has no valid built-in location)
   # Round 119 (I-181): MKL (the BLAS of the Windows runtime) threads through TBB, which OMP_NUM_THREADS does not limit; with several
   # threads its sums depend on the machine's load, so a replay beside other work differed in the 14th digit; its sequential layer has no threads
-  old <- Sys.getenv(c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "MKL_THREADING_LAYER", "RHOME"), unset = NA)
-  Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", MKL_THREADING_LAYER = "SEQUENTIAL", RHOME = R.home())
+  old <- Sys.getenv(c("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "MKL_THREADING_LAYER", "MKL_CBWR", "RHOME"), unset = NA)
+  Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", MKL_THREADING_LAYER = "SEQUENTIAL", MKL_CBWR = "COMPATIBLE", RHOME = R.home())
   on.exit(for (n in names(old)) if (is.na(old[[n]])) Sys.unsetenv(n) else do.call(Sys.setenv, setNames(list(old[[n]]), n)), add = TRUE)
   progress <- getOption("mrstudio.script_progress")
   if (is.function(progress)) return(.run_pair_script_watched(pair_dir, rscript, console_name, progress))

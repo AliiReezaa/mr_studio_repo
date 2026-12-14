@@ -867,7 +867,8 @@ guide_blocks <- function(txt) {
   flush(); out
 }
 .file_url <- function(p) {   # each path segment percent-encoded in UTF-8 (#, ?, & and spaces included); a Windows drive letter is kept
-  p <- enc2utf8(normalizePath(p, winslash = "/", mustWork = FALSE)); seg <- strsplit(p, "/", fixed = TRUE)[[1]]
+  # Round 119 (I-182): an absolute path is kept as given (on Windows normalizePath put the current drive before a path that starts with /)
+  p <- enc2utf8(if (grepl("^(/|\\\\|[A-Za-z]:[/\\])", p)) gsub("\\", "/", p, fixed = TRUE) else normalizePath(p, winslash = "/", mustWork = FALSE)); seg <- strsplit(p, "/", fixed = TRUE)[[1]]
   seg <- vapply(seq_along(seg), function(i) if (i <= 2L && grepl("^[A-Za-z]:$", seg[i])) seg[i] else utils::URLencode(seg[i], reserved = TRUE), "")
   paste0("file://", if (!startsWith(p, "/")) "/" else "", paste(seg, collapse = "/"))
 }

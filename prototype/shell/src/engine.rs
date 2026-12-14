@@ -62,6 +62,7 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("MKL_NUM_THREADS", "1")
         .env("MKL_THREADING_LAYER", "SEQUENTIAL") // Round 119 (I-181): MKL on Windows threads through TBB otherwise
+        .env("MKL_CBWR", "COMPATIBLE") // Round 119 (I-182): one MKL code path on every CPU and for any memory alignment
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(log));

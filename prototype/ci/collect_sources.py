@@ -49,6 +49,23 @@ def sha256(path):
     return h.hexdigest()
 
 
+# Round 119 (I-182): build-79 lost two GNU sources (gettext 1.0, libiconv 1.18): the main server failed and the mirror network sent the
+# runner to a mirror without the files (HTTP 404). After the main server and the mirror network, three full GNU mirrors are tried;
+# the checksum is still required from each.
+GNU_MIRRORS = ("https://mirrors.kernel.org/gnu/", "https://mirrors.ocf.berkeley.edu/gnu/", "https://mirror.csclub.uwaterloo.ca/gnu/")
+
+
+def gnu_alternatives(urls):
+    """The recipe's addresses, then for each GNU one (ftp.gnu.org, /gnu/ or /pub/gnu/) the GNU mirror network and the fixed mirrors."""
+    out = list(urls)
+    for u in urls:
+        m = re.match(r"^(?:https?|ftp)://(?:ftp\.gnu\.org/(?:pub/)?gnu/|ftpmirror\.gnu\.org/(?:gnu/)?|(?:mirrors\.kernel\.org|mirrors\.ocf\.berkeley\.edu|mirror\.csclub\.uwaterloo\.ca)/gnu/)(.+)$", u)
+        if m:
+            out += ["https://ftpmirror.gnu.org/gnu/" + m.group(1)] + [b + m.group(1) for b in GNU_MIRRORS]
+    seen = set()
+    return [u for u in out if not (u in seen or seen.add(u))]
+
+
 def fetch(url, dest, tries=3, deadline=300, quiet=False):
     """Download url to dest. A missing file (HTTP 4xx) or a bad URL fails at once, so the next mirror is tried without waiting
     (conda recipes of older R packages list the CRAN link first, which is gone once a newer version is out, then the Archive link);
@@ -264,10 +281,12 @@ def main():
         def get(n_job):
             n, (c, tag, s, k) = n_job
             dest = work / f"{n}"
-            urls = list(s["urls"]) + [u.replace("://ftp.gnu.org/", "://ftpmirror.gnu.org/") for u in s["urls"] if "://ftp.gnu.org/" in u]   # the GNU mirror network when the main server is slow
+            urls = gnu_alternatives(s["urls"])
             for u in urls:
                 for attempt in (1, 2):   # a second try when the checksum differs: a server without Content-Length can still cut a download short
-                    if not fetch(u, dest, quiet=u != urls[-1]):
+                    # Round 119 (I-182): every failed address is reported, so a cause is never hidden; an added mirror gets one try and two
+                    # minutes, so mirrors that hang cannot push the step past its time limit
+                    if not (fetch(u, dest) if u in s["urls"] else fetch(u, dest, tries=1, deadline=120)):
                         break
                     got = sha256(dest)
                     md5 = hashlib.md5(dest.read_bytes()).hexdigest() if s["md5"] else None

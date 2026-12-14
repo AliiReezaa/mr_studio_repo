@@ -1613,9 +1613,13 @@ write_mediation_figure_script <- function(h, md, wmm, fh) {
   invisible(file.path(fd, "make_figures.R"))
 }
 # Round 119 (I-168): text values that are paths inside the study folder become paths relative to it (the figures do not draw them).
-.fig_rel <- function(x, root) { r <- paste0(sub("/+$", "", normalizePath(root, winslash = "/", mustWork = FALSE)), "/"); win <- .Platform$OS.type == "windows" || grepl("^[A-Za-z]:/", r)
+# Round 119 (I-182): the root is matched as given and in its normalized form (on Windows normalizePath puts the current drive before a
+# path that starts with / and expands short names such as RUNNER~1, so the normalized form alone missed paths written the other way)
+.fig_rel <- function(x, root) { rs <- unique(paste0(sub("/+$", "", c(gsub("\\", "/", root, fixed = TRUE), normalizePath(root, winslash = "/", mustWork = FALSE))), "/"))
+  win <- .Platform$OS.type == "windows" || any(grepl("^[A-Za-z]:/", rs)); rs <- rs[order(-nchar(rs))]
   rapply(x, function(v) { if (!is.character(v) || (is.object(v) && !is.matrix(v))) return(v); a <- attributes(v); s <- gsub("\\\\", "/", v)
-    w <- !is.na(v) & (if (win) startsWith(tolower(s), tolower(r)) else startsWith(s, r)); v[w] <- substring(s[w], nchar(r) + 1L); attributes(v) <- a; v }, how = "replace") }
+    for (r in rs) { w <- !is.na(s) & (if (win) startsWith(tolower(s), tolower(r)) else startsWith(s, r)); v[w] <- substring(s[w], nchar(r) + 1L); s[w] <- NA }
+    attributes(v) <- a; v }, how = "replace") }
 write_figures_script <- function(h, cx, i, wmm, items, xkeys) {
   pd <- file.path(h$dir, "03_pairs", cx$p$folder); if (!dir.exists(pd)) return(invisible(NULL)); fd <- file.path(pd, "05_figures"); dir.create(fd, showWarnings = FALSE)
   tag <- sprintf("P%d", i); its <- Filter(function(x) startsWith(x$base, paste0(tag, "_")) && !(sub(paste0("^", tag, "_"), "", x$base) %in% xkeys), items)
