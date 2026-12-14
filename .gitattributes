@@ -2,3 +2,5 @@
 * text=auto
 *.bed binary
 *.woff2 binary
+# Round 119 (I-181): files checked by SHA-256 keep their bytes on every system (no CRLF on a Windows checkout)
+prototype/engine/data/** -text

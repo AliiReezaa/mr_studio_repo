@@ -61,6 +61,7 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
         .env("OMP_NUM_THREADS", "1")            // contracts C8.4: one thread per task
         .env("OPENBLAS_NUM_THREADS", "1")
         .env("MKL_NUM_THREADS", "1")
+        .env("MKL_THREADING_LAYER", "SEQUENTIAL") // Round 119 (I-181): MKL on Windows threads through TBB otherwise
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(log));

@@ -4243,10 +4243,11 @@ if (nzchar(Sys.which("node"))) {
 expect("Round 119 I-132: suggestion counts use the screen's filters (ancestry, minimum N, type, MR flag), and a name the filters hide is not offered", ogw_suggest(cat132, "insomina", 0L)$did[[1]]$n == 1L && !length(ogw_suggest(cat132, "insomina", 0L, population = "EAS")$did) && ogw_aka_counts(cat132, list(list(label = "Myocardial infarction", term = "M:1")), population = "EAS")$none == 1L)
 cat132b <- cat132; cat132b$trait[3] <- "Insomnias"
 expect("Round 119 I-132: a refreshed catalogue with the same row count and first and last IDs but other trait names rebuilds the spelling index", ogw_fuzzy(cat132, "insomina")$trait[1] == "Insomnia" && ogw_fuzzy(cat132b, "insomina")$trait[1] == "Insomnias")
-old132 <- Sys.getenv("MRGUI_CONFIG_DIR"); ro132 <- tempfile("ro132-"); dir.create(ro132); Sys.chmod(ro132, "0555"); Sys.setenv(MRGUI_CONFIG_DIR = file.path(ro132, "cfg"))
+# Round 119 (I-181): the settings folder sits under a regular file, which no system lets a folder be made in (a read-only mode does not stop it on Windows)
+old132 <- Sys.getenv("MRGUI_CONFIG_DIR"); ro132 <- tempfile("ro132-"); writeLines("x", ro132); Sys.setenv(MRGUI_CONFIG_DIR = file.path(ro132, "cfg"))
 a5 <- tryCatch(ols_aka("raised blood pressure", backend = be132), error = function(e) NULL)
 expect("Round 119 I-132: when the settings folder cannot be written, the EBI OLS answer is still shown (only the cache is lost)", !is.null(a5) && length(a5$terms) == 3L && !isTRUE(a5$cached) && !file.exists(file.path(ro132, "cfg")))
-Sys.chmod(ro132, "0755"); Sys.setenv(MRGUI_CONFIG_DIR = old132)
+unlink(ro132); Sys.setenv(MRGUI_CONFIG_DIR = old132)
 expect("Round 119 I-132: the OLS query asks EFO's label and synonym fields with the words encoded", grepl("q=high%20blood%20pressure&ontology=efo&queryFields=label%2Csynonym", ols_query_url("high blood pressure"), fixed = TRUE) && length(ols_docs('{"response":{"docs":[{"label":"x"}]}}')) == 1L)
 d132 <- file.path(root, "Library"); lr132 <- file.path(library_dir(root), "OGW insomnia"); dir.create(lr132, recursive = TRUE, showWarnings = FALSE)
 writeLines(jsonlite::toJSON(list(trait = "OGW insomnia", source = list(type = "opengwas", id = "t-a-3", trait = "Insomnia", search = s132)), auto_unbox = TRUE), file.path(lr132, "recipe.json"))
@@ -4574,7 +4575,7 @@ expect("Round 119 I-149 wiring: the check runs as a background job without a stu
 local({
   f1 <- data.frame(file = "a.csv", status = "verified", stringsAsFactors = FALSE); e1 <- data.frame(pair = "P", method = "ivw", estimand = "causal_effect", saved = 1, rerun = 1, rel_diff = 0, status = "verified (identical)", note = "", stringsAsFactors = FALSE)
   v1 <- data.frame(item = "R", used = "4.4.3", present = "4.4.3", same = TRUE, stringsAsFactors = FALSE)
-  zd <- tempfile("zs-"); dir.create(zd); writeLines("x", file.path(zd, "evil.txt")); zf <- file.path(tempdir(), "zs_test.zip"); old <- setwd(zd); utils::zip(zf, "evil.txt", flags = "-q"); setwd(old)
+  zd <- tempfile("zs-"); dir.create(zd); writeLines("x", file.path(zd, "evil.txt")); zf <- file.path(tempdir(), "zs_test.zip"); zip_write(zf, list(evil.txt = charToRaw("x\n")))
   raw <- readBin(zf, "raw", file.info(zf)$size); pat <- charToRaw("evil.txt"); rep <- charToRaw("../e.txt"); for (i in seq_len(length(raw) - 7L)) if (identical(raw[i:(i + 7L)], pat)) raw[i:(i + 7L)] <- rep; writeBin(raw, zf)
   expect("Round 119 I-149: a stopped check and a missing SHA256SUMS list never read as Verified, the summary names what is rerun and what is checked by checksum only, and a zip with a path outside its folder is refused",
     grepl("^Verified", verify_summary(f1, e1, v1)[1]) && grepl("^Not verified: the check was stopped", verify_summary(f1, e1, v1, stopped = TRUE)[1]) &&
@@ -4740,6 +4741,8 @@ local({
   file.remove(cf)
 })
 local({
+  # Round 119 (I-181): the XML check uses the XML package, which the runtime ships (xml2 is not in it, so the check failed on every build)
+  .xml_ok <- function(f) !inherits(tryCatch(XML::xmlParse(f, error = function(...) stop("invalid XML")), error = function(e) e), "error")
   h <- studio_new("R119 journal"); on.exit(DBI::dbDisconnect(h$con), add = TRUE); r <- studio_run(h, "expA", "outB", pair_input("expA", "outB")$input, c("ivw_mre", "egger", "wm"), idx = 1L, params = list(ci_level = 0.95))
   ui_state_set(h$con, "pairs", list(list(ex = "expA", out = "outB", exName = "A (x-1)", outName = "B (y-1)", folder = r$pair_folder, methods = list("ivw_mre", "egger", "wm"))))
   pj <- build_package(h, c("report", "text", "figs"), 160, journal = "JAMA Network Open"); jc <- readLines(file.path(pj$dir, "journal_check.txt"))
@@ -4748,7 +4751,7 @@ local({
   expect("Round 119 I-154: with a journal preset the report, draft and HTML use its citation style (AMA superscript numbers in order of first mention, numbered reference list), the Word files stay valid XML, and journal_check.txt gives word counts against the limits, display items and figure resolution",
     any(grepl("^Journal preset: JAMA Network Open \\(from https://jamanetwork.com", jc)) && any(grepl("Reference style: AMA.", jc, fixed = TRUE)) && any(grepl("together: [0-9]+ words \\(journal limit 3000\\)", jc)) &&
     any(grepl("the journal allows 5 in the main text", jc, fixed = TRUE)) && grepl("<sup>1</sup>", ht, fixed = TRUE) && !grepl("[Burgess 2023]", ht, fixed = TRUE) && grepl("<h2>References</h2><ol><li>Burgess S, Davey Smith G", ht, fixed = TRUE) &&
-    grepl("superscript", dd, fixed = TRUE) && !inherits(tryCatch(xml2::read_xml(dx), error = function(e) e), "error") && !inherits(tryCatch(xml2::read_xml(d2), error = function(e) e), "error") &&
+    grepl("superscript", dd, fixed = TRUE) && .xml_ok(dx) && .xml_ok(d2) &&
     !grepl("\002", dd, fixed = TRUE) && grepl("journal_check.txt: word counts", rd, fixed = TRUE) && !length(ls(FIG_OPTS)))
   pp <- build_package(h, c("figs"), 160, journal = "PLOS Medicine"); p0 <- build_package(h, c("report", "figs"), 160)
   t0 <- list.files(file.path(p0$dir, "figures"), recursive = TRUE); h0 <- paste(readLines(file.path(p0$dir, "report.html"), warn = FALSE), collapse = "\n")
@@ -5394,7 +5397,7 @@ local({
     w <- tempfile("cs"); dir.create(w); mk <- function(...) { p <- file.path(w, ...); dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE); p }
     writeLines("src a", mk("up", "a.tar.gz")); writeLines("int main(){}", mk("pl", "plink-ng-x", "1.9", "plink.c")); writeLines("other", mk("pl", "plink-ng-x", "2.0", "x.c"))
     old <- setwd(file.path(w, "pl")); utils::tar("plink.tgz", "plink-ng-x", compression = "gzip", tar = "internal"); setwd(old)
-    sa <- digest::digest(file = file.path(w, "up", "a.tar.gz"), algo = "sha256"); u <- function(f) paste0("file://", normalizePath(f, winslash = "/"))
+    sa <- digest::digest(file = file.path(w, "up", "a.tar.gz"), algo = "sha256"); u <- function(f) .file_url(normalizePath(f, winslash = "/"))
     writeLines(c("source:", paste0("  url: ", u(file.path(w, "up", "a.tar.gz"))), paste0("  sha256: ", sa)), mk("pkgs", "a-1-0", "info", "recipe", "meta.yaml")); writeLines("p", mk("pkgs", "a-1-0", "info", "recipe", "fix.patch"))
     writeLines(c("source:", paste0("  url: ", u(file.path(w, "up", "a.tar.gz"))), "  sha256: 00"), mk("pkgs", "c-1-0", "info", "recipe", "meta.yaml"))
     writeLines("x", mk("rt", "lib", "a.so")); jm <- function(n, lic, f) writeLines(sprintf('{"name":"%s","version":"1","fn":"%s-1-0.conda","license":"%s","files":["%s"]}', n, n, lic, f), mk("rt", "conda-meta", paste0(n, ".json")))
@@ -5623,5 +5626,25 @@ local({
   } else syn <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
   expect("Round 119 I-180: packages built only from their recipe files (gfortran) are covered by their recipe, a recipe that names a source it cannot give stays missing, and every bash run block of the workflows parses (a stray apostrophe in a quoted PowerShell block is caught)",
     isTRUE(coll) && isTRUE(syn))
+})
+# Round 119 (I-181): build-78. MKL (the Windows BLAS, threading through TBB) gets one thread in every script process, so a run and its
+# replay sum in the same order under any load; the checksummed data files keep their bytes on a Windows checkout; no test needs a
+# package the runtime lacks (xml2); the CAUSE checkout uses the same action version as the others.
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); sc <- paste(readLines(file.path(rd, "contracts", "r", "script.R"), warn = FALSE), collapse = "\n")
+  wf <- paste(readLines(file.path(rd, ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n")
+  ga <- readLines(file.path(rd, ".gitattributes"), warn = FALSE); ts <- readLines(file.path(args_dir, "test_studio.R"), warn = FALSE)
+  pd <- tempfile("p181-"); dir.create(file.path(pd, "02_scripts"), recursive = TRUE); dir.create(file.path(pd, "03_console"))
+  writeLines("cat('MKL=', Sys.getenv('MKL_NUM_THREADS'), ' LAYER=', Sys.getenv('MKL_THREADING_LAYER'), ' OMP=', Sys.getenv('OMP_NUM_THREADS'), '\\n', sep = '')", file.path(pd, "02_scripts", "00_run_all.R"))
+  old <- Sys.getenv("MKL_NUM_THREADS", unset = NA); Sys.setenv(MKL_NUM_THREADS = "4")
+  o <- tryCatch(run_in_dir(pd, run_pair_script(pd)), error = function(e) NULL)
+  after <- Sys.getenv("MKL_NUM_THREADS"); if (is.na(old)) Sys.unsetenv("MKL_NUM_THREADS") else Sys.setenv(MKL_NUM_THREADS = old); unlink(pd, recursive = TRUE)
+  child <- !is.null(o) && any(grepl("MKL=1 LAYER=SEQUENTIAL OMP=1", o$console, fixed = TRUE)) && identical(after, "4")
+  stat <- grepl("OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\")", sc, fixed = TRUE) && grepl("Sys.setenv(OMP_NUM_THREADS = \"1\", OPENBLAS_NUM_THREADS = \"1\", MKL_NUM_THREADS = \"1\", MKL_THREADING_LAYER = \"SEQUENTIAL\", RHOME = R.home())", sc, fixed = TRUE) &&
+    grepl("echo \"MKL_NUM_THREADS=1\" >> \"$GITHUB_ENV\"\n          echo \"MKL_THREADING_LAYER=SEQUENTIAL\" >> \"$GITHUB_ENV\"", wf, fixed = TRUE) &&
+    grepl(".env(\"MKL_THREADING_LAYER\", \"SEQUENTIAL\")", paste(readLines(file.path(rd, "prototype", "shell", "src", "engine.rs"), warn = FALSE), collapse = "\n"), fixed = TRUE) && identical(unname(lab_engine_cmd("/x", r_home = "/r")$env["MKL_THREADING_LAYER"]), "SEQUENTIAL") && "prototype/engine/data/** -text" %in% ga && !grepl("actions/checkout@v[0-6]\\b", wf) &&
+    !any(grepl("xml2::", ts, fixed = TRUE) & !grepl("grepl(\"xml2::", ts, fixed = TRUE)) && any(grepl("writeLines(\"x\", ro132); Sys.setenv(MRGUI_CONFIG_DIR = file.path(ro132, \"cfg\"))", ts, fixed = TRUE))
+  expect("Round 119 I-181: script processes get one MKL thread (the Windows BLAS threads through TBB, which OMP_NUM_THREADS does not limit) and the caller's setting is restored; the CI sets it too; checksummed data files are kept byte for byte on Windows; no test needs xml2, which the runtime lacks",
+    isTRUE(child) && isTRUE(stat))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

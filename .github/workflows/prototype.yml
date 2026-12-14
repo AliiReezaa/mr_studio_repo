@@ -123,6 +123,8 @@ jobs:
           fi
           echo "OMP_NUM_THREADS=1" >> "$GITHUB_ENV"
           echo "OPENBLAS_NUM_THREADS=1" >> "$GITHUB_ENV"
+          echo "MKL_NUM_THREADS=1" >> "$GITHUB_ENV"
+          echo "MKL_THREADING_LAYER=SEQUENTIAL" >> "$GITHUB_ENV"
           if [[ "$RUNNER_OS" != "Windows" ]]; then echo "LANG=en_US.UTF-8" >> "$GITHUB_ENV"; fi
           export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc"
           if [[ "$RUNNER_OS" == "Windows" ]]; then
@@ -165,7 +167,7 @@ jobs:
         with: { repository: n-mounier/MRlap, ref: 660f026864f8bfbbad5a8206bdff7d58f5d5d05b, path: _pinned/mrlap }
       - uses: actions/checkout@v7   # Round 69: MR-APSS
         with: { repository: YangLabHKUST/MR-APSS, ref: 85c18eaef8ccbc1b330d31db0b3984c2fd0f528f, path: _pinned/mrapss }
-      - uses: actions/checkout@v4   # Round 70: CAUSE (GPL >= 2), compiled
+      - uses: actions/checkout@v7   # Round 70: CAUSE (GPL >= 2), compiled
         with: { repository: jean997/cause, ref: 6257e6c66e6c1518c8750d1e4d2b4d6e42644fa5, path: _pinned/cause }
 
       - name: Install the pinned MR packages into the runtime

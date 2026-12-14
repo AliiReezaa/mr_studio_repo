@@ -122,7 +122,7 @@ lab_hosts <- function(port, names = NULL) {
 lab_engine_cmd <- function(engine_dir, r_home = R.home()) {
   bin <- if (.Platform$OS.type == "windows") file.path(r_home, "bin", "x64", "Rterm.exe") else file.path(r_home, "bin", "exec", "R")
   env <- c(R_HOME = r_home, R_SHARE_DIR = file.path(r_home, "share"), R_INCLUDE_DIR = file.path(r_home, "include"), R_DOC_DIR = file.path(r_home, "doc"),
-           OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1")
+           OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1", MKL_THREADING_LAYER = "SEQUENTIAL")
   if (.Platform$OS.type != "windows") env <- c(env, LANG = "en_US.UTF-8", LC_ALL = "en_US.UTF-8")
   list(bin = bin, args = c("--no-echo", "--no-restore", "--vanilla", paste0("--file=", file.path(engine_dir, "main.R"))), env = env)
 }
