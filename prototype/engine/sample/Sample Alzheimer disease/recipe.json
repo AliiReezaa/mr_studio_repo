@@ -1,0 +1,86 @@
+{
+  "trait": "Sample Alzheimer disease",
+  "role": "outcome",
+  "facts": {
+    "name": "Sample Alzheimer disease",
+    "role": "outcome",
+    "kind": "binary",
+    "scale": "beta",
+    "ea_ok": "yes",
+    "frq": "eaf",
+    "build": "37",
+    "ancestry": "EUR",
+    "n": "",
+    "scope": "selected",
+    "independent": "no",
+    "ukb": false
+  },
+  "mapping": {
+    "snp": "rsid",
+    "chr": "chr",
+    "pos": "position",
+    "ea": "ea",
+    "oa": "nea",
+    "eaf": "eaf",
+    "beta": "beta",
+    "se": "se",
+    "p": "p",
+    "n": "n"
+  },
+  "original": {
+    "file": "OpenGWAS:finn-b-G6_ALZHEIMER",
+    "bytes": 4331,
+    "sha256": "f674bb114665f74cc92f66acf5bcf74f9b67ba2b160fa73ce501cc6634901ee2"
+  },
+  "rows_in_file": 41,
+  "rows_kept": 41,
+  "warnings": [
+    "1 of 42 instruments are not in this outcome (proxies were off) and are lost: rs2297787.",
+    "Proxies were off, so no proxy was searched.",
+    "The catalogue does not give a sample size for this dataset."
+  ],
+  "saved_at": "2026-12-13 19:09:04",
+  "usable_as_exposure": false,
+  "usable_as_outcome": true,
+  "usable_in_runs": true,
+  "lookup": {
+    "requested": 42,
+    "found": 41,
+    "direct": 41,
+    "by_proxy": 0,
+    "missing": 1,
+    "missing_why": null,
+    "tie_alternatives": 0,
+    "tie_alternatives_found": 0
+  },
+  "source": {
+    "type": "opengwas",
+    "role": "outcome",
+    "id": "finn-b-G6_ALZHEIMER",
+    "trait": "Alzheimer disease",
+    "population": "European",
+    "sex": "Males and Females",
+    "sample_size": "NA",
+    "ncase": 3899,
+    "ncontrol": 214893,
+    "consortium": "NA",
+    "author": "NA",
+    "year": 2021,
+    "pmid": null,
+    "unit": "NA",
+    "params": {
+      "proxies": false,
+      "rsq": 0.8,
+      "maf_threshold": 0.42,
+      "exposure": "Sample insomnia",
+      "exposure_sha256": "74131a2475859b431d4bc69d55c56dff55dbea9ffe9b1ef129aeea5e4a4760bd"
+    },
+    "for_exposure": "Sample insomnia",
+    "downloaded_at": "2026-12-13 19:09:04",
+    "packages": {
+      "ieugwasr": "1.2.1",
+      "TwoSampleMR": "0.7.13"
+    },
+    "note": "Only the instruments of the exposure named in for_exposure were looked up (TwoSampleMR::extract_outcome_data, with proxies when proxies is true)."
+  }
+}

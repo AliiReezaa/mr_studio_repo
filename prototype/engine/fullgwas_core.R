@@ -221,7 +221,8 @@ fullgwas_download_start <- function(id, name, jwt, keep_vcf = TRUE, offline = FA
     ancestry = if (is.na(anc)) "" else anc, n = .ogw_n(meta$sample_size), ncase = .ogw_n(meta$ncase), ncontrol = .ogw_n(meta$ncontrol), scope = "genomewide", independent = "clump",
     clump_r2 = 0.001, clump_kb = 10000, clump_pop = if (is.na(anc)) "EUR" else anc, ukb = .ogw_is_ukb(meta))
   src <- list(type = "opengwas_vcf", id = id, trait = meta$trait, population = meta$population, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
-              author = meta$author, year = meta$year, consortium = meta$consortium, pmid = meta$pmid, build = meta$build,
+              author = meta$author, year = meta$year, consortium = meta$consortium, pmid = meta$pmid, build = meta$build, sex = meta$sex, unit = meta$unit,
+              category = meta$category, subcategory = meta$subcategory, nsnp = meta$nsnp, gwas_note = meta$note,
               file = paste0(id, ".vcf.gz"), link = sub("[?#].*$", "", url), downloaded = format(Sys.Date()), versions = .ogw_versions())
   fullgwas_job_start(list(key = id, mode = "opengwas", url = url, bytes = p$bytes, name = name, keep_vcf = isTRUE(keep_vcf), facts = facts, source = src), root)
 }

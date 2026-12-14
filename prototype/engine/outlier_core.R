@@ -292,7 +292,7 @@ outlier_legends <- function(ol, cx, s, ag, loo = FALSE) {
             cx$p$exName, cx$p$outName, if (any(vapply(ol$scenarios, function(x) is.finite(.outl_num(x$presso_p)), TRUE))) ", and the MR-PRESSO global test (-log10 P; dashed line at P = 0.05)" else ""))
   if (!is.null(ag)) out["agreement"] <- sprintf("Supplementary Figure S%%d. Variants flagged by each outlier detector for %s on %s (filled square: flagged). The last column marks the variants removed in the adopted set.%s", cx$p$exName, cx$p$outName,
             if (ag$total > nrow(ag$m)) sprintf(" The %d variants flagged most often are shown; all %d are in outliers_flagged.csv.", nrow(ag$m), ag$total) else "")
-  out["radial"] <- sprintf("Supplementary Figure S%%d. Radial plot of %s on %s [Bowden 2018]: each point is one variant, with the square root of its first-order weight on the x axis and its ratio estimate multiplied by that on the y axis, so the IVW estimate is the slope of the line through the origin. Orange points were flagged by at least one outlier detector; ringed points were removed in the adopted set.", cx$p$exName, cx$p$outName)
+  out["radial"] <- sprintf("Supplementary Figure S%%d. Radial plot of %s on %s [Bowden 2018a]: each point is one variant, with the square root of its first-order weight on the x axis and its ratio estimate multiplied by that on the y axis, so the IVW estimate is the slope of the line through the origin. Orange points were flagged by at least one outlier detector; ringed points were removed in the adopted set.", cx$p$exName, cx$p$outName)
   if (loo) out["loo"] <- sprintf("Supplementary Figure S%%d. Leave-one-out analysis of %s on %s before and after outlier removal: each point is the IVW estimate with one variant left out, for all instruments and for the adopted set; vertical lines are the estimates using every variant of each set. Points are spread vertically for legibility only.", cx$p$exName, cx$p$outName)
   stats::setNames(sprintf(out, s + seq_along(out) - 1L), names(out))
 }
@@ -306,9 +306,11 @@ outlier_has_loo <- function(cx) { ol <- cx$outl; !is.null(ol) && !identical(ol$c
 # it lists the associations so that the analyst can judge (FR-106).
 OUTLIER_PHEWAS_P <- 5e-8
 outlier_flagged_ids <- function(ol) unique(unlist(lapply(Filter(function(x) x$set %in% names(OUTLIER_DETECTORS), ol$scenarios), function(x) unlist(x$ids))))
-outlier_lookup <- function(ol, jwt, backend = ogw_backend(), exclude = character()) {
+outlier_lookup <- function(ol, jwt, backend = ogw_backend(), exclude = character(), offline = FALSE) {
   ids <- outlier_flagged_ids(ol); rs <- ids[grepl("^rs[0-9]+$", ids)]
   if (!length(ids)) stop("No variant was flagged, so there is nothing to look up.")
+  # Round 119 (full speed check, watcher): offline mode sends nothing; an earlier lookup stays as saved
+  if (isTRUE(offline)) stop("Offline mode is on in Settings, so the genes and other traits were not looked up. Turn it off to look them up; an earlier lookup stays as saved.", call. = FALSE)
   if (!length(rs)) stop("The flagged variants have no rsIDs (for example simulated traits), so genes and other-trait associations cannot be looked up.")
   out <- data.frame(variant_id = rs, nearest_gene = NA_character_, chr = NA_character_, pos = NA_real_, n_other_traits = NA_integer_, top_other_traits = NA_character_, stringsAsFactors = FALSE)
   notes <- character()
@@ -355,3 +357,248 @@ radial_marks <- function(pay) {
   eg <- if (length(ic) && length(sl)) c(a = .outl_num(ic[[1]]$value), b = .outl_num(sl[[1]]$estimate)) else NULL
   if (!is.null(eg) && !all(is.finite(eg))) eg <- NULL
   list(ids = trimws(ids[nzchar(trimws(ids))]), egger = eg) }
+
+# ---- Round 119 (I-118): instrument screen for other traits (PheWAS) with PhenoScanner's options and today's sources ----
+# PhenoScanner (Staley 2016, Kamat 2019) is offline. Its query types (variants, gene, region), catalogues, P threshold, proxies and build are
+# offered here with OpenGWAS PheWAS (GWAS, eQTL, pQTL and metabolite batches; token), the GWAS Catalog REST API v2 (no token), LDlink LDproxy
+# (proxies; free LDlink token kept in memory for this session only, never in a file), Ensembl REST (annotation, positions, frequencies) and
+# OLS (EFO categories). Every answer is cached in the study (L4) with its access date. Only rsIDs, positions, gene names or regions leave
+# the computer. The analyst decides which traits count; nothing is dropped automatically.
+SCREEN_CATS <- c(GWAS = "GWAS diseases and traits", eQTL = "gene expression (eQTL)", pQTL = "proteins (pQTL)", mQTL = "metabolites (mQTL)", methQTL = "DNA methylation (methQTL)", None = "variant annotation only")
+SCREEN_POPS <- c("AFR", "AMR", "EAS", "EUR", "SAS")
+SCREEN_METHQTL_NOTE <- "DNA methylation QTL (methQTL): no public methQTL source answers queries by variant today (GoDMC offers downloads only), so this catalogue was not searched."
+.ld_mem <- new.env()
+ldlink_token_set <- function(tok) { if (is.null(tok) || !nzchar(tok)) rm(list = intersect("tok", ls(.ld_mem)), envir = .ld_mem) else { if (!grepl("^[A-Za-z0-9]+$", tok)) stop("The LDlink token has characters a token cannot have."); assign("tok", tok, envir = .ld_mem) }; invisible(TRUE) }
+ldlink_token_get <- function() if (exists("tok", envir = .ld_mem, inherits = FALSE)) get("tok", envir = .ld_mem) else NULL
+screen_catalogue_of <- function(id) ifelse(grepl("^eqtl-", id), "eQTL", ifelse(grepl("^prot-", id), "pQTL", ifelse(grepl("^met-", id), "mQTL", "GWAS")))
+
+screen_settings_clean <- function(s) {
+  q <- s$query %||% "instruments"; if (!q %in% c("instruments", "list", "gene", "region")) stop("Unknown query type.")
+  cats <- intersect(unlist(s$catalogues %||% "GWAS"), names(SCREEN_CATS)); if (!length(cats)) stop("Choose at least one catalogue (or None for the variant annotation only).")
+  pm <- s$p_mode %||% "1e-5"; if (!pm %in% c("1e-5", "5e-8", "bonferroni", "custom")) stop("Unknown P-value option.")
+  p <- switch(pm, "1e-5" = 1e-5, "5e-8" = 5e-8, bonferroni = NA_real_, custom = suppressWarnings(as.numeric(s$p)))
+  if (pm == "custom" && !(is.finite(p) && p > 0 && p <= 1)) stop("The P-value threshold must be above 0 and at most 1.")
+  pr <- s$proxies %||% list(); on <- isTRUE(pr$on); pop <- pr$pop %||% "EUR"; r2 <- suppressWarnings(as.numeric(pr$r2 %||% 0.8))
+  if (on && !pop %in% SCREEN_POPS) stop("Choose a 1000 Genomes ancestry: AFR, AMR, EAS, EUR or SAS."); if (on && !(is.finite(r2) && r2 >= 0.5 && r2 <= 1)) stop("The proxy r2 must be between 0.5 and 1.")
+  items <- trimws(unlist(strsplit(as.character(unlist(s$items %||% "")), "[,;[:space:]]+"))); items <- unique(items[nzchar(items)])
+  if (q != "instruments" && !length(items)) stop("Give the variants, gene or region to look up.")
+  if (q == "list" && any(!grepl("^rs[0-9]+$|^(chr)?[0-9XY]{1,2}:[0-9]+$", items))) stop("Variants must be rsIDs (rs1421085) or chr:pos (16:53800954).")
+  if (q == "region") { ok <- grepl("^(chr)?[0-9XY]{1,2}:[0-9]+-[0-9]+$", items); if (!all(ok)) stop("A region must be chr:start-end, for example 16:53700000-54200000.")
+    w <- vapply(items, function(x) { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); a[2] - a[1] }, 0); if (any(w <= 0 | w > 1e6)) stop("A region must be at most 1 Mb, as PhenoScanner.") }
+  src <- intersect(unlist(s$sources %||% c("opengwas", "gwascatalog")), c("opengwas", "gwascatalog")); if (!length(src) && !identical(cats, "None")) stop("Choose at least one source.")
+  list(query = q, items = items, catalogues = cats, p_mode = pm, p = p, proxies = list(on = on, pop = pop, r2 = r2), build = if (grepl("38", s$build %||% "37")) "GRCh38" else "GRCh37", sources = src, refresh = isTRUE(s$refresh))
+}
+.ens_base <- function(build) if (identical(build, "GRCh38")) "https://rest.ensembl.org" else "https://grch37.rest.ensembl.org"
+.jget <- function(url, query = list(), timeout = 60) { r <- httr::GET(url, query = query, httr::add_headers(Accept = "application/json"), httr::timeout(timeout)); httr::stop_for_status(r); httr::content(r, as = "parsed", simplifyVector = FALSE) }
+.num1_ol <- function(x) { x <- suppressWarnings(as.numeric(x)); if (length(x)) x[1] else NA_real_ }
+screen_backend <- function() list(
+  gc_assoc = function(rs) { out <- list(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/associations", list(rs_id = rs, size = 200, page = pg)); a <- d$`_embedded`$associations %||% list()
+      out <- c(out, lapply(a, function(x) { b <- as.character(x$beta %||% ""); bn <- .num1_ol(sub("^\\s*([0-9.eE+-]+).*$", "\\1", b)); if (grepl("decrease", b)) bn <- -bn
+        ea <- sub("^.*-", "", unlist(x$snp_effect_allele %||% list(NA_character_))[1]); ef <- x$efo_traits %||% list()
+        list(query_snp = rs, trait = paste(unlist(x$reported_trait %||% list()), collapse = "; "), efo = paste(vapply(ef, function(e) e$efo_trait %||% "", ""), collapse = "; "), efo_id = paste(vapply(ef, function(e) e$efo_id %||% "", ""), collapse = ";"),
+             study = x$accession_id %||% NA_character_, pmid = x$pubmed_id %||% NA_character_, author = x$first_author %||% NA_character_, ea = if (is.na(ea) || ea == "?") NA_character_ else ea, beta = bn, se = NA_real_, p = .num1_ol(x$p_value), dataset_id = x$accession_id %||% NA_character_, gene = paste(unlist(x$mapped_genes %||% list()), collapse = ";"), catalogue = "GWAS", source = "GWAS Catalog") }))
+      pg <- pg + 1; if (pg >= (d$page$totalPages %||% 1) || pg >= 25) break; Sys.sleep(0.1) }; out },
+  gc_region = function(chr, s, e) { out <- character(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/single-nucleotide-polymorphisms", list(chromosome = chr, bp_start = s, bp_end = e, size = 500, page = pg))
+      out <- c(out, vapply(d$`_embedded`$snps %||% list(), function(x) as.character(x$rs_id %||% ""), "")); pg <- pg + 1; if (pg >= (d$page$totalPages %||% 1) || pg >= 20) break }; unique(out[grepl("^rs[0-9]+$", out)]) },
+  phewas = function(variants, p, jwt) as.data.frame(ieugwasr::phewas(variants, pval = p, opengwas_jwt = jwt), stringsAsFactors = FALSE),
+  ens_rsid = function(chr, pos, build) { g <- .jget(sprintf("%s/overlap/region/human/%s:%s-%s", .ens_base(build), chr, pos, pos), list(feature = "variation")); ids <- vapply(g, function(x) as.character(x$id %||% ""), ""); ids <- ids[grepl("^rs[0-9]+$", ids)]; if (length(ids)) ids[1] else NA_character_ },
+  ens_gene = function(g, build) { x <- if (grepl("^ENSG", g)) .jget(sprintf("%s/lookup/id/%s", .ens_base(build), g)) else .jget(sprintf("%s/lookup/symbol/homo_sapiens/%s", .ens_base(build), g)); list(chr = as.character(x$seq_region_name), start = as.numeric(x$start), end = as.numeric(x$end), symbol = x$display_name %||% g, id = x$id %||% g) },
+  ens_var = function(ids, build) { r <- httr::POST(sprintf("%s/variation/homo_sapiens", .ens_base(build)), body = list(ids = as.list(ids)), encode = "json", query = list(pops = 1), httr::add_headers(Accept = "application/json"), httr::timeout(90)); httr::stop_for_status(r)
+      x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
+      lapply(x, function(v) { m <- Filter(function(z) grepl("^([0-9]{1,2}|X|Y)$", z$seq_region_name %||% ""), v$mappings %||% list()); m1 <- if (length(m)) m[[1]] else list(); fr <- list()
+        for (pp in SCREEN_POPS) { z <- Filter(function(y) identical(y$population, paste0("1000GENOMES:phase_3:", pp)), v$populations %||% list()); fr[[pp]] <- if (length(z)) paste(vapply(z, function(y) sprintf("%s=%.3f", y$allele, as.numeric(y$frequency)), ""), collapse = ",") else NA_character_ }
+        c(list(chr = m1$seq_region_name %||% NA_character_, pos = .num1_ol(m1$start), alleles = m1$allele_string %||% NA_character_, consequence = v$most_severe_consequence %||% NA_character_, maf = .num1_ol(v$MAF), minor = v$minor_allele %||% NA_character_), fr) }) },
+  ldproxy = function(rs, pop, r2, tok, build) { r <- httr::GET("https://ldlink.nih.gov/LDlinkRest/ldproxy", query = list(var = rs, pop = pop, r2_d = "r2", window = 500000, genome_build = if (identical(build, "GRCh38")) "grch38" else "grch37", token = tok), httr::timeout(120)); httr::stop_for_status(r)
+      tx <- httr::content(r, as = "text", encoding = "UTF-8"); if (grepl("\"error\"", tx)) stop(sub('.*"error"\\s*:\\s*"([^"]*)".*', "\\1", tx)); d <- utils::read.delim(text = tx, stringsAsFactors = FALSE)
+      d <- d[is.finite(d$R2) & d$R2 >= r2 & d$RS_Number != rs & grepl("^rs", d$RS_Number), , drop = FALSE]; lapply(seq_len(nrow(d)), function(i) list(proxy = d$RS_Number[i], r2 = d$R2[i], alleles = d$Correlated_Alleles[i])) },
+  ols_anc = function(efo) { pre <- sub("_.*$", "", efo); iri <- if (pre == "EFO") paste0("http://www.ebi.ac.uk/efo/", efo) else paste0("http://purl.obolibrary.org/obo/", efo)
+      d <- .jget(sprintf("https://www.ebi.ac.uk/ols4/api/ontologies/efo/terms/%s/hierarchicalAncestors", gsub("%", "%25", utils::URLencode(iri, reserved = TRUE), fixed = TRUE)), list(size = 200)); vapply(d$`_embedded`$terms %||% list(), function(t) as.character(t$label %||% ""), "") })
+SCREEN_CAT_RULES <- c("neoplasm|cancer" = "Cancer", "cardiovascular disease|heart disease|vascular disease" = "Cardiovascular disease", "psychiatric|mental or behavioural" = "Mental and behavioural disorders",
+  "nervous system" = "Nervous system disorders", "metabolic disease|nutritional or metabolic" = "Metabolic disorders", "immune system|autoimmune" = "Immune disorders", "respiratory" = "Respiratory disorders",
+  "digestive system" = "Digestive disorders", "musculoskeletal|skeletal system" = "Musculoskeletal disorders", "urinary system|kidney" = "Kidney and urinary disorders", "endocrine system" = "Endocrine disorders",
+  "infectious disease" = "Infections", "integumentary|skin disease" = "Skin disorders", "eye disease|visual system" = "Eye disorders", "reproductive system|pregnancy" = "Reproductive and pregnancy", "hematologic disease" = "Blood disorders",
+  "lipid or lipoprotein measurement|lipid measurement" = "Lipids", "body weights and measures|body composition|anthropometric" = "Body size and composition", "cardiovascular measurement|blood pressure" = "Cardiovascular measurements",
+  "hematological measurement|blood cell" = "Blood cell measurements", "inflammatory biomarker|inflammatory marker" = "Inflammation", "protein measurement" = "Protein measurements", "metabolite measurement|metabolite" = "Metabolite measurements",
+  "cognit" = "Cognition", "behavio|lifestyle|smoking|alcohol" = "Behaviour and lifestyle", "sleep" = "Sleep", "measurement" = "Other measurements", "disease|disorder" = "Other disorders")
+# Round 119 (full speed check): the OpenGWAS answers of one queried variant as association records, each column converted once (the
+# records are the same as when each row was converted on its own: 45,000 hits took 109 s, mostly per-row work).
+.screen_ogw_assoc <- function(dd, x) { n <- nrow(dd); if (!n) return(list())
+  chr <- function(v) if (is.null(v)) rep(NA_character_, n) else as.character(v); num <- function(v) if (is.null(v)) rep(NA_real_, n) else suppressWarnings(as.numeric(v))
+  qs <- if (grepl("^rs", x)) rep(x, n) else as.character(dd$rsid); tr <- as.character(dd$trait); id <- as.character(dd$id); ea <- chr(dd$ea); oa <- chr(dd$nea)
+  be <- num(dd$beta); se <- num(dd$se); p <- num(dd$p); nn <- num(dd$n); ct <- screen_catalogue_of(id)
+  lapply(seq_len(n), function(i) list(query_snp = qs[i], trait = tr[i], efo = NA_character_, efo_id = NA_character_, study = id[i], pmid = NA_character_, author = NA_character_,
+    ea = ea[i], oa = oa[i], beta = be[i], se = se[i], p = p[i], n = nn[i], dataset_id = id[i], gene = NA_character_, catalogue = ct[i], source = "OpenGWAS PheWAS")) }
+# One table row per association record, built a column at a time (same columns and types as one data.frame per record bound with rbind).
+.screen_hits_df <- function(H) { one <- function(h, k) { v <- h[[k]]; if (is.null(v) || !length(v)) NA else v[[1]] }
+  # text columns stay text when every value is missing (records read back from the lookup cache lose their missing fields)
+  g <- function(k) as.character(unlist(lapply(H, one, k), use.names = FALSE)); gn <- function(k) vapply(H, function(h) as.numeric(one(h, k)), 0)
+  data.frame(found_snp = g("query_snp"), trait = g("trait"), efo = g("efo"), efo_id = g("efo_id"), study = g("study"), pmid = as.character(g("pmid")), author = g("author"), ea = g("ea"), oa = g("oa"), beta = gn("beta"), se = gn("se"), p = gn("p"),
+             n = gn("n"), dataset_id = g("dataset_id"), gene = g("gene"), catalogue = g("catalogue"), source = g("source"), stringsAsFactors = FALSE) }
+# f(i) evaluated once per distinct combination of the given columns, then copied to every row with that combination.
+.screen_by_key <- function(cols, f, value) { n <- length(cols[[1]]); if (!n) return(vector(mode(value), 0L))
+  k <- do.call(paste, c(lapply(cols, function(v) ifelse(is.na(v), "\001NA", as.character(v))), sep = "\002")); u <- !duplicated(k); r <- vapply(which(u), f, value); r[match(k, k[u])] }
+screen_category <- function(labels) { l <- tolower(paste(labels, collapse = " | ")); ms <- c("Lipids", "Body size and composition", "Cardiovascular measurements", "Blood cell measurements", "Inflammation", "Protein measurements", "Metabolite measurements", "Cognition", "Behaviour and lifestyle", "Sleep", "Other measurements")
+  ord <- if ("measurement" %in% tolower(trimws(labels))) c(names(SCREEN_CAT_RULES)[SCREEN_CAT_RULES %in% ms], names(SCREEN_CAT_RULES)[!SCREEN_CAT_RULES %in% ms]) else names(SCREEN_CAT_RULES)   # an EFO measurement term is grouped as a measurement first
+  for (k in ord) if (grepl(k, l)) return(SCREEN_CAT_RULES[[k]]); "Other" }
+.screen_words <- function(x) { w <- unique(unlist(strsplit(tolower(gsub("[^A-Za-z0-9 ]", " ", paste(x, collapse = " "))), " +"))); setdiff(w[nchar(w) >= 5], c("disease", "disorder", "level", "levels", "measurement", "trait", "other", "unspecified", "diagnosis", "self", "reported", "number", "count", "total")) }
+#' Runs the screen for the variants of one pair (or a typed list, gene or region). own: the pair's own dataset IDs (left out); qtraits: the
+#' exposure and outcome traits (hits on them or close relatives are shown apart and never counted). say(msg, done, total) reports progress.
+screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, backend = screen_backend(), gene_backend = ogw_backend(), own = character(), qtraits = character(), say = function(...) NULL, offline = FALSE) {
+  s <- screen_settings_clean(settings); notes <- character(); src_used <- list(); day <- format(Sys.Date()); rf <- isTRUE(s$refresh)
+  note_err <- function(r, what) if (!is.null(r$error)) notes <<- c(notes, paste0(what, ": ", r$error))
+  # A. what to query
+  q <- switch(s$query, instruments = variants[grepl("^rs[0-9]+$", variants)], list = s$items, gene = character(), region = character()); regions <- character()
+  if (s$query == "list" && any(!grepl("^rs", q))) { cp <- q[!grepl("^rs", q)]
+    r <- lookup_map(study_dir, paste0("screen_rsid_", s$build), cp, function(k) stats::setNames(lapply(k, function(x) { a <- strsplit(sub("^chr", "", x), ":")[[1]]; list(rsid = backend$ens_rsid(a[1], a[2], s$build)) }), k), version = paste("Ensembl REST overlap", s$build), offline = offline, refresh = rf); note_err(r, "Positions to rsIDs (Ensembl)")
+    q <- c(q[grepl("^rs", q)], unlist(lapply(r$items, function(z) z$rsid))); q <- q[!is.na(q)] }
+  if (s$query == "gene") { r <- lookup_map(study_dir, paste0("screen_gene_", s$build), s$items, function(k) stats::setNames(lapply(k, function(g) backend$ens_gene(g, s$build)), k), version = paste("Ensembl REST lookup", s$build), offline = offline, refresh = rf); note_err(r, "Gene positions (Ensembl)")
+    regions <- unname(vapply(r$items, function(z) sprintf("%s:%.0f-%.0f", z$chr, z$start, z$end), "")) }
+  if (s$query == "region") regions <- sub("^chr", "", s$items)
+  if (length(regions)) { r <- lookup_map(study_dir, "screen_region_gwascatalog", regions, function(k) stats::setNames(lapply(k, function(x) { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); list(rsids = as.list(backend$gc_region(sub(":.*$", "", x), a[1], a[2]))) }), k), version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
+    note_err(r, "Variants in the region (GWAS Catalog)"); q <- unique(c(q, unlist(lapply(r$items, function(z) unlist(z$rsids))))); src_used$region <- "GWAS Catalog REST API v2 (variants with a reported association in the region)" }
+  q <- unique(q); if (!length(q)) stop("No variant with an rsID to look up.")
+  thr <- if (s$p_mode == "bonferroni") 0.05 / length(q) else s$p
+  # D. proxies (LDlink LDproxy)
+  prx <- data.frame(query_snp = character(), proxy_snp = character(), r2 = numeric(), alleles = character(), stringsAsFactors = FALSE)
+  if (s$proxies$on) { tok <- ldlink_token_get(); if (is.null(tok)) notes <- c(notes, "Proxies need a free LDlink token (ldlink.nih.gov); none was given, so no proxies were used.") else {
+    r <- lookup_map(study_dir, sprintf("screen_ldproxy_%s_%s_%s", s$proxies$pop, s$proxies$r2, s$build), q, function(k) { o <- list(); for (i in seq_along(k)) { say("Finding proxies (LDlink)", i, length(k)); o[[k[i]]] <- list(proxies = backend$ldproxy(k[i], s$proxies$pop, s$proxies$r2, tok, s$build)) }; o }, version = paste("LDlink LDproxy, 1000 Genomes", s$proxies$pop, s$build), offline = offline, refresh = rf)
+    note_err(r, "Proxies (LDlink)"); for (k in names(r$items)) for (z in r$items[[k]]$proxies %||% list()) prx[nrow(prx) + 1L, ] <- list(k, z$proxy, as.numeric(z$r2), as.character(z$alleles %||% ""))
+    src_used$proxies <- sprintf("LDlink LDproxy, 1000 Genomes %s, r2 at least %s, %s", s$proxies$pop, s$proxies$r2, s$build) } }
+  allq <- unique(c(q, prx$proxy_snp)); H <- list()
+  # J. sources
+  if ("GWAS" %in% s$catalogues && "gwascatalog" %in% s$sources) {
+    r <- lookup_map(study_dir, "screen_gwascatalog", allq, function(k) { o <- list(); for (i in seq_along(k)) { say("Searching the GWAS Catalog", i, length(k)); o[[k[i]]] <- list(assoc = backend$gc_assoc(k[i])) }; o }, version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
+    note_err(r, "GWAS Catalog"); H <- c(H, unlist(lapply(r$items, function(z) z$assoc), recursive = FALSE)); src_used$gwascatalog <- sprintf("GWAS Catalog REST API v2 (accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) }
+  ogc <- intersect(s$catalogues, c("GWAS", "eQTL", "pQTL", "mQTL"))
+  if (length(ogc) && "opengwas" %in% s$sources) { if (is.null(jwt)) notes <- c(notes, "OpenGWAS PheWAS needs an OpenGWAS token (Settings); it was not searched.") else {
+    keys <- c(allq, regions); pq <- format(thr, scientific = TRUE)
+    r <- lookup_map(study_dir, paste0("screen_opengwas_p", pq), keys, function(k) { o <- list(); ch <- split(k, ceiling(seq_along(k) / 100))
+      for (j in seq_along(ch)) { say("Searching OpenGWAS PheWAS", j, length(ch)); d <- backend$phewas(ch[[j]], thr, jwt)
+        for (x in ch[[j]]) { dd <- if (is.null(d) || !nrow(d)) d[0, , drop = FALSE] else if (grepl("^rs", x)) d[d$rsid == x, , drop = FALSE] else { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); d[as.character(d$chr) == sub(":.*$", "", x) & as.numeric(d$position) >= a[1] & as.numeric(d$position) <= a[2], , drop = FALSE] }
+          o[[x]] <- list(assoc = .screen_ogw_assoc(dd, x)) } }; o },
+      version = sprintf("OpenGWAS PheWAS (ieugwasr %s), P < %s", tryCatch(as.character(utils::packageVersion("ieugwasr")), error = function(e) "?"), pq), offline = offline, refresh = rf)
+    note_err(r, "OpenGWAS PheWAS"); oh <- unlist(lapply(r$items, function(z) z$assoc), recursive = FALSE); oh <- Filter(function(h) h$catalogue %in% ogc, oh %||% list()); H <- c(H, oh)
+    src_used$opengwas <- sprintf("OpenGWAS PheWAS (ieugwasr::phewas; accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) } }
+  if ("methQTL" %in% s$catalogues) notes <- c(notes, SCREEN_METHQTL_NOTE)
+  # G. one row per association, proxies mapped back to the queried variant with their alleles aligned
+  cat_meta <- tryCatch(ogw_catalogue_read(), error = function(e) NULL)
+  hits <- if (!length(H)) data.frame() else .screen_hits_df(H)
+  if (nrow(hits)) { hits <- hits[is.finite(hits$p) & hits$p <= thr & !(hits$dataset_id %in% own), , drop = FALSE]
+    m <- match(hits$found_snp, prx$proxy_snp); isp <- !is.na(m) & !(hits$found_snp %in% q)
+    hits$query_snp <- ifelse(isp, prx$query_snp[m], hits$found_snp); hits$proxy_snp <- ifelse(isp, hits$found_snp, NA_character_); hits$r2 <- ifelse(isp, prx$r2[m], NA_real_)
+    al <- function(ea, cor) { if (is.na(ea) || !nzchar(cor %||% "")) return(NA_character_); pr <- strsplit(strsplit(cor, ",")[[1]], "="); for (z in pr) if (length(z) == 2 && identical(z[2], ea)) return(z[1]); NA_character_ }
+    hits$ea_aligned <- ifelse(isp, mapply(al, hits$ea, prx$alleles[m]), hits$ea); hits$direction <- ifelse(is.finite(hits$beta), ifelse(hits$beta > 0, "+", ifelse(hits$beta < 0, "-", "0")), NA_character_)
+    if (!is.null(cat_meta) && nrow(cat_meta)) { mm <- match(hits$dataset_id, cat_meta$id); for (k in intersect(c("pmid", "year", "population", "ncase", "ncontrol", "unit", "consortium", "category", "subcategory"), names(cat_meta))) { v <- cat_meta[[k]][mm]; if (k %in% names(hits)) hits[[k]] <- ifelse(is.na(hits[[k]]) | !nzchar(hits[[k]]), as.character(v), hits[[k]]) else hits[[k]] <- v } }
+    # K. categories: EFO ancestors (OLS) for GWAS Catalog hits; the OpenGWAS category or the trait words otherwise
+    efo <- unique(unlist(strsplit(stats::na.omit(hits$efo_id), ";"))); efo <- efo[nzchar(efo)]; anc <- list()
+    if (length(efo)) { r <- lookup_map(study_dir, "ols_efo_ancestors", efo, function(k) { o <- list(); for (i in seq_along(k)) { say("Grouping traits (EFO, OLS)", i, length(k)); o[[k[i]]] <- list(labels = as.list(backend$ols_anc(k[i]))) }; o }, version = "OLS4 EFO hierarchical ancestors", offline = offline, refresh = rf); note_err(r, "Trait categories (OLS)"); anc <- r$items }
+    hits$category <- .screen_by_key(list(hits$efo_id, hits$efo, hits$subcategory %||% "", hits$category %||% "", hits$trait), function(i) { e <- strsplit(hits$efo_id[i] %||% "", ";")[[1]]; lab <- unlist(lapply(e, function(z) unlist(anc[[z]]$labels))); if (length(lab)) screen_category(c(lab, hits$efo[i])) else screen_category(c(hits$subcategory[i] %||% "", hits$category[i] %||% "", hits$trait[i])) }, "")
+    qw <- .screen_words(qtraits); hits$related <- .screen_by_key(list(hits$trait, hits$efo), function(i) length(intersect(.screen_words(c(hits$trait[i], hits$efo[i])), qw)) > 0, TRUE)
+    hits <- hits[order(hits$query_snp, hits$p), c("query_snp", "proxy_snp", "r2", "trait", "efo", "efo_id", "category", "related", "study", "dataset_id", "pmid", "author", intersect(c("year", "population", "consortium"), names(hits)), "ea_aligned", "oa", "beta", "se", "p", "direction", "n", intersect(c("ncase", "ncontrol", "unit"), names(hits)), "gene", "catalogue", "source"), drop = FALSE]; rownames(hits) <- NULL }
+  # F. annotation of every queried variant: positions in GRCh37 and GRCh38, alleles, 1000 Genomes frequencies, consequence, gene, protein change
+  an <- list(); for (b in c("GRCh37", "GRCh38")) { r <- lookup_map(study_dir, paste0("screen_variation_", b), q, function(k) { o <- list(); ch <- split(k, ceiling(seq_along(k) / 200)); for (j in seq_along(ch)) { say(paste("Annotating variants (Ensembl", b, ")"), j, length(ch)); v <- backend$ens_var(ch[[j]], b); for (x in names(v)) o[[x]] <- v[[x]] }; o }, version = paste("Ensembl REST variation", b), offline = offline, refresh = rf); note_err(r, paste("Variant annotation (Ensembl", b, ")")); an[[b]] <- r$items }
+  gl <- tryCatch(genes_lookup(study_dir, q, s$build, gene_backend, offline = offline, refresh = rf), error = function(e) list(items = list(), error = conditionMessage(e))); note_err(gl, "Genes (Ensembl VEP)")
+  f1 <- function(L, x, k) { v <- L[[x]][[k]]; if (is.null(v)) NA else v }
+  annot <- data.frame(variant = q, pos_grch37 = vapply(q, function(x) paste0(f1(an$GRCh37, x, "chr"), ":", f1(an$GRCh37, x, "pos")), "", USE.NAMES = FALSE), pos_grch38 = vapply(q, function(x) paste0(f1(an$GRCh38, x, "chr"), ":", f1(an$GRCh38, x, "pos")), "", USE.NAMES = FALSE),
+    alleles = vapply(q, function(x) as.character(f1(an$GRCh37, x, "alleles")), "", USE.NAMES = FALSE), maf = vapply(q, function(x) as.numeric(f1(an$GRCh37, x, "maf")), 0, USE.NAMES = FALSE),
+    stats::setNames(as.data.frame(lapply(SCREEN_POPS, function(pp) vapply(q, function(x) as.character(f1(an$GRCh37, x, pp)), "", USE.NAMES = FALSE)), stringsAsFactors = FALSE), paste0("freq_", SCREEN_POPS)),
+    consequence = vapply(q, function(x) as.character(f1(an$GRCh37, x, "consequence")), "", USE.NAMES = FALSE), gene = vapply(q, function(x) as.character(gl$items[[x]]$gene %||% NA), "", USE.NAMES = FALSE),
+    gene_distance_kb = vapply(q, function(x) as.numeric(gl$items[[x]]$distance_kb %||% NA), 0, USE.NAMES = FALSE), protein_change = vapply(q, function(x) as.character(gl$items[[x]]$protein_change %||% NA), "", USE.NAMES = FALSE), stringsAsFactors = FALSE)
+  annot$pos_grch37[grepl("^NA", annot$pos_grch37)] <- NA; annot$pos_grch38[grepl("^NA", annot$pos_grch38)] <- NA
+  if (!length(src_used) && !identical(s$catalogues, "None")) notes <- c(notes, "No association source could be searched.")
+  list(settings = s, p_used = thr, date = day, variants = q, regions = regions, proxies = prx, hits = hits, annot = annot, notes = unique(notes),
+       sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)", categories = "EFO ancestors from OLS4 for GWAS Catalog traits; OpenGWAS category or trait words otherwise")))
+}
+#' K, N. A saved choice: drop every variant with a hit on a ticked trait or category (in the chosen catalogues, at or below its P, proxies
+#' counted or not), plus variants ticked one by one; never a hit on the exposure or outcome or a close relative.
+screen_choice_drop <- function(res, ch) {
+  h <- res$hits; ids <- character(); why <- list()
+  if (is.data.frame(h) && nrow(h)) { p <- suppressWarnings(as.numeric(ch$p %||% res$p_used)); if (!is.finite(p)) p <- res$p_used
+    px <- if (is.null(h$proxy_snp)) rep(NA_character_, nrow(h)) else h$proxy_snp   # a missing column means no proxies (see screen_state_df)
+    k <- !h$related & (h$trait %in% unlist(ch$traits) | h$category %in% unlist(ch$categories)) & h$catalogue %in% (unlist(ch$catalogues) %||% unique(h$catalogue)) & h$p <= p & (isTRUE(ch$proxies %||% TRUE) | is.na(px))
+    # Round 119 (full speed check): grouped per variant instead of growing the lists hit by hit (a category of 130,000 hits took minutes); same ids, order and reasons
+    w <- which(k); qs <- h$query_snp[w]; ids <- qs; if (length(w)) why <- lapply(split(h$trait[w], factor(qs, levels = unique(qs))), unique) }
+  for (v in unlist(ch$variants)) { ids <- c(ids, v); why[[v]] <- unique(c(why[[v]], "chosen one by one")) }
+  ids <- unique(intersect(ids, res$variants)); list(ids = ids, why = why[ids])
+}
+#' P. Files of the screen in the pair folder (so the capsule and the replay check carry them) and the decisions table.
+screen_write <- function(study_dir, folder, res, choices = list()) {
+  rel <- file.path("03_pairs", folder, "09_instrument_screen"); d <- file.path(study_dir, rel); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
+  if (is.data.frame(res$hits) && nrow(res$hits)) utils::write.csv(res$hits, file.path(d, "screen_hits.csv"), row.names = FALSE, na = "")
+  utils::write.csv(res$annot, file.path(d, "variant_annotation.csv"), row.names = FALSE, na = "")
+  dec <- screen_decisions(res, choices); if (nrow(dec)) utils::write.csv(dec, file.path(d, "screen_decisions.csv"), row.names = FALSE, na = "")
+  f <- list.files(d); tryCatch(manifest_register(study_dir, file.path(rel, f), role = "instrument_screen"), error = function(e) NULL); invisible(f)
+}
+# Round 119 (full speed check): after a choice or the filters only the settings file and the decisions change; the hits and the
+# annotation files written by the screen itself stay (rewriting them read the whole screen again). Without them, everything is written.
+screen_write_choices <- function(study_dir, folder, res, choices = list(), full = NULL) {
+  rel <- file.path("03_pairs", folder, "09_instrument_screen"); d <- file.path(study_dir, rel)
+  if (!file.exists(file.path(d, "variant_annotation.csv")) || (is.data.frame(res$hits) && nrow(res$hits) && !file.exists(file.path(d, "screen_hits.csv")))) { if (is.function(full)) { X <- full(); return(screen_write(study_dir, folder, X$res, choices)) } }
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
+  dec <- screen_decisions(res, choices); if (nrow(dec)) utils::write.csv(dec, file.path(d, "screen_decisions.csv"), row.names = FALSE, na = "")
+  f <- list.files(d); tryCatch(.screen_register(study_dir, rel, f), error = function(e) NULL); invisible(f) }
+# Round 119 (I-166): files of the screen folder unchanged (size and time) since this process registered them are not hashed again
+# (manifest_register skips unchanged files anyway; the 150,000-row screen_hits.csv took a quarter of a second each time).
+.SCREEN_REG <- new.env()
+.screen_register <- function(study_dir, rel, f) {
+  p <- file.path(study_dir, rel, f); i <- file.info(p, extra_cols = FALSE); st <- paste(i$size, format(as.numeric(i$mtime), digits = 17)); id <- normalizePath(p, winslash = "/", mustWork = FALSE)
+  same <- vapply(seq_along(id), function(j) identical(.SCREEN_REG[[id[j]]], st[j]), logical(1))
+  if (any(!same)) manifest_register(study_dir, file.path(rel, f[!same]), role = "instrument_screen")
+  for (j in which(!same)) assign(id[j], st[j], envir = .SCREEN_REG); invisible(f) }
+screen_decisions <- function(res, choices) do.call(rbind, c(list(data.frame(choice = character(), variant = character(), decision = character(), reason = character(), stringsAsFactors = FALSE)),
+  lapply(choices, function(ch) { dd <- screen_choice_drop(res, ch); data.frame(choice = ch$name %||% "", variant = res$variants, decision = ifelse(res$variants %in% dd$ids, "drop", "keep"),
+    reason = vapply(res$variants, function(v) if (v %in% dd$ids) paste("hit on:", paste(dd$why[[v]], collapse = "; ")) else "no hit on a ticked trait", "", USE.NAMES = FALSE), stringsAsFactors = FALSE) })))
+
+# ---- Round 119 (I-131): PheWAS-based instrument filters of Sutton et al. (Genet Epidemiol 2026), as options of the screen ----
+# PheWAS-PVE: drop a variant if it explains more variance in any screened trait than in the exposure; PVE = 2 b^2 f(1-f) / (2 b^2 f(1-f) + se^2 2 N f(1-f)) (Shim 2015).
+# PheWAS-TT: drop a variant if any screened trait is associated with it significantly more strongly (variance explained) than the exposure,
+# one-sided, Bonferroni over the traits compared (Darrous 2024, "trait-wide Steiger filtering"). Neither paper writes the per-variant statistic; MR Studio
+# uses Steiger's test of two independent correlations, as MR Steiger (Hemani 2017): r = sqrt(PVE), z = (atanh r_trait - atanh r_exposure) / sqrt(1/(N_trait - 3) + 1/(N_exposure - 3)).
+# Only associations the screen returned with beta, SE and N are compared (the GWAS Catalog gives no SE, so its hits are not used here).
+PHEWAS_FILTER_NOTE <- "PheWAS filtering reduced heterogeneity in Sutton et al. (PheWAS-TT more than PheWAS-PVE) but did not recover the answer of the functional alcohol variant, so it is a sensitivity analysis and cannot by itself isolate the direct effect."
+pve_shim <- function(b, se, n, maf) { v <- 2 * b^2 * maf * (1 - maf); v / (v + se^2 * 2 * n * maf * (1 - maf)) }
+phewas_filters <- function(vars, hits, alpha = 0.05, batches = NULL) {
+  if (is.data.frame(hits) && nrow(hits) && is.null(hits$proxy_snp)) hits$proxy_snp <- NA_character_   # a missing column means no proxies
+  h <- if (is.data.frame(hits) && nrow(hits)) hits[!hits$related & is.finite(hits$beta) & is.finite(hits$se) & is.finite(hits$n) & hits$n > 3 & is.na(hits$proxy_snp), , drop = FALSE] else data.frame()
+  if (nrow(h) && length(batches)) h <- h[sub("^((ukb|ieu|ebi|finn|bbj|met|prot|eqtl|ubm)-[a-z]).*$", "\\1", h$dataset_id) %in% batches, , drop = FALSE]
+  nt <- if (nrow(h)) length(unique(h$dataset_id)) else 0L; thr <- if (nt) alpha / nt else NA_real_
+  # Round 119 (I-166): the same table built from columns (the per-variant data frames took most of the time on 150,000 hits)
+  ids <- lapply(vars, function(v) v$id)
+  if (length(vars) && all(vapply(ids, function(x) is.character(x) && length(x) == 1L, logical(1)))) {
+    ix <- if (nrow(h)) split(seq_len(nrow(h)), as.character(h$query_snp)) else list(); m <- length(vars)
+    px_ <- numeric(m); nc <- integer(m); ttd <- pvd <- logical(m); ttt <- pvt <- note <- character(m)
+    for (i in seq_len(m)) { v <- vars[[i]]; f <- suppressWarnings(as.numeric(v$eafx %||% NA)); maf <- if (is.finite(f)) min(f, 1 - f) else NA_real_; nx <- suppressWarnings(as.numeric(v$nx %||% NA))
+      r <- ix[[ids[[i]]]] %||% integer(); px <- if (is.finite(maf) && is.finite(nx)) pve_shim(v$bx, v$sx, nx, maf) else NA_real_; px_[i] <- px; nc[i] <- length(r)
+      if (!length(r) || !is.finite(px)) { note[i] <- if (!is.finite(px)) "exposure frequency or N missing" else ""; next }
+      hn <- h$n[r]; pt <- pve_shim(h$beta[r], h$se[r], hn, maf); z <- (atanh(sqrt(pt)) - atanh(sqrt(px))) / sqrt(1 / (hn - 3) + 1 / (nx - 3)); pz <- stats::pnorm(z, lower.tail = FALSE)
+      tt <- is.finite(pz) & pz < thr; pv <- is.finite(pt) & pt > px; tr <- h$trait[r]
+      ttd[i] <- any(tt); ttt[i] <- paste(unique(tr[tt]), collapse = "; "); pvd[i] <- any(pv); pvt[i] <- paste(unique(tr[pv]), collapse = "; ") }
+    d <- data.frame(variant = unname(unlist(ids)), pve_exposure = px_, traits_compared = nc, tt_drop = ttd, tt_traits = ttt, pve_drop = pvd, pve_traits = pvt, note = note, stringsAsFactors = FALSE)
+    return(list(table = d, n_traits = nt, threshold = thr, tt = d$variant[d$tt_drop], pve = d$variant[d$pve_drop])) }
+  hs <- if (nrow(h)) split(h, as.character(h$query_snp)) else list()   # Phase C speed: the hits of each variant found once, not by scanning the whole table per variant
+  rows <- lapply(vars, function(v) { f <- suppressWarnings(as.numeric(v$eafx %||% NA)); maf <- if (is.finite(f)) min(f, 1 - f) else NA_real_; nx <- suppressWarnings(as.numeric(v$nx %||% NA))
+    hv <- hs[[as.character(v$id %||% "")]] %||% h[0, , drop = FALSE]; px <- if (is.finite(maf) && is.finite(nx)) pve_shim(v$bx, v$sx, nx, maf) else NA_real_
+    if (!nrow(hv) || !is.finite(px)) return(data.frame(variant = v$id, pve_exposure = px, traits_compared = nrow(hv), tt_drop = FALSE, tt_traits = "", pve_drop = FALSE, pve_traits = "", note = if (!is.finite(px)) "exposure frequency or N missing" else "", stringsAsFactors = FALSE))
+    pt <- pve_shim(hv$beta, hv$se, hv$n, maf); z <- (atanh(sqrt(pt)) - atanh(sqrt(px))) / sqrt(1 / (hv$n - 3) + 1 / (nx - 3)); pz <- stats::pnorm(z, lower.tail = FALSE)
+    tt <- is.finite(pz) & pz < thr; pv <- is.finite(pt) & pt > px
+    data.frame(variant = v$id, pve_exposure = px, traits_compared = nrow(hv), tt_drop = any(tt), tt_traits = paste(unique(hv$trait[tt]), collapse = "; "), pve_drop = any(pv), pve_traits = paste(unique(hv$trait[pv]), collapse = "; "), note = "", stringsAsFactors = FALSE) })
+  d <- do.call(rbind, rows); list(table = d, n_traits = nt, threshold = thr, tt = d$variant[d$tt_drop], pve = d$variant[d$pve_drop])
+}
+#' Round 119 (I-118): the saved screen comes back from ui_state as lists of rows; turn its tables into data frames again.
+rows_df <- function(x) { if (is.data.frame(x) || is.null(x)) return(x); if (!length(x)) return(data.frame()); nm <- unique(unlist(lapply(x, names)))
+  as.data.frame(stats::setNames(lapply(nm, function(k) { v <- lapply(x, function(r) { z <- r[[k]]; if (is.null(z) || !length(z)) NA else z[[1]] }); u <- unlist(v); if (length(u) == length(v)) u else vapply(v, function(z) paste(z, collapse = ";"), "") }), nm), stringsAsFactors = FALSE) }
+# Round 119 (full speed check, bug found): a screen saved before Round 119's fix lost every column that was empty in all rows (the
+# saved rows left out NA fields), so a screen without proxies had no proxy_snp: saved choices then dropped nothing and the PheWAS
+# filters found no trait. The columns of screen_run are put back (empty) and in its order.
+SCREEN_HIT_ORDER <- c("query_snp", "proxy_snp", "r2", "trait", "efo", "efo_id", "category", "related", "study", "dataset_id", "pmid", "author", "year", "population", "consortium", "ea_aligned", "oa", "beta", "se", "p", "direction", "n", "ncase", "ncontrol", "unit", "gene", "catalogue", "source")
+SCREEN_HIT_CORE <- setdiff(SCREEN_HIT_ORDER, c("year", "population", "consortium", "ncase", "ncontrol", "unit"))
+SCREEN_ANNOT_COLS <- c("variant", "pos_grch37", "pos_grch38", "alleles", "maf", paste0("freq_", SCREEN_POPS), "consequence", "gene", "gene_distance_kb", "protein_change")
+.screen_fill <- function(d, cols, num = character(), lgl = character(), order = cols) { if (!is.data.frame(d) || !nrow(d)) return(d)
+  for (k in setdiff(cols, names(d))) d[[k]] <- if (k %in% num) NA_real_ else if (k %in% lgl) NA else NA_character_
+  d[, c(intersect(order, names(d)), setdiff(names(d), order)), drop = FALSE] }
+screen_state_df <- function(X) { if (is.null(X) || is.null(X$res)) return(X); r <- X$res
+  r$hits <- rows_df(r$hits); if (is.data.frame(r$hits) && nrow(r$hits)) { r$hits <- .screen_fill(r$hits, SCREEN_HIT_CORE, c("r2", "beta", "se", "p", "n"), "related", SCREEN_HIT_ORDER); r$hits$related <- as.logical(r$hits$related); for (k in c("beta", "se", "p", "n", "r2")) if (k %in% names(r$hits)) r$hits[[k]] <- suppressWarnings(as.numeric(r$hits[[k]])) }
+  r$annot <- .screen_fill(rows_df(r$annot), SCREEN_ANNOT_COLS, c("maf", "gene_distance_kb")); r$proxies <- rows_df(r$proxies); r$variants <- as.character(unlist(r$variants)); r$p_used <- as.numeric(r$p_used); X$res <- r
+  if (!is.null(X$filters)) X$filters$table <- rows_df(X$filters$table); X }

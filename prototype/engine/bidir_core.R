@@ -47,7 +47,7 @@ bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = 
     r <- Filter(function(q) isTRUE(q$rev) && identical(tk(q$ex), tk(p$out)) && identical(tk(q$out), tk(p$ex)), pr)
     if (!length(r)) { out[[p$folder]] <- structure(list(error = sprintf("No reverse pair was found for %s on %s, so MR-cML in both directions was not run for it.", p$exName %||% p$ex, p$outName %||% p$out)), class = "bidir_cml_error"); next }
     rel <- file.path("04_across_pairs", "bidirectional_cml"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
-    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, p$exName, p$outName, .seed_of(paste("bidircml", p$folder)), p$pthr %||% pthr)
+    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .seed_of(paste("bidircml", p$folder)), p$pthr %||% pthr)
     rf <- file.path(h$dir, rel, paste0(p$folder, "_results.csv"))
     # Round 95: the package reuses the saved result when the script is unchanged (the joint fit takes minutes on real data)
     if (reuse && file.exists(rf) && file.exists(sf) && identical(readLines(sf, warn = FALSE), unlist(strsplit(paste(code, collapse = "\n"), "\n", fixed = TRUE)))) {
@@ -94,7 +94,7 @@ bidir_reverse <- function(ex_id, out_id, jwt = NULL, offline = FALSE, root = stu
   es <- e$source; os <- o$source
   if (!identical(es$type, "opengwas") || !identical(os$type, "opengwas") || is.null(es$id) || is.null(os$id))
     stop(sprintf("The reverse direction needs \"%s\" as an exposure and \"%s\" as an outcome for it. Download both from OpenGWAS, or import the full summary statistics of both traits.", o$trait, e$trait), call. = FALSE)
-  .say(sprintf("Reverse direction %s → %s: preparing %s as an exposure", o$trait, e$trait, o$trait), "Bidirectional MR tests each direction with its own instruments: the variants of the outcome trait become the instruments of the reverse direction.")
+  .say(sprintf("Reverse direction %s \u2192 %s: preparing %s as an exposure", o$trait, e$trait, o$trait), "Bidirectional MR tests each direction with its own instruments: the variants of the outcome trait become the instruments of the reverse direction.")
   rx <- ogw_ensure_exposure(os, o$trait, es$params, jwt, offline, root, get_exposure)
   ry <- ogw_ensure_outcome(es, e$trait, rx$name, os$params, jwt, offline, root, get_outcome)
   nx <- rx$name; ny <- ry$name; note <- c(rx$note, ry$note); note <- note[nzchar(note)]

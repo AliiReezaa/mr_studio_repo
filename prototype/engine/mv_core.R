@@ -65,6 +65,7 @@ library_mv_input <- function(exp_ids, out_id, pthr = 5e-8, root = studies_root()
   d$beta_y <- U$beta_y; d$se_y <- U$se_y; d$n_y <- U$n_y
   d$mr_keep <- stats::complete.cases(d[, c(sprintf("beta_x_%d", seq_len(K)), sprintf("se_x_%d", seq_len(K)), "beta_y", "se_y")])
   led$found <- found; led$final <- sum(d$mr_keep)
+  led$pal_tables <- lapply(seq_along(ps), function(i) list(exposure = labs[i] %||% exp_ids[i], table = ps[[i]]$ledger$pal_table %||% list()))   # Round 119 (I-127G): each exposure's palindromic variants
   led$threshold <- unique(vapply(ps, function(p) as.numeric(p$ledger$threshold %||% NA_real_), 1))   # Round 113: each exposure keeps its own threshold
   list(exposure_label = paste(labs, collapse = " + "), outcome_label = ps[[1]]$outcome_label, simulated = FALSE, anc_x = ps[[1]]$anc_x, anc_y = ps[[1]]$anc_y, gpop_x = ps[[1]]$gpop_x, gpop_y = ps[[1]]$gpop_y,
        exposure_labels = labs, ledger = list(mv = led),
@@ -88,7 +89,7 @@ mv_pair_facts <- function(exp_ids, out_id, pthr = 5e-8, p = NULL) {
   fk <- vapply(seq_len(K), function(k) mean((d[[sprintf("beta_x_%d", k)]] / d[[sprintf("se_x_%d", k)]])^2), 0)
   list(ex_id = paste(unlist(exp_ids), collapse = "|"), out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, instruments = nrow(d), mean_f = round(min(fk), 1), min_f = round(min(fk), 1),
        n_weak = 0L, palindromic = 0L, scale = p$input$outcome_scale, has_n = FALSE, simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger,
-       ukb_both = FALSE, og_x = isTRUE(p$from_opengwas), og_y = isTRUE(p$from_opengwas), scale_x = "beta", steiger = list(ok = FALSE), i2gx = NA_real_, mv = TRUE, exposures = p$exposure_labels, mean_f_each = round(fk, 1))
+       ukb_both = FALSE, og_x = isTRUE(p$from_opengwas), og_y = isTRUE(p$from_opengwas), scale_x = "beta", steiger = list(ok = FALSE), i2gx = NA_real_, mv = TRUE, exposures = p$exposure_labels, mean_f_each = round(fk, 1), flow = tryCatch(snp_flow(p$ledger), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger))), error = function(e) NULL), popm_each = lapply(unlist(exp_ids), function(e) tryCatch(pop_match(ds_identity(e), ds_identity(out_id)), error = function(err) NULL)))
 }
 
 # ---- report (Round 50) -------------------------------------------------------------------------------------------------------
@@ -99,7 +100,7 @@ mv_pair_facts <- function(exp_ids, out_id, pthr = 5e-8, p = NULL) {
   pr <- do.call(rbind, lapply(seq_len(K - 1), function(i) do.call(rbind, lapply((i + 1):K, function(j) data.frame(i = i, j = j, r = as.numeric(st[[sprintf("mv_r_%d_%d", i, j)]] %||% 0))))))
   if (all(pr$r == 0) && grepl("not estimated", st$mv_r_source %||% "")) return("both used a correlation of 0 between the variant-exposure associations, as in the standard MVMR, although the exposure GWAS share participants; their correlation was not estimated")
   if (all(pr$r == 0)) return("both assumed zero covariance between the variant-exposure associations, as for exposures from non-overlapping samples")
-  ms <- st$mv_r_source %||% ""; how <- if (grepl("intercept|null-variant", ms)) "; correlations calculated from the complete summary statistics of the exposures whose GWAS share participants, by the LD score regression cross-trait intercept [Bulik-Sullivan 2015] or, where LDSC could not run, the correlation of the z-scores of variants with P > 0.5 in both GWAS, corrected for that selection; exposures from different cohorts were given 0" else if (grepl("entered by hand|known value", ms)) "; correlations entered by the analyst" else ""
+  ms <- st$mv_r_source %||% ""; how <- if (grepl("intercept|null-variant", ms)) "; correlations calculated from the complete summary statistics of the exposures whose GWAS share participants, by the LD score regression cross-trait intercept [Bulik-Sullivan 2015a] or, where LDSC could not run, the correlation of the z-scores of variants with P > 0.5 in both GWAS, corrected for that selection; exposures from different cohorts were given 0" else if (grepl("entered by hand|known value", ms)) "; correlations entered by the analyst" else ""
   sprintf("both allowed for covariance between the variant-exposure associations, taken as the correlation between the association estimates of the exposures times the product of their standard errors (%s%s)",
           paste(sprintf("%s and %s r = %s", labels[pr$i], labels[pr$j], format(pr$r)), collapse = "; "), how)
 }
@@ -160,6 +161,8 @@ mv_context <- function(h, p) {
 mv_add_text <- function(txt, mvx) {
   st <- mvx[[1]]$settings; used <- unique(unlist(lapply(mvx, `[[`, "methods")))
   lib <- any(!vapply(mvx, `[[`, TRUE, "simulated"))
+  for (cx in Filter(function(cx) !isTRUE(cx$simulated), mvx)) { ex <- as.character(unlist(cx$p$ex))   # Round 119 (I-122): every exposure and the outcome with all their facts
+    txt$methods <- c(txt$methods, paste(c(vapply(seq_along(ex), function(i) ds_spec_sentence(sprintf("Exposure %d dataset", i), ex[i]), ""), ds_spec_sentence("Outcome dataset", cx$p$out %||% "")), collapse = " ")) }
   txt$methods <- c(txt$methods, paste0("Multivariable MR (MVMR) estimated the direct effect of each exposure on the outcome, conditional on the other exposures in the model [Sanderson 2019]. ",
     if (lib) .mv_inst_text(mvx[[1]]) else "",
     "Methods: ", paste(c(if ("mvivw" %in% used) sprintf("MVMR-IVW (%s)", .mv_model_text(st$mv_model)), if ("mvegger" %in% used) sprintf("MVMR-Egger, oriented to %s [Rees 2017]", { o <- as.integer(st$mv_orient %||% 1); lb <- mvx[[1]]$labels; if (!is.na(o) && o >= 1L && o <= length(lb)) sprintf("%s (exposure %d)", lb[o], o) else sprintf("exposure %s", format(st$mv_orient %||% 1)) }),
@@ -320,7 +323,7 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
   U <- U[order(U$p), , drop = FALSE]; U <- U[!duplicated(U$key) & grepl("^rs[0-9]+$", U$key), , drop = FALSE]; led <- list(exposures = ex, own = vapply(ds, function(x) nrow(x$data), 1L), union = nrow(U))
   pop <- ld_pop_for(ds[[1]]$recipe$facts$ancestry); if (is.na(pop)) pop <- "EUR"
   local <- if (is.null(panel)) !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), paste0(pop, ".bed"))) else isTRUE(panel)
-  .say(sprintf("Clumping %s candidate variants jointly (r² < 0.001 within 10,000 kb, %s panel) on %s", format(nrow(U), big.mark = ","), pop, if (local) "this computer with PLINK" else "the OpenGWAS server"), "Variants close together on a chromosome are inherited together; keeping one per region makes the instruments independent.")
+  .say(sprintf("Clumping %s candidate variants jointly (r\u00b2 < 0.001 within 10,000 kb, %s panel) on %s", format(nrow(U), big.mark = ","), pop, if (local) "this computer with PLINK" else "the OpenGWAS server"), "Variants close together on a chromosome are inherited together; keeping one per region makes the instruments independent.")
   keep <- if (local) { cl <- ld_clump_here(U$key, U$p, 0.001, 10000, pop); cl$variant_id[cl$status == "index"] } else .ogw_do(backend$clump(U$key, U$p, 0.001, 10000, pop, jwt))
   U <- U[U$key %in% keep, , drop = FALSE]; led$clumped <- nrow(U); led$clumped_where <- if (local) "this computer" else "OpenGWAS server"
   if (nrow(U) < 3) stop("Only ", nrow(U), " joint instruments remain after clumping; MVMR needs more.", call. = FALSE)
@@ -399,7 +402,7 @@ mv_review <- function(h, folder) {
 # ---- Round 116 (I-1, I-2): sample overlap between the exposure GWAS of a multivariable model ------------------------------------
 # The Check screen asks, for every pair of exposures, whether their GWAS share participants: "none" (different cohorts) or "some".
 # "none" means a correlation of 0. "some" means the correlation between the variant-exposure association estimates is calculated
-# from the complete summary statistics of both exposures: the LD score regression cross-trait intercept [Bulik-Sullivan 2015] when
+# from the complete summary statistics of both exposures: the LD score regression cross-trait intercept [Bulik-Sullivan 2015a] when
 # LDSC can run (GenomicSEM and LD scores installed), otherwise the correlation of the z-scores of null variants (P > 0.5 in both).
 # Both are reported when both are available. The value enters MVMR as mv_r_i_j (covariance = r x SE_i x SE_j, as phenocov_mvmr).
 MV_OVL_ANSWERS <- c("none", "some", "zero", "known")   # Round 118 (I-98): shared but not estimated (0), or a known value

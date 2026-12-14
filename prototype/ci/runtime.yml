@@ -19,6 +19,7 @@ dependencies:
   - r-minqa
   - r-mitools
   - r-markdown
+  - r-litedown   # Round 119 (I-142): the offline user guide (HTML)
   # Round 109: GRAPPLE needs haploR (archived on CRAN), whose imports XML and RCurl come from conda-forge
   - r-xml
   - r-rcurl

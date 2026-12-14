@@ -345,7 +345,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     if (any(add) && !all(add)) { ch <- c(ch, sprintf("%s rows of other tests (%s) left out; the additive test (ADD) is kept.", fm(sum(!add)), paste(utils::head(unique(tt[!add]), 4), collapse = ", "))); d <- d[add, , drop = FALSE] }
     d$test <- NULL }
   for (r in intersect(c("eaf", "beta", "se", "p", "n", "pos", "z", "ci_lower", "ci_upper"), names(d))) {
-    raw <- trimws(d[[r]]); tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 × 10−8)
+    raw <- trimws(d[[r]]); tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 x 10-8)
     bad <- sum(is.na(v) & !tok); if (bad) warn <- c(warn, sprintf("%s values in \"%s\" are not numbers and will be dropped.", fm(bad), IMPORT_ROLES[[r]]))
     v[!is.finite(v)] <- NA_real_; d[[r]] <- v
   }
@@ -377,7 +377,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     zc <- stats::qnorm(0.975); orl <- identical(facts$scale, "or")
     sec <- if (orl) suppressWarnings((log(d$ci_upper) - log(d$ci_lower)) / (2 * zc)) else (d$ci_upper - d$ci_lower) / (2 * zc)
     fill <- is.na(d$se) & is.finite(sec) & sec > 0; d$se[fill] <- sec[fill]
-    if (any(fill)) ch <- c(ch, sprintf("Standard errors derived from the 95%% confidence interval for %s (%s).", vv(sum(fill)), if (orl) "log(upper / lower) / (2 × 1.96)" else "(upper - lower) / (2 × 1.96)"))
+    if (any(fill)) ch <- c(ch, sprintf("Standard errors derived from the 95%% confidence interval for %s (%s).", vv(sum(fill)), if (orl) "log(upper / lower) / (2 \u00d7 1.96)" else "(upper - lower) / (2 \u00d7 1.96)"))
     d$ci_lower <- NULL; d$ci_upper <- NULL }
   if (identical(facts$scale, "or") && "beta" %in% names(d)) {
     if (any(d$beta <= 0, na.rm = TRUE)) err <- c(err, "Odds ratios must be positive, but zero or negative values were found. If the column holds log odds ratios, choose \"Beta or log odds\" instead.")
@@ -448,7 +448,14 @@ dataset_validate <- function(d, facts = list(), label = "") {
     indel <- sum(!(grepl("^[ACGT]$", ea) & grepl("^[ACGT]$", oa))); same <- sum(ea == oa, na.rm = TRUE); pal <- sum(paste0(ea, oa) %in% c("AT", "TA", "CG", "GC"))
     if (same) add("BLOCK", "A5", "Alleles", sprintf("%s variants have the same effect and other allele.", fm(same)), "Map the two allele columns again.")
     if (indel) add("INFO", "A5", "Alleles", sprintf("%s variants are not single-letter SNPs (insertions, deletions); they are left out of harmonisation.", fm(indel)))
-    if (pal) add("INFO", "A5", "Palindromic variants", sprintf("%s A/T or C/G variants; they need allele frequencies to be aligned.", fm(pal))) }
+    if (pal) {   # Round 119 (I-126b): whether the frequencies needed to align them are there, and what harmonisation will do with them
+      pi <- paste0(ea, oa) %in% c("AT", "TA", "CG", "GC"); fq <- if ("eaf" %in% names(d)) suppressWarnings(as.numeric(d$eaf[pi])) else numeric(0); nf <- sum(is.finite(fq) & fq > 0 & fq < 1)
+      add("INFO", "A5", "Palindromic variants", paste0(sprintf("%s A/T or C/G variants. ", fm(pal)),
+        if (nf == pal) "Allele frequencies are present for all of them, so harmonisation aligns each by frequency and drops only those too close to 0.5 to tell the strand (minor allele frequency above 0.42)."
+        else if (nf == 0) "This dataset has no allele frequencies for them, so harmonisation (action 2) drops any that are instruments; the other dataset's frequencies cannot be used for this."
+        else sprintf("Allele frequencies are present for %s of them; harmonisation aligns those by frequency (dropping those too close to 0.5) and drops the rest when they are instruments.", fm(nf)),
+        " What happened to the instruments of each pair is shown on the Check step (What happened to the variants)."))
+    } }
   vc <- values_check(d, binary)
   for (x in vc$block) add("BLOCK", "B11", "Impossible or inconsistent values", x, "Choose another copy of this GWAS or fix the columns.")
   for (x in vc$review) add("REVIEW", "B11", "Effect, SE and P agreement", x, "Check the columns; a few disagreements can come from rounding.")
@@ -620,6 +627,7 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   lib_table_write(d, dest, "standardised")
   facts <- import_unit_fact(facts)
+  st_ <- trimws(as.character(facts$source_trait %||% "")[1]); facts$source_trait <- if (!is.na(st_) && nzchar(st_)) substr(st_, 1, 200) else NULL   # Round 119 (I-124): the trait as the GWAS names it
   if (length(facts$pmid) && nzchar(as.character(facts$pmid))) { facts$pmid <- sub("^PMID:? *", "", trimws(as.character(facts$pmid)), ignore.case = TRUE)   # Round 109: optional PubMed ID of the GWAS (item 10)
     if (!grepl("^[0-9]{1,9}$", facts$pmid)) stop("The PubMed ID must be digits only (for example 30054458), or empty.", call. = FALSE) } else facts$pmid <- NULL
   rec <- list(trait = nm, role = facts$role, facts = facts, mapping = mp, original = list(file = orig_name, bytes = file.size(orig_path), sha256 = sha256_file(orig_path)),

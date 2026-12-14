@@ -188,7 +188,7 @@ ldsc_pair_run <- function(h, pair, source = NULL, pprev = c(NA_real_, NA_real_),
 ldsc_pair_read <- function(h, pair) { f <- file.path(h$dir, "04_across_pairs", "ldsc", paste0(pair$folder, "_results.csv"))
   if (!file.exists(f)) return(NULL); r <- utils::read.csv(f, stringsAsFactors = FALSE); attr(r, "labels") <- c(x = pair$exName, y = pair$outName); r }
 
-LDSC_METHODS_TEXT <- "SNP heritability, genetic correlation and the LD score regression intercepts were estimated by LD score regression [Bulik-Sullivan 2015] with GenomicSEM [Grotzinger 2019], on HapMap3 variants with alleles matched to the LDSC reference list; the cross-trait intercept reflects sample overlap and shared confounding between the two GWAS."
+LDSC_METHODS_TEXT <- "SNP heritability, genetic correlation and the LD score regression intercepts were estimated by LD score regression [Bulik-Sullivan 2015a, Bulik-Sullivan 2015b] with GenomicSEM [Grotzinger 2019], on HapMap3 variants with alleles matched to the LDSC reference list; the cross-trait intercept reflects sample overlap and shared confounding between the two GWAS."
 ldsc_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(q, t = NULL) { k <- res$quantity == q; if (!is.null(t)) k <- k & res$trait == t; res[k, ][1, ] }

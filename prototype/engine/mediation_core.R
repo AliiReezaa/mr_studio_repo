@@ -119,11 +119,11 @@ mediation_run <- function(h, pairs, ci_level = 0.95, uni_method = "ivw_mre") {
   tot <- role("total"); if (!length(tot)) return(NULL); f0 <- tot[[1]]$med; ms <- unlist(f0$ms)
   mm <- lapply(ms, function(m) { a <- role("xm", m); d <- role("direct", m); if (!length(a) || !length(d)) return(NULL)
     xs <- strsplit(.mv_ids(h, d[[1]]$folder), "|", fixed = TRUE)[[1]]
-    list(id = xs[2], label = (unlist(d[[1]]$exNames) %||% xs)[2], xm = a[[1]]$folder, direct = d[[1]]$folder) })
+    list(id = xs[2], label = ds_label(ds_lib_id(xs[2]), (unlist(d[[1]]$exNames) %||% xs)[2]), xm = a[[1]]$folder, direct = d[[1]]$folder) })   # Round 119 (I-121): dataset trait and ID
   if (any(vapply(mm, is.null, TRUE))) return(NULL)
   jt <- role("joint"); x_id <- strsplit(.mv_ids(h, mm[[1]]$direct), "|", fixed = TRUE)[[1]][1]
   sc <- tryCatch(.est_df(pair_payload(h$dir, tot[[1]]$folder))$scale[1], error = function(e) "beta")
-  spec <- list(x_id = x_id, y_id = f0$y, x_label = tot[[1]]$exName, y_label = tot[[1]]$outName, scale = sc %||% "beta", ci_level = ci_level, uni_method = uni_method,
+  spec <- list(x_id = x_id, y_id = ds_run_side("", f0$y)$id, x_label = ds_label(tot[[1]]$ex, tot[[1]]$exName), y_label = ds_label(tot[[1]]$out, tot[[1]]$outName), scale = sc %||% "beta", ci_level = ci_level, uni_method = uni_method,
                total = tot[[1]]$folder, mediators = mm, joint = if (length(jt) && length(ms) > 1) jt[[1]]$folder else NULL)
   rel <- file.path("04_across_pairs", "mediation"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
   sf <- file.path(h$dir, rel, "mediation.R"); writeLines(mediation_script(spec), sf)
@@ -174,7 +174,7 @@ mediation_results_text <- function(res, spec) {
   if (any(res$mediator == "(all together)")) out <- c(out, sprintf("All mediators together: direct effect %s; proportion mediated %s (difference in coefficients).", f(g("(all together)", "MVMR", "direct")), pc(g("(all together)", "difference", "proportion mediated"))))
   tt <- res[res$quantity == "total", ][1, ]
   if (tt$ci_lower <= 0 && tt$ci_upper >= 0) out <- c(out, "The total effect's confidence interval includes no effect, so a proportion mediated is not estimable.")
-  if (log_or) out <- c(out, "For this binary outcome the total and direct effects are the main results; the indirect effects and proportions mediated are approximate, because odds ratios are not collapsible across paths [Burgess 2017].")   # Round 116 (I-22)
+  if (log_or) out <- c(out, "For this binary outcome the total and direct effects are the main results; the indirect effects and proportions mediated are approximate, because odds ratios are not collapsible across paths [Burgess 2017a].")   # Round 116 (I-22)
   out
 }
 

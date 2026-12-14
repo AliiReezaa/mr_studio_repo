@@ -7,16 +7,21 @@ publication package. Every analysis is written as an R script that you can rerun
 This guide follows the seven steps of a study. For a worked example from start to finish, see the
 [tutorial](TUTORIAL_LDL_CHD.md).
 
+This guide also comes with the app and opens without internet: the ? button next to "Step n of 7" in a study opens it at that
+step, and Open the user guide under Help in Settings opens it at the start. The app keeps an HTML and a PDF copy in its settings folder, made from the
+guide that came with your version; this online page is the latest version.
+
 ## Contents
 
 1. [Install](#install)
-2. [Before your first study](#before-your-first-study)
-3. [The Data library](#the-data-library)
-4. [A study in seven steps](#a-study-in-seven-steps)
-5. [Analyses that need full summary statistics](#analyses-that-need-full-summary-statistics)
-6. [Checking the results in R](#checking-the-results-in-r)
-7. [Where things are kept](#where-things-are-kept)
-8. [Troubleshooting](#troubleshooting)
+2. [The sample study](#the-sample-study)
+3. [Before your first study](#before-your-first-study)
+4. [The Data library](#the-data-library)
+5. [A study in seven steps](#a-study-in-seven-steps)
+6. [Analyses that need full summary statistics](#analyses-that-need-full-summary-statistics)
+7. [Checking the results in R](#checking-the-results-in-r)
+8. [Where things are kept](#where-things-are-kept)
+9. [Troubleshooting](#troubleshooting)
 
 ## Install
 
@@ -32,6 +37,23 @@ MR Studio includes everything it needs: R, the R packages of every method and PL
 This guide describes MR Studio 0.9.0. The version is shown in Settings and in Run diagnostics, and is written into every report,
 reproducibility capsule and STROBE-MR checklist.
 
+## The sample study
+
+Home has a card, Try the sample study. It makes a study that asks whether genetically predicted insomnia raises the risk of Alzheimer disease, with its
+data included: the 42 insomnia instruments (UK Biobank, OpenGWAS ukb-b-3957) and their associations with Alzheimer disease (FinnGen
+R5, finn-b-G6_ALZHEIMER, looked up without proxies) come with MR Studio, so no token or download is needed. The two datasets are
+copied into the Data library as Sample insomnia and Sample Alzheimer disease. The study opens at the Data step with the pair and the
+methods chosen, and a short note in the left panel explains each step. The run takes about two minutes.
+
+On Results the left panel shows the installation check: the IVW estimate, its standard error, the number of variants, the MR-Egger
+estimate and the weighted median are compared with TwoSampleMR on the same 38 variants (to 4 decimals). Installation check passed
+means this copy of MR Studio reproduces the validated numbers. If it says the results differ, see Troubleshooting and send the
+Run diagnostics from Settings with your report. You can open the sample study again at any time; each one gets its own name.
+
+The sample data come from IEU OpenGWAS (UK Biobank via the MRC-IEU GWAS pipeline, and FinnGen release 5); their sources, terms
+and the acknowledgements they ask for are listed in THIRD_PARTY_LICENSES.md, with
+thanks to the participants and investigators of UK Biobank and FinnGen.
+
 ## Before your first study
 
 Open **Settings > Data and access**.
@@ -39,11 +61,36 @@ Open **Settings > Data and access**.
 - **OpenGWAS access token.** Needed to search and download public GWAS from OpenGWAS. It is free: sign in at api.opengwas.io and
   copy your token. MR Studio keeps it in memory only, never in a file, so you paste it again after closing the app.
 - **OpenGWAS catalogue.** The list of every public dataset. It is downloaded once and kept on your computer, so searching is instant.
+  When you refresh it, MR Studio compares the new copy with the old one. If the refresh added a dataset with the same trait and
+  population as one your studies use, with a larger sample or a later year, Home lists it under **Newer datasets for your
+  studies**. **Find it in the Data library** opens the OpenGWAS search for it; once it is downloaded (with the same role),
+  **Set up a comparison study** makes a new study that repeats the original with the newer dataset, ready to run. The original
+  study and its results do not change. After running the new study, **Compare two runs** on Results shows both side by side.
+  **Dismiss** hides an alert. Nothing is listed after the first download, because there is no older copy to compare with.
 - **1000 Genomes reference panel** (optional, 1.57 GB). Needed to clump on your own computer: your own GWAS files, or OpenGWAS
   downloads if you prefer local clumping. Without it, OpenGWAS downloads are clumped on the OpenGWAS server.
 
+**Language** (Settings, Behaviour): English, Persian or Chinese for the menus, buttons, headings, notes and help texts (including
+the help of every import question). Persian lays the window out from right to left; tables, numbers, variant IDs, file paths and
+code stay left to right, and a pair is always shown as exposure to outcome in that order. Persian text uses Latin digits throughout, the
+same as the numbers in the results. Messages from the engine (they
+carry numbers and method names), reports, figures, tables, the draft text and this guide stay in English, as journals need, and
+dataset and study names are never translated.
+
+**Lab server.** A lab can run MR Studio on one computer and let several people use it from their browsers on the local network,
+each with their own studies. The results are the same as in the desktop app. See [LAB_SERVER.md](LAB_SERVER.md) for setting it up.
+
 **Offline mode** (also in Settings) uses only data already on your computer. The simulated demo traits are always available, so
-you can try every step without a token.
+you can try every step without a token. Offline, the instrument screen, the nearest genes and the closest population use the
+answers already saved in the study and send nothing; and the lookup of flagged variants waits until you are online again. The
+fonts of the window (Inter and JetBrains Mono) come with MR Studio, so it loads nothing from the web for them, online or offline.
+
+On a screen with many saved associations, the Instrument review step opens at once and loads the associations when the screen
+card is shown (a line says so meanwhile). The saved associations are kept in tables of their own inside the study, so saving a choice or
+applying the PheWAS filters takes about a second even with 150,000 associations. The first time this version opens a study
+saved by an earlier one, it moves the saved screens to these tables (checked, and nothing changes if the check fails). After
+that, open the study only with this version or a newer one: an earlier MR Studio would show its screens as empty, and a newer
+format is refused with a message to update.
 
 ## The Data library
 
@@ -52,6 +99,34 @@ The Data library holds the traits on your computer. Each study picks its exposur
 ### Downloading from OpenGWAS
 
 Choose **Find more on OpenGWAS**, search by trait name or dataset ID, and pick a dataset.
+
+- **Misspellings and other names.** Every word you type must appear in the dataset's trait, ID, author, consortium or note (an
+  apostrophe is ignored, so "alzheimers" finds "Alzheimer's"). When fewer than 3 datasets match, two kinds of suggestion appear:
+  - **Did you mean** lists trait names from the saved catalogue that are spelled like your words, with a similarity score from 0 to 1
+    (shared groups of three letters) and the number of datasets. It works offline.
+  - **Also known as** lists other names for the trait from the free EBI Ontology Lookup Service (EFO, with the term ID), for example
+    "heart attack" gives myocardial infarction (MONDO:0005068). It needs internet and asks once you stop typing. Answers are kept on
+    this computer, so the same words are not asked again. Offline, or when the service cannot be reached, only Did you mean is shown and
+    the window says so.
+  A suggestion only searches again with that name: nothing is chosen for you, and the analysis uses the dataset ID you pick. What you
+  typed, the search that found the dataset and how you reached it (typed, spelling suggestion or other name) are saved with the dataset
+  in your Data library, and a study that uses the dataset keeps them in 01_study_plan/dataset_searches.json. They are never written into
+  the report, where datasets are named by trait and ID. Other languages are not supported.
+  Every OpenGWAS search goes through this window, whatever the role you need (exposure, outcome, an extra exposure for multivariable MR,
+  a mediator, or both directions), and **Find more on OpenGWAS** on the Data step carries your words here. The counts next to each
+  suggestion use the filters set above (ancestry, type, minimum N, flagged for MR), so they match what a click shows. Only the words you
+  type are sent to EBI OLS; its answers are kept in ols_synonyms.json in MR Studio's settings folder, which you can delete at any time.
+- **Compare datasets.** When several datasets match, tick **Compare** on two to six of them (or choose **Compare the first 5**) to see them
+  side by side: N, cases and controls, effective N, ancestry, sex, build, year, number of variants, consortium, author and unit, as the
+  catalogue lists them, with signs of sample overlap with the datasets already in your Data library (the same dataset, both including
+  UK Biobank, the same consortium, or the same first author and year). When you came from the Data step, overlap with the outcome (or
+  exposure) already chosen for this study is named first, since that overlap biases a two-sample MR estimate. A trait without case
+  counts shows "none (continuous trait)" when the catalogue gives a unit, otherwise "not stated in the catalogue". A suggestion from fixed rules is shaded, with its reasons. The
+  rules, in order: no sign of overlap (with the other side of this study or your library); the same ancestry as most of your
+  library; at least 1,000,000 variants; the larger effective sample size; the more recent study. When the rules cannot separate the top datasets it says so. The suggestion picks nothing: you
+  choose with **Use as exposure** or **Use as outcome**. Overlap is judged from catalogue information only, so check the papers.
+- **Your own files.** On import, the field **Trait as the GWAS names it** offers catalogue trait names spelled like what you type. Use one
+  only if it is the same trait as in your file.
 
 - **Use as exposure** downloads the independent instruments: the variants below the P-value threshold (5e-8 by default), with one
   variant kept per region (clumping). You choose where clumping happens:
@@ -119,7 +194,8 @@ handles the common differences and lists every change on the **Check and save** 
 - **Z scores only:** the effect and its standard error are derived per standard deviation of the trait from the Z score, the
   sample size and an allele frequency (Zhu et al. 2016). Not for binary traits.
 - **No allele frequency:** frequencies can be taken from the 1000 Genomes panel of the file's ancestry (Settings, LD reference
-  panel), matched by rsID and alleles.
+  panel), matched by rsID and alleles. Palindromic variants (A/T, C/G) get no panel frequency unless the file is declared
+  forward strand, because the panel cannot tell on which strand the file reported them.
 - **GRCh38 positions** are converted to GRCh37 with the Ensembl chain file included in the app; variants that cannot be converted
   are dropped and counted. A file with positions but no rsIDs needs its genome build.
 
@@ -163,6 +239,22 @@ Give the study a name and choose what you want to find out:
 | Does the effect act through something else? | Mediation: the total effect split into a direct part and parts through one or more mediators |
 | Which way does the effect go? | Bidirectional MR: every pair in both directions |
 
+Below the choices, a **study design diagram** shows how the question is answered: the instruments, the exposure (or exposures), any
+mediators and the outcome, unmeasured confounders, and the three instrumental-variable assumptions (A1 relevance; A2 independence and
+A3 exclusion restriction, drawn as red crossed paths that are assumed absent). Bidirectional studies show both directions. It updates
+as you choose the type and the datasets, and becomes Figure 1 of the report (SVG, PDF and PNG in the figures folder), with a sentence
+in the Methods. The figures that follow are numbered from 2.
+
+**Earlier studies on this question** (optional, also on the Publish step): once exposures and outcomes are chosen, **Check earlier
+studies** looks up each pair (each exposure with each outcome, and each mediator in both directions; at most 12 pairs) in two free
+sources and lists what they give, without summarising or judging it. EpiGraphDB MR-EvE gives precomputed MR estimates between
+OpenGWAS datasets with the same trait names (dataset IDs, direction, estimate, SE, P, method); rows with your own datasets are shaded.
+PubMed is searched for MR studies naming both traits in the title or abstract (the exact search is shown); the newest 20 are listed
+with first author, year, journal, title and a PMID link. Only the two trait names are sent. The answers are saved in the study with the
+date checked (01_study_plan/lookups), so they show again offline. After you add datasets the button checks only the new pairs;
+once all are checked, **Check again** asks the sources anew. PubMed requests are paced to its limit of 3 a second. Simulated
+datasets are skipped.
+
 The question decides which methods the study offers. Analyses planned for later versions (drug-target analyses with SMR, cis-MR and
 colocalisation; MR-BMA; XMR) are not shown.
 
@@ -178,6 +270,25 @@ Check step MR Studio looks the same outcome up again for each other exposure tha
 settings), saves it in the Data library as "<outcome> for <exposure>" and reuses it afterwards. When you picked two downloads of the
 same outcome, each exposure gets its own and the same pair is kept once. For an exposure clumped on this computer, use the outcome's
 complete GWAS or an imported file. If you want different outcomes for different exposures, use one study per exposure.
+
+**Ready exposure lists.** The exposures list also offers "Ready exposure lists": fixed lists of OpenGWAS datasets, version 1, each
+chosen by one rule from the OpenGWAS catalogue as downloaded on 27 November 2026 (one batch of IDs or one paper per list): plasma
+proteins (Sun et al. 2018, 3,282; Suhre et al. 2017, 1,124; Folkersen et al. 2017, 83), metabolites (Shin et al. 2014, 452; Kettunen et
+al. 2016, 123; UK Biobank NMR biomarkers, 249), immune cell traits (Roederer et al. 2015, 150; Orru et al. 2020, 731), gut microbiome
+taxa (Kurilshikov et al. 2021, 211) and other OpenGWAS batches: blood gene expression cis-eQTLs (eQTLGen, Vosa et al. 2018, 19,935,
+named by Ensembl gene ID), UK Biobank brain imaging (Elliott et al. 2018, 3,143; 2021, 3,935) and BioBank Japan (120, East Asian).
+Pan-UKB (ukb-e) is left out because the catalogue gives no trait names for it. Filter by trait or ID and tick some or all. The window counts the tests (exposures times outcomes,
+twice for a bidirectional study) and gives the Bonferroni threshold; choose the correction at Methods. **Download the instruments**
+then fetches each exposure's instruments with the default settings (P < 5e-8, clumped live on the OpenGWAS server at r2 0.001 within
+10,000 kb, the dataset's own ancestry), one after another, with **Stop after this one**; datasets already in your Data library with the
+same settings are reused, and an exposure with no instrument at P < 5e-8 is listed with the reason and skipped. The downloaded
+exposures are selected for this study, and the pairs run one at a time, as every MR Studio run does. A dataset's own
+problem (no instrument at P < 5e-8, too few instruments) only skips that dataset; a rejected or expired token or the request allowance
+stops the downloads at once, and three connection failures in a row stop them too, saying why. The list, its version, the IDs you ticked, the IDs
+actually used and those that failed (with the reason) are saved in the study (01_study_plan/exposure_list.json, one record per list),
+copied into the package and named in the Methods, which also count the ticked datasets that were not used. Downloading needs a study,
+your OpenGWAS token and online mode. A multivariable study takes at most 6
+exposures from a list and a mediation study 1. The lists are rebuilt only for a new version (make_exposure_lists.R), never inside a study.
 
 Multivariable studies, and the multivariable step of a mediation study, look up each instrument's effect on every exposure. With
 OpenGWAS downloads MR Studio does this itself on OpenGWAS before the Check step (as TwoSampleMR's `mv_extract_exposures` does); with
@@ -200,6 +311,10 @@ The app checks every pair before you choose methods, and shows each result with 
   and for a binary exposure it is not given.
 - **What happened to each instrument**: found in the outcome or not, found through a proxy, dropped because the alleles could not be
   matched or because it is palindromic with an ambiguous strand.
+- **What happened to the variants**: how many were palindromic (A/T or C/G alleles, which read the same on both DNA strands), and
+  for each one whether it was kept as it was, kept after flipping the outcome strand, or dropped, and why (minor allele frequency
+  above 0.42, no allele frequency in one dataset, or the two frequencies disagree). **Show the palindromic variants** opens the full
+  table with the frequencies, the betas, the ratio, F and the share of the IVW weight each variant carries.
 - **Ancestry** of each GWAS, as OpenGWAS lists it or as you declared it.
 - **Sample overlap**: whether the two GWAS share participants. This cannot be calculated from instruments alone, so you answer it
   (**Answer now**); the answer is reported in the draft text.
@@ -216,6 +331,27 @@ The app checks every pair before you choose methods, and shows each result with 
 - **Units** and other data problems.
 
 Items marked REVIEW do not stop the study. Each is reported as a limitation in the draft text. A pair with a data problem does not run.
+
+**Instrument screen for other traits** (optional, here and in Instrument review). It looks up the instruments, a typed list of
+variants (rsID or chr:pos), a gene or a region of up to 1 Mb, as PhenoScanner did, in the catalogues you tick: GWAS diseases and
+traits, gene expression (eQTL), proteins (pQTL), metabolites (mQTL), DNA methylation (methQTL) or the variant annotation only. Set the
+P threshold (1e-5, 5e-8, Bonferroni or your own), proxies (1000 Genomes ancestry and r2 from 0.5 to 1; needs a free LDlink token,
+kept in memory for this session only) and the genome build. Sources: OpenGWAS PheWAS (needs your OpenGWAS token) and the GWAS
+Catalog (no token); positions, frequencies and genes come from Ensembl and trait groups from EFO. No public source answers methQTL
+queries today; the screen says so. Only rsIDs, positions, gene names or regions are sent, and every answer is saved in the study,
+so a rerun does not query again (**Query the sources again** refreshes them). The variants are listed in closed groups you can open, by trait category, trait, catalogue or source (your ticks stay
+when you switch); before the analysis the variants are listed and can be ticked by name, and their numbers appear in Instrument review; for an
+MVMR, hits on any of its exposures count as related; hits on the
+exposure or outcome or close relatives are shown apart and never counted. Tick the traits or categories that count as other
+pathways, or variants one by one, name the choice and save it; save as many as you like. In Instrument review, **Compare with and
+without** runs each choice as its own sensitivity analysis, one after another, and shows every method, Cochran's Q, I2GX, mean F,
+the change from the primary analysis and a forest plot. Dropped variants are open purple squares in the scatter plot.
+In Instrument review, **Apply PheWAS-TT and PheWAS-PVE** adds the two filters of Sutton et al. (2026) as saved choices:
+PheWAS-PVE drops a variant that explains more variance in any screened trait than in the exposure (Shim 2015), and PheWAS-TT
+one whose association with a screened trait is significantly stronger (one-sided Steiger test, Bonferroni over the traits;
+the papers do not give the exact test, so MR Studio states its choice). Only OpenGWAS hits with beta, SE and N are compared;
+you can restrict them to Neale UK Biobank round 2 (ukb-d), as in the paper. The paper found that filtering did not recover
+the answer of a functional variant, so treat the result as a sensitivity analysis.
 
 ### 4. Methods
 
@@ -264,8 +400,13 @@ For each pair:
 - the analyses that need full summary statistics, if you run them.
 - **More figures** (Show the figures): the forest, funnel and scatter plots of MendelianRandomization, the all-methods plot, the
   mode-estimate density, the MR-Egger and SIMEX plots and Figures 5 to 8 of mendelianrandomization, as in the publication package,
-  and an interactive scatter plot: hover a point to see the variant; pinch or drag a box to zoom, scroll with two fingers to move
-  around while zoomed in, and double-click to reset. A multivariable pair shows
+  and interactive versions of the scatter, single-variant forest, funnel, leave-one-out and radial plots (plus the scatter plot of
+  MendelianRandomization). Hover a point to see the variant ID (rs number), its associations with the exposure and the outcome with
+  their SEs, the exposure P, F and its share of the IVW weight. Click a point to select the variant: its values appear under the
+  figures and its row is outlined in every table that lists it (click again or press Clear to drop it). The points of the
+  scatter plot and the instrument Manhattan plot on the Check step can be hovered and clicked the same way. Pinch or drag a box
+  to zoom, scroll with two fingers to move around while zoomed in, and double-click to reset. The package keeps the static
+  figures, unchanged. A multivariable pair shows
   the multivariable scatter plot (outcome associations against the fitted values), each variant's contribution to Cochran's Q
   with the Bonferroni cut-off, the radial MVMR plots without and with correction (when the optional RMVMR package is installed) and
   the interactive scatter plot. The plots of single-exposure pairs rest on each variant's ratio estimate, which a variant does not
@@ -275,6 +416,37 @@ For each pair:
 to zero, and whether heterogeneity is large. When the methods disagree, the result depends on which pleiotropy assumption holds,
 and the report says so.
 
+**Palindromic variants** (Instrument review). The primary analysis always uses the TwoSampleMR default (action 2: the strand of a
+palindromic variant is read from the allele frequencies, and one with a minor allele frequency above 0.42 is dropped). **Compare
+with and without palindromic variants** runs two labelled sensitivity analyses at once, with every palindromic variant kept
+(action 1) and with none (action 3), and shows a small forest plot of the IVW estimate of every set (the primary as a dashed
+line; odds ratios on a log axis for a binary outcome; your confidence level) and a table of the IVW, MR-Egger and weighted median estimates, the change from the primary analysis and whether the direction or the significance changes. Under **Options** you can set another cut-off (0.30 to
+0.49) and keep the palindromic variants of a dataset without allele frequencies by taking both datasets as forward strand; a
+cut-off other than 0.42 must be explained in your methods. There is no 1000 Genomes alignment for a dataset without allele frequencies: a
+reference panel gives how common an allele is, not which strand a study reported it on, so it cannot decide the strand. Palindromic variants are drawn as orange triangles in the scatter,
+funnel and leave-one-out plots. For an MVMR the card lists where each exposure's palindromic variants are reported; the
+comparison needs a univariable pair, because each exposure has its own palindromic variants and strand
+decision, so one switch for the whole model could not be read.
+
+**Compare two runs.** Below the robustness grid, Choose the runs puts two saved runs side by side: this pair and one of its
+sensitivity sets (for example proxies off or outliers removed), two pairs of the study, or a pair of another study. It lists the
+settings that differ, the datasets, the instruments added and removed, and every estimate of A and B with the change, plus a paired
+forest plot. The change is shown without a test, because two runs that share data are not independent. Nothing is rerun or changed;
+the figure (PDF, SVG, PNG) and a workbook are saved in the study folder under 06_comparisons.
+
+**Robustness grid.** Under the figures of a single-exposure pair, Set up the grid reruns the pair's IVW analysis over the
+instrument-selection choices you tick: P threshold (5e-10, 5e-8, 5e-6, or a value you type), clumping r2 (0.001, 0.01) and window (10,000 or
+1,000 kb), F filter (none or 10), outcome proxies (on or off), palindromic action (1, 2 or 3) and removal of the outlier set chosen at
+this step (off or on). A choice that cannot vary for the pair is shown as fixed, with the reason: for example, a dataset that holds only
+its instruments cannot use a looser P threshold, and instruments made independent by their source are not clumped again. The card
+shows the number of combinations (at most 96) and the expected time before you start. The combinations run one at a time in the
+background, each in its own folder (05_grid) with its own data and R script and the replay check, and are saved as they finish, so Stop
+keeps them and a later run continues. The main analysis stays the one you chose. The result is a specification curve (estimate and 95%
+CI per combination, sorted, the main analysis in red, the choices underneath), with the number of combinations in the same direction
+and with P below alpha. The package has the curve as a supplementary figure, the table as the Robustness grid sheet, and sentences for
+the Methods, Results and, when the direction or significance depends on the choices, the Limitations. When the main analysis changes,
+the saved combinations no longer apply and run again.
+
 ### 7. Publish
 
 Build your publication package. Choose any of:
@@ -282,15 +454,61 @@ Build your publication package. Choose any of:
 | Item | What it is |
 |---|---|
 | Full report | Summary table, methods, results, figures, limitations and references |
-| Figures | Forest and scatter plots for every pair, at your journal's column width |
+| Figures | The study design diagram (Figure 1), then forest and scatter plots for every pair, at your journal's column width |
 | Supplement workbook | Estimates, settings and the instruments of every pair |
 | Draft Methods, Results and Limitations | Filled with your numbers and settings, ready to edit |
 | STROBE-MR checklist | All 20 items, each marked as filled from your study, partly filled, or for you to write |
 | Citations | Every method and tool named in the text, checked against PubMed |
 | Scripts and data tables | The R scripts, the analysis data and every result table of every pair |
+| Palindromic-variant comparison | Every palindromic variant and what happened to it (sheet), the estimates with all, some and none of them, a Methods and a Results paragraph and the comparison forest plot |
+| Instrument screen | Settings, every association, the variant annotation, the keep or drop decisions and the sensitivity analyses of each saved choice, with Methods, Results and Limitations text |
 | Reproducibility capsule | Every pair folder with scripts, data, results and the replay check, plus the R version |
 
 The draft text names each method and cites it. Read it, edit it, and add what only you know (for example why you chose the traits).
+
+**Journal presets.** Under Journal preset on the Publish step, choose the journal you will submit to. A preset sets the
+reference style of the report, the draft text, the HTML report and the STROBE-MR checklist (Vancouver, AMA, Nature, APA 7,
+Harvard, or MR Studio's default author and year in brackets). Numbered styles count the references in the order they are first
+cited. Vancouver lists up to six authors and AMA three when a paper has more than six. Journal names are written in full and
+without italics. These five styles are built into MR Studio; no CSL style files are included, so a style outside these five is
+not available. A preset can also set the figure width (60 to 250 mm; the figure files keep it, and the Word and PDF
+reports show figures at most 160 mm wide, the page width) and resolution, and adds TIFF copies of the figures when the journal asks
+for TIFF. With the
+report or the draft text, the package adds `journal_check.txt`: the word counts of the drafted Methods, Results and Limitations
+against the journal's limit, the number of figures and tables against its limit on display items, and the figure resolution and
+formats. The built-in presets give only values read from the journal's own author page, with the page and the date it was checked
+(PLOS Medicine and JAMA Network Open), plus Nature-family and Cell Press presets that set the reference style (for Cell Press,
+the APA 7 author-year form, close to Cell's own) and figure widths and leave the limits for you. The abstract is not counted,
+because MR Studio does not write it. STROBE-MR has one official checklist for every journal: the checklist in the package keeps
+that layout, names the journal and gives its references in the journal's style. Use New preset, or Copy and edit, to keep your own presets. They are saved in `journal_presets.json`
+in the MR Studio settings folder, and a preset of yours with a built-in name replaces the built-in one. Check the journal's page
+before you submit, because journals change their limits and format references in their own ways. Two references by the same first author in the same year are told
+apart as 2016a and 2016b, in title order, in every style.
+
+**Plain-language summary and graphical abstract.** With the report or the draft text, the package also holds
+`plain_language_summary.txt`, a short summary for patients and the press, and `figures/graphical_abstract` (PDF, SVG and PNG):
+one panel with the study design, the IVW estimate of each single-exposure pair (up to eight; pairs on different scales get their
+own axis) and the key checks, with how many pairs passed each. The figure's alt text is in the SVG and at the end of the summary
+file. A study with only multivariable or mediation pairs gets neither, and the package notes say why. Both come
+from fixed wording: a clear result is described as consistent with an effect and never as proof, a result without clear
+evidence is never called "no effect", the checks that need review are named in plain words, and the limits of the design are
+stated. The report opens with the summary and the figure. Adapt the wording with care before you share it.
+
+**Reviewer self-check.** The card on this step checks, by fixed rules, the points reviewers of MR studies often raise: instrument
+strength (F statistics), fewer than 10 instruments, sample overlap, ancestry, heterogeneity (Cochran's Q), the MR-Egger intercept and
+I2GX, the Steiger direction, agreement between methods, outliers, proxies, palindromic variants, multiple testing and a power
+calculation. Each check shows its status (REVIEW, NOT RUN, OK or NOT APPLICABLE), the numbers and a plain sentence you can adapt in a
+reply to reviewers; the sentences state the numbers and what was done and never claim causality. The report has the same list as a
+section "Reviewer self-check" and the supplement workbook as a sheet; the draft manuscript text does not include it. The ancestry
+check uses the population match of each pair (grade and Fst). Multivariable pairs get one line pointing to their own sheets. When
+the results change after a check, the card asks you to run it again.
+
+**Earlier studies.** When you have checked earlier studies (step 1 or the card on this step), the report, the draft text and the
+supplement workbook list them for your Discussion: a section "Earlier studies (for the Discussion)" with each PubMed study (first
+author, year, title, journal, PMID) and up to five EpiGraphDB MR-EvE estimates per pair (datasets, estimate, SE, P, method, direction;
+those using a dataset of this study marked), and an "Earlier studies" sheet with every row, its source, link, search and date checked.
+They are taken from the answers saved in the study, so the package builds offline, and they are listed as given: MR Studio draws no
+conclusion from them. If you never checked, the package says so.
 
 ## Analyses that need full summary statistics
 
@@ -328,6 +546,27 @@ The script copies the pair's data and scripts into a new folder (`09_verificatio
 session and compares every number with the results MR Studio saved. Your original results are never changed. If a package is
 missing, it shows the lines to install it. `README_RERUN.md` in the same folder explains the package versions. After each run MR Studio does the same check itself (the
 replay check), and the report states its result.
+
+### Checking a package from someone else
+
+As a reviewer or co-author you can check another person's MR Studio package on the Home screen, under **Check a package from
+someone else**, without a study, an account or a token. Choose the package folder, its `reproducibility_capsule.zip`, or the folder
+the capsule was unpacked to, and press **Check**. MR Studio:
+
+- checks every file against `SHA256SUMS.txt` (and the capsule against its own list): verified, changed, missing or not listed;
+- reruns every pair's analysis scripts (and any robustness-grid combinations) from the saved analysis data in a temporary copy and compares each saved estimate and diagnostic
+  with the rerun: verified (identical), verified (within 1e-8 relative) or not verified;
+- lists the R and package versions recorded with the package and the ones on this computer (other versions can explain small
+  numeric differences).
+
+The across-pairs analyses and the figure scripts are checked by checksum only, not rerun. Checking runs the package's own R
+scripts on this computer, so open packages only from people you trust; nothing is sent anywhere. A zip that holds paths outside
+its own folder is refused. If a rerun fails (for example a package is missing on this computer), the last lines of its console
+are shown next to each number of that pair.
+
+Nothing is written into the folder you opened. The verification report (HTML and a workbook) is saved in MR Studio's own folder,
+under `verification_reports`, and **Show the verification report** opens it. Stop ends the check after the current pair; the
+pairs not rerun are reported as not verified. A package needs the reproducibility capsule, or Scripts and tables, to be rerun.
 
 ## Where things are kept
 

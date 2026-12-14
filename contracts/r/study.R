@@ -54,7 +54,13 @@ study_create <- function(study_dir) {
 }
 
 pair_folder_name <- function(index, exposure_label, outcome_label) {
-  sprintf("P%02d_%s__to__%s", as.integer(index), exposure_slug(exposure_label), slugify(outcome_label, 30L))
+  sprintf("P%02d_%s__to__%s", as.integer(index), exposure_slug(exposure_label), label_slug(outcome_label, 30L))
+}
+#' Round 119 (I-121): a label that ends with its source, "Trait (OpenGWAS ukb-b-3957)" or "Trait (file x.tsv)", is named by that ID or
+#' file in folder names; any other label by itself, as before.
+label_slug <- function(label, max = 30L) {
+  m <- regmatches(as.character(label), regexec("\\((?:OpenGWAS ([^,()]+)(?:, complete GWAS)?|file ([^()]+))\\)$", as.character(label)))[[1]]
+  if (length(m) == 3L) slugify(if (nzchar(m[2])) m[2] else sub("\\.(txt|tsv|csv|vcf)?(\\.(gz|bgz|zip))?$", "", m[3], ignore.case = TRUE), max) else slugify(label, max)
 }
 #' Round 116: a multivariable model ("A + B + C") is named MV- and a short part of every exposure, so the folder shows all of them
 #' (before, the joined label was cut at 30 characters and only the first exposure showed).
@@ -64,9 +70,9 @@ exposure_slug <- function(label) {
   if (length(tag) && nzchar(tag)) { ts <- slugify(sub("^harmonisation-", "", slugify(tag, 30L)), 18L); base <- sub(" \\[[^]]+\\]$", "", as.character(label))
     return(paste0(exposure_slug(base) |> substr(1L, 29L - nchar(ts)) |> sub(pattern = "-+$", replacement = ""), "-", ts)) }
   parts <- strsplit(as.character(label), " + ", fixed = TRUE)[[1]]
-  if (length(parts) < 2L) return(slugify(label, 30L))
+  if (length(parts) < 2L) return(label_slug(label, 30L))
   w <- max(4L, floor((30L - 3L) / length(parts)) - 1L)
-  paste0("MV-", paste(vapply(parts, function(x) slugify(x, w), ""), collapse = "-"))
+  paste0("MV-", paste(vapply(parts, function(x) label_slug(x, w), ""), collapse = "-"))
 }
 
 # ---- atomic writes and the manifest (C9, FR-56) --------------------------------
@@ -200,10 +206,11 @@ archive_pair_outputs <- function(study_dir, pair_dir) {
 #' on_modified: what to do when the user changed or deleted a tracked file of this pair:
 #'   "stop" (default) refuses and names the files (code SCRIPT_USER_MODIFIED); "archive" moves them to archive/ first.
 run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_label, methods,
-                            replay = TRUE, on_modified = c("stop", "archive"), seed = NULL) {
+                            replay = TRUE, on_modified = c("stop", "archive"), seed = NULL, folder = NULL) {
   on_modified <- match.arg(on_modified)
   engine <- file.path(study_dir, ".engine")
-  pair_dir <- file.path(study_dir, "03_pairs", pair_folder_name(pair_index, exposure_label, outcome_label))
+  # Round 119 (I-121): folder, when given, keeps the existing folder of a pair named under an older naming rule (same seed, same files)
+  pair_dir <- file.path(study_dir, "03_pairs", if (length(folder) == 1L && nzchar(folder)) basename(folder) else pair_folder_name(pair_index, exposure_label, outcome_label))
   check_path_length(file.path(pair_dir, "02_scripts", "00_run_all.R"))
   for (d in PAIR_SUBFOLDERS) dir.create(file.path(pair_dir, d), recursive = TRUE, showWarnings = FALSE)
   pair_id <- basename(pair_dir)

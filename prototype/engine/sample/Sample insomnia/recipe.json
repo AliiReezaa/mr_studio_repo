@@ -1,0 +1,72 @@
+{
+  "trait": "Sample insomnia",
+  "role": "exposure",
+  "facts": {
+    "name": "Sample insomnia",
+    "role": "exposure",
+    "kind": "continuous",
+    "scale": "beta",
+    "ea_ok": "yes",
+    "frq": "eaf",
+    "build": "37",
+    "ancestry": "EUR",
+    "n": 462341,
+    "scope": "selected",
+    "independent": "yes",
+    "ukb": true
+  },
+  "mapping": {
+    "snp": "rsid",
+    "chr": "chr",
+    "pos": "position",
+    "ea": "ea",
+    "oa": "nea",
+    "eaf": "eaf",
+    "beta": "beta",
+    "se": "se",
+    "p": "p",
+    "n": "n"
+  },
+  "original": {
+    "file": "OpenGWAS:ukb-b-3957",
+    "bytes": 4238,
+    "sha256": "74131a2475859b431d4bc69d55c56dff55dbea9ffe9b1ef129aeea5e4a4760bd"
+  },
+  "rows_in_file": 42,
+  "rows_kept": 42,
+  "warnings": [],
+  "saved_at": "2026-12-13 18:38:15",
+  "usable_as_exposure": true,
+  "usable_as_outcome": false,
+  "usable_in_runs": true,
+  "source": {
+    "type": "opengwas",
+    "role": "exposure",
+    "id": "ukb-b-3957",
+    "trait": "Sleeplessness / insomnia",
+    "population": "European",
+    "sex": "Males and Females",
+    "sample_size": 462341,
+    "ncase": "NA",
+    "ncontrol": "NA",
+    "consortium": "MRC-IEU",
+    "author": "Ben Elsworth",
+    "year": 2018,
+    "pmid": null,
+    "unit": "SD",
+    "params": {
+      "pval": 5e-08,
+      "clump": 1,
+      "r2": 0.001,
+      "kb": 10000,
+      "pop": "EUR",
+      "where": "server_live"
+    },
+    "downloaded_at": "2026-12-13 18:38:15",
+    "packages": {
+      "ieugwasr": "1.2.1",
+      "TwoSampleMR": "0.7.13"
+    },
+    "note": "Instruments clumped live on the OpenGWAS server (ieugwasr::tophits with force_server = TRUE) against the 1000 Genomes reference panel of the chosen population."
+  }
+}

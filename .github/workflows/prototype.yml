@@ -373,6 +373,21 @@ jobs:
           PY
           if [[ "$RUNNER_OS" == "macOS" ]]; then codesign --force --sign - prototype/engine/tools/plink/plink; fi   # Apple Silicon runs only signed code; ad hoc is enough
           prototype/engine/tools/plink/$PB --version
+          # Round 119 (I-169): the source archive holds plink-ng at the commit of this build (1.9.0 of 27 Sep 2026, collect_sources.py)
+          prototype/engine/tools/plink/$PB --version | grep -q "PLINK v1.9.0 .*(27 Sep 2026)" || { echo "PLINK build differs from the source pinned in collect_sources.py"; exit 1; }
+
+      - name: Collect the corresponding source of the GPL and LGPL components
+        # Round 119 (I-169): one archive per installer, published next to it (THIRD_PARTY_LICENSES.md, "Source code of the bundled
+        # components"): the upstream source and recipe of every GPL, LGPL or MPL conda-forge package left in the runtime, the pinned
+        # GitHub packages as installed (mr.raps as patched), the source files downloaded above and PLINK 1.9's source.
+        run: |
+          mkdir -p upload
+          EXTRA=()
+          for f in simex_1.8.tar.gz mrclust_039ed855.tar.gz gsmr2_e7953cc.tar.gz rmvmr110 opt109 simsalapar_1.0-13.tar.gz mixtools_2.0.0.1.tar.gz; do
+            if [[ -e "$RUNNER_TEMP/$f" ]]; then EXTRA+=("$RUNNER_TEMP/$f"); fi
+          done
+          python prototype/ci/collect_sources.py --runtime prototype/runtime --pkgs "$MAMBA_ROOT_PREFIX/pkgs" --pinned _pinned \
+            --extra "${EXTRA[@]}" --system "${{ matrix.id }}" --out "upload/MR-Studio-sources-${{ matrix.id }}.tar.gz"
 
       - name: Record the build number and commit for Settings and diagnostics
         shell: python
@@ -409,6 +424,11 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Licences of the shell's Rust crates (none under GPL, LGPL or AGPL only)
+        # Round 119 (I-169): the source archive covers the GPL and LGPL parts of the runtime and PLINK; the crates must not need one
+        working-directory: prototype/shell
+        run: cargo metadata --format-version 1 --locked | python ../ci/check_crate_licences.py
 
       - name: Build installers
         working-directory: prototype/shell
@@ -490,6 +510,10 @@ jobs:
             EXT="${F##*.}"; mkdir -p upload; OUT="upload/MR-Studio-${{ matrix.id }}.$EXT"
             cp "$F" "$OUT"
             gh release upload "$REL_TAG" "$OUT" -R "$GITHUB_REPOSITORY" --clobber
+          done
+          # Round 119 (I-169): the source of the installer's GPL and LGPL components, with its SHA-256, next to the installer
+          for S in upload/MR-Studio-sources-${{ matrix.id }}.tar.gz upload/MR-Studio-sources-${{ matrix.id }}.tar.gz.sha256; do
+            gh release upload "$REL_TAG" "$S" -R "$GITHUB_REPOSITORY" --clobber
           done
 
       - name: Attach the test report to the run's pre-release

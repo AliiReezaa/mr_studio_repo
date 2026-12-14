@@ -49,7 +49,8 @@ settings_dir <- function() {
   if (nzchar(d)) d else tools::R_user_dir("MRStudio", "config")
 }
 SETTINGS_DEFAULT <- list(ogw_remember = FALSE, ogw_entered = "", theme = "paper", setup_done = FALSE, offline = FALSE, update = TRUE, awake = TRUE, notify = TRUE,
-                         studies_root = "")
+                         studies_root = "", lang = "en")
+SETTINGS_LANGS <- c("en", "fa", "zh")   # Round 119 (I-144): the interface language; reports, figures and the guide stay in English
 SETTINGS_THEMES <- c("aurora", "paper", "graphite", "ocean", "rose", "lilac", "sage", "peach")   # Sage and Peach added 2026-11-05
 settings_read <- function() {
   f <- file.path(settings_dir(), "settings.json")
@@ -59,12 +60,14 @@ settings_read <- function() {
     for (k in names(s)) if (!is.null(u[[k]]) && length(u[[k]]) == 1L && identical(class(u[[k]]), class(s[[k]]))) s[[k]] <- u[[k]]
   }
   if (!s$theme %in% SETTINGS_THEMES) s$theme <- "paper"
+  if (!s$lang %in% SETTINGS_LANGS) s$lang <- "en"
   s
 }
 settings_set <- function(key, value) {
   if (!key %in% names(SETTINGS_DEFAULT)) stop("Unknown setting: ", key)
   if (!identical(class(value), class(SETTINGS_DEFAULT[[key]]))) stop("Wrong type for setting ", key)
   if (identical(key, "theme") && !value %in% SETTINGS_THEMES) stop("Unknown theme.")
+  if (identical(key, "lang") && !value %in% SETTINGS_LANGS) stop("Unknown language.")
   if (identical(key, "studies_root") && nzchar(value)) {
     prob <- study_path_problem(value); if (!is.null(prob)) stop("SYS_STUDY_FOLDER_REFUSED: ", prob, ". Choose a folder on this computer that is not synchronised.")
     check_path_length(value)
@@ -237,14 +240,22 @@ studio_new <- function(name, root = studies_root(), project = "") {
   list(dir = study, con = db_open(file.path(study, ".engine")))
 }
 
-studio_open <- function(name, root = studies_root()) {
+studio_open <- function(name, root = studies_root(), move_screens = TRUE) {
   dir <- study_dir_of(name, root)
   if (!file.exists(file.path(dir, ".engine", "project.sqlite"))) stop("This folder is not a study: ", dir)
   study <- normalizePath(dir, winslash = "/", mustWork = TRUE)
   con <- db_open(file.path(study, ".engine"))
   for (d in file.path(study, c("02_datasets", "04_across_pairs", "archive"))) if (dir.exists(d) && !length(list.files(d, all.files = TRUE, no.. = TRUE))) unlink(d, recursive = TRUE)   # Round 98: optional folders left empty by earlier versions
   if (!exists("bg_running", mode = "function") || !length(bg_running(study))) db_recover(con)    # a task left "running" by a crash goes back to pending (contracts C8); not while a background job of the study runs (Round 83)
-  list(dir = study, con = con)
+  # Round 119 (I-166): a study whose screens were stored by a newer MR Studio is not opened (its screens would read as empty)
+  sv <- tryCatch(suppressWarnings(as.integer(DBI::dbGetQuery(con, "SELECT value FROM meta WHERE key = 'screen_store_version'")$value)), error = function(e) integer())
+  if (length(sv) && !is.na(sv[1]) && sv[1] > as.integer(SCREEN_STORE_VERSION)) { DBI::dbDisconnect(con); stop("This study was saved by a newer MR Studio. Update MR Studio to open it.") }
+  # Round 119 (I-166): screens saved with their hits inside the state move to their own tables (verified, in one transaction).
+  # With move_screens = "auto" (the window) a large move is left to a background job (screen_move TRUE); the readers take both forms.
+  later_move <- FALSE
+  if (!exists("bg_running", mode = "function") || !length(bg_running(study))) {
+    if (identical(move_screens, "auto") && screen_store_pending(con) > SCREEN_MOVE_BG_BYTES) later_move <- TRUE else if (!isFALSE(move_screens)) screen_store_migrate(con) }
+  list(dir = study, con = con, screen_move = later_move)
 }
 
 studio_pair_folders <- function(study) {
@@ -305,6 +316,68 @@ demo_catalogue <- function() {
 }
 #' Round 116 (I-28): the unit of a dataset's effects as its source states it ("year", "SD (kg/m^2)", "log odds"), or "" when unknown.
 #' Round 117 (I-56): the trait as the GWAS source names it (OpenGWAS trait, complete GWAS), or "" when the source does not say (an import).
+# ---- Round 119 (L1: I-120 to I-124, I-126d, I-151): one identity for every dataset ----------------------------------------------
+# Every final output names a dataset by the trait its source gives and the source's ID (never the Data library name the analyst
+# typed, never the study name). Fields missing from an older recipe are read from the local copy of the OpenGWAS catalogue.
+.ds_na <- function(x) { x <- as.character(unlist(x %||% "")); if (!length(x) || is.na(x[1]) || x[1] %in% c("NA", "NULL", "NaN", "")) "" else trimws(x[1]) }
+.ds_num <- function(x) { v <- suppressWarnings(as.numeric(.ds_na(x))); if (length(v) && is.finite(v)) v else NA_real_ }
+ds_build_text <- function(b) { b <- .ds_na(b); if (!nzchar(b)) return(""); if (grepl("38", b)) "GRCh38 (hg38)" else if (grepl("37|19", b)) "GRCh37 (hg19)" else b }
+ds_identity_recipe <- function(r, nm = "") {
+  s <- r$source %||% list(); f <- r$facts %||% list(); type <- .ds_na(s$type)
+  if (!nzchar(type)) type <- if (!is.null(r$original)) "import" else "library"
+  og <- type %in% c("opengwas", "opengwas_vcf"); sid <- .ds_na(s$id)
+  crow <- if (og && nzchar(sid)) tryCatch({ cc <- ogw_catalogue_read(); if (is.null(cc) || !any(cc$id == sid)) NULL else as.list(cc[cc$id == sid, , drop = FALSE][1, ]) }, error = function(e) NULL) else NULL
+  pick <- function(k, k2 = k) { v <- .ds_na(s[[k]]); if (!nzchar(v) && !is.null(crow)) v <- .ds_na(crow[[k2]]); v }
+  file <- .ds_na(r$original$file %||% s$file)
+  trait <- if (og) pick("trait") else .ds_na(f[["source_trait"]] %||% s$trait)
+  if (!nzchar(trait) && nzchar(file)) trait <- sub("\\.(txt|tsv|csv|vcf)?(\\.(gz|bgz|zip))?$", "", file, ignore.case = TRUE)
+  if (!nzchar(trait)) trait <- .ds_na(r$trait %||% nm)
+  src <- if (og) sprintf("OpenGWAS %s%s", sid, if (identical(type, "opengwas_vcf")) ", complete GWAS" else "") else if (nzchar(file)) paste("file", file) else "Data library"
+  run_id <- if (og && nzchar(sid)) sid else if (nzchar(file)) paste0("file:", file) else paste0("library:", .ds_na(r$trait %||% nm))
+  n <- .ds_num(pick("sample_size")); if (!is.finite(n)) n <- .ds_num(f[["n"]]); nc <- .ds_num(pick("ncase")); if (!is.finite(nc)) nc <- .ds_num(f[["ncase"]]); nn <- .ds_num(pick("ncontrol")); if (!is.finite(nn)) nn <- .ds_num(f[["ncontrol"]])
+  if (!is.finite(n) && is.finite(nc) && is.finite(nn)) n <- nc + nn
+  kind <- .ds_na(f[["kind"]]); if (!nzchar(kind) && is.finite(nc) && nc > 0) kind <- "binary"
+  list(lib = .ds_na(r$trait %||% nm), type = type, id = sid, run_id = run_id, trait = trait, source = src, label = sprintf("%s (%s)", trait, src),
+       consortium = pick("consortium"), author = pick("author"), year = pick("year"), pmid = .ds_na(s$pmid %||% f[["pmid"]] %||% crow$pmid), sex = pick("sex"),
+       population = pick("population"), ancestry = .ds_na(f[["ancestry"]]), n = n, ncase = nc, ncontrol = nn, unit = if (nzchar(pick("unit"))) pick("unit") else .ds_na(f[["unit"]]), kind = kind,
+       category = pick("category"), subcategory = pick("subcategory"), nsnp = .ds_num(pick("nsnp")), build = ds_build_text(if (nzchar(pick("build"))) pick("build") else f[["build"]]),
+       note = pick("gwas_note", "note"), file = file, downloaded = .ds_na(s$downloaded_at %||% s$downloaded %||% r$saved_at))
+}
+ds_identity <- function(id, root = studies_root()) {
+  id <- .ds_na(id)
+  if (!startsWith(id, "lib:")) { t0 <- sub("^demo:", "", id); return(list(lib = t0, type = "simulated", id = t0, run_id = id, trait = t0, source = "simulated", label = t0)) }
+  nm <- sub("^lib:", "", id); r <- tryCatch(library_recipe(nm, root), error = function(e) NULL)
+  if (is.null(r)) return(list(lib = nm, type = "library", id = "", run_id = paste0("library:", nm), trait = nm, source = "Data library", label = nm))
+  ds_identity_recipe(r, nm)
+}
+#' Labels and IDs a run writes into its scripts, tables and folder name: the dataset's trait and source ID for library datasets,
+#' with any sensitivity tag (" [without 2]") kept; several exposures joined by " + " (IDs by "|"). Simulated traits keep theirs.
+ds_run_side <- function(label, ids, root = studies_root()) {
+  ids <- strsplit(.ds_na(ids), "|", fixed = TRUE)[[1]]
+  if (!length(ids) || !all(startsWith(ids, "lib:"))) return(list(label = label, id = paste(ids, collapse = "|")))
+  tag <- regmatches(label, regexpr(" \\[[^]]+\\]$", label)); tag <- if (length(tag)) tag else ""
+  d <- lapply(ids, ds_identity, root = root)
+  list(label = paste0(paste(vapply(d, `[[`, "", "label"), collapse = " + "), tag), id = paste(vapply(d, `[[`, "", "run_id"), collapse = "|"))
+}
+ds_label <- function(id, fallback = "", root = studies_root()) { id <- .ds_na(id); if (!startsWith(id, "lib:")) return(if (nzchar(fallback)) fallback else id); ds_identity(id, root)$label }
+#' The Data library id ("lib:<name>") of a dataset named in a run's tables by its source ID; the id itself when it is already one or
+#' none matches. Used where older code looks up a dataset's unit or recipe from an estimate table.
+ds_lib_id <- function(run_id, root = studies_root()) {
+  run_id <- .ds_na(run_id); if (!nzchar(run_id) || startsWith(run_id, "lib:") || startsWith(run_id, "demo:")) return(run_id)
+  d <- library_dir(root); if (!dir.exists(d)) return(run_id)
+  for (nm in list.files(d)) { r <- tryCatch(library_recipe(nm, root), error = function(e) NULL); if (is.null(r)) next
+    if (identical(ds_identity_recipe(r, nm)$run_id, run_id)) return(paste0("lib:", nm)) }
+  run_id
+}
+#' Round 119 (I-126d): a dataset on the Check page: its Data library name with the source trait and ID beside it,
+#' "Insom alzh (Sleeplessness / insomnia, ukb-b-3957)"; several exposures joined by " + ". Simulated traits keep their name.
+ds_check_name <- function(ids, label) {
+  ids <- strsplit(.ds_na(ids), "|", fixed = TRUE)[[1]]; labs <- strsplit(as.character(label %||% ""), " + ", fixed = TRUE)[[1]]
+  if (!length(ids) || !all(startsWith(ids, "lib:"))) return(label)
+  one <- function(i) { d <- tryCatch(ds_identity(i), error = function(e) NULL); if (is.null(d)) return(sub("^lib:", "", i)); src <- if (nzchar(d$id %||% "")) d$id else d$file %||% ""
+    inner <- paste(c(if (!identical(d$trait, d$lib)) d$trait, if (nzchar(src)) src), collapse = ", "); if (nzchar(inner)) sprintf("%s (%s)", d$lib, inner) else d$lib }
+  paste(vapply(ids, one, ""), collapse = " + ")
+}
 dataset_trait <- function(r) { u <- as.character(r$source$trait %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 dataset_unit <- function(r) { u <- as.character(r$source[["unit"]] %||% r$facts[["unit"]] %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 #' "per year", "per SD", or "per unit" when the unit is not known.
@@ -384,7 +457,9 @@ lib_pthr <- function(recipe, pthr = NULL) {
 }
 #' The threshold the screen sent: NULL when it sent none, so lib_pthr() uses the dataset's own.
 .ui_pthr <- function(x) { v <- suppressWarnings(as.numeric(unlist(x))); if (length(v) == 1L && is.finite(v) && v > 0) v else NULL }
-library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = MAF_MIN, action = NULL) {   # Round 109: action, the harmonisation action 1, 2 or 3 chosen by the analyst (NULL: 1 for forward-strand files, else 2)
+#' Round 109: action, the harmonisation action 1, 2 or 3 chosen by the analyst (NULL: 1 for forward-strand files, else 2).
+#' Round 119 (I-127): pal holds cut and nofreq, only for the palindromic sensitivity runs.
+library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = MAF_MIN, action = NULL, pal = NULL, clump = NULL) {
   ties <- match.arg(ties)
   ex <- library_dataset(sub("^lib:", "", exp_id), root); ou <- library_dataset(sub("^lib:", "", out_id), root)
   if (!isTRUE(ex$recipe$usable_as_exposure)) stop("\"", ex$recipe$trait, "\" is neither marked as a set of independent instruments nor set to be clumped on this computer, so it cannot be an exposure. Import it again and answer the question about independent variants. Import a file that holds only clumped, genome-wide significant variants and answer \"Yes\" to the question about independent variants.")
@@ -404,7 +479,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
     f <- ex$recipe$facts; num <- function(v, d) { v <- suppressWarnings(as.numeric(v %||% d)); if (length(v) == 1L && is.finite(v)) v else d }
     if (!identical(kx$kind, "rsID")) stop("\"", ex$recipe$trait, "\" identifies variants by position only. Clumping needs rsIDs, so it cannot be clumped on this computer.")
     if (!nrow(X)) stop("No variant in \"", ex$recipe$trait, "\" reaches P < ", format(pthr, scientific = TRUE), ", so there is nothing to clump.")
-    cr2 <- num(f$clump_r2, 0.001); ckb <- num(f$clump_kb, 10000); cpop <- f$clump_pop %||% ld_pop_for(f$ancestry)
+    cr2 <- num(clump$r2 %||% f$clump_r2, 0.001); ckb <- num(clump$kb %||% f$clump_kb, 10000); cpop <- f$clump_pop %||% ld_pop_for(f$ancestry)
     .say(sprintf("Clumping %s variants of %s below P %s on this computer with PLINK and the 1000 Genomes %s panel", format(nrow(X), big.mark = ","), ex$recipe$trait, format(pthr), cpop), "Clumping keeps the strongest variant of each region and removes those in linkage disequilibrium with it, so the instruments are independent.")
     sel <- ld_clump_cached(ex$dir, X$key, X$p, cr2, ckb, cpop)   # Round 28: PLINK's own order for equal P, as ieugwasr::ld_clump_local
     alt <- if (anyDuplicated(X$p[is.finite(X$p)])) ld_clump_cached(ex$dir, X$key, X$p, cr2, ckb, cpop, z = X$beta / X$se, tie_order = "strongest") else NULL
@@ -453,6 +528,8 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   if (nrow(X) < 2L) stop(if (pthr >= 1) paste0("\"", ex$recipe$trait, "\" holds fewer than 2 usable variants. At least 2 instruments are needed.") else paste0("Fewer than 2 variants in \"", ex$recipe$trait, "\" reach P < ", format(pthr, scientific = TRUE), ". At least 2 instruments are needed."))
   Y <- Y[Y$key %in% X$key, , drop = FALSE]; led$in_outcome <- nrow(Y); led$missing_in_outcome <- led$instruments - nrow(Y); led$by_proxy <- if ("proxy_snp" %in% names(Y)) sum(!is.na(Y$proxy_snp) & nzchar(Y$proxy_snp)) else 0L
   if (nrow(Y) < 2L) stop("Fewer than 2 instruments were found in \"", ou$recipe$trait, "\".")
+  if ("proxy_snp" %in% names(Y)) { pk_ <- !is.na(Y$proxy_snp) & nzchar(Y$proxy_snp); led$proxies <- lapply(which(pk_), function(i) list(id = Y$key[i], proxy = Y$proxy_snp[i])) }   # Round 119 (I-116): which instruments entered through a proxy
+  if (all(c("chr", "pos") %in% names(X))) led$pos <- stats::setNames(as.list(sprintf("%s:%s", X$chr, format(X$pos, scientific = FALSE, trim = TRUE))), X$key)   # Round 119 (I-128): positions for the variant tables
   fmt <- function(D, type) {
     D2 <- data.frame(SNP = D$key, beta = D$beta, se = D$se, effect_allele = D$ea, other_allele = D$oa, stringsAsFactors = FALSE)
     if ("eaf" %in% names(D) && any(is.finite(D$eaf))) D2$eaf <- D$eaf
@@ -477,13 +554,19 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   led$flipped <- sum(d$harmonise_action == "flipped"); led$dropped_palindromic <- sum(d$harmonise_action == "dropped_palindromic")
   led$dropped_mismatch <- sum(d$harmonise_action == "dropped_allele_mismatch"); led$kept <- sum(d$mr_keep); led$threshold <- pthr; led$id_kind <- kx$kind
   led$strand <- if (fwd) "forward" else "unknown"; led$harmonise_action <- act_used; led$action_chosen <- !is.null(action)
-  led$kept_palindromic <- sum(H$palindromic[match(d$variant_id, H$SNP)] %in% TRUE & d$mr_keep)
+  pal_v <- H$palindromic[match(d$variant_id, H$SNP)] %in% TRUE
+  if (!is.null(pal)) d <- pal_rule(d, pal_v, as.numeric(pal$cut %||% PAL_CUT), pal$nofreq %||% "drop")   # Round 119 (I-127): another cut-off, or forward strand for a dataset without frequencies
+  led$kept_palindromic <- sum(pal_v & d$mr_keep); led$pal_cut <- as.numeric(pal$cut %||% PAL_CUT); led$pal_nofreq <- pal$nofreq %||% "drop"
+  led$pal_table <- pal_table(d, pal_v, led$pal_cut)
+  if (!is.null(pal)) { led$dropped_palindromic <- sum(d$harmonise_action == "dropped_palindromic"); led$flipped <- sum(d$harmonise_action == "flipped"); led$kept <- sum(d$mr_keep) }
   # Round 116 (I-26): why each palindromic variant was dropped. Without an allele frequency in the exposure (or the outcome) the strand cannot
   # be told, so every palindromic variant goes; with both, only those whose frequency is too close to 50% (TwoSampleMR: MAF above 0.42).
   dp <- d$variant_id[d$harmonise_action == "dropped_palindromic"]
   if (length(dp)) { ex_f <- if ("eaf" %in% names(X)) X$eaf[match(dp, X$key)] else rep(NA_real_, length(dp)); ou_f <- if ("eaf" %in% names(Y)) Y$eaf[match(dp, Y$key)] else rep(NA_real_, length(dp))
     led$pal_no_eaf_x <- sum(!is.finite(ex_f)); led$pal_no_eaf_y <- sum(is.finite(ex_f) & !is.finite(ou_f)); led$pal_maf <- sum(is.finite(ex_f) & is.finite(ou_f)) }
   else { led$pal_no_eaf_x <- 0L; led$pal_no_eaf_y <- 0L; led$pal_maf <- 0L }
+  # Round 119 (I-158): every palindromic variant without a frequency in either dataset, dropped or kept as forward strand (for the Methods note on reference panels)
+  pk_ <- d$variant_id[pal_v]; led$pal_nofreq_all <- if (length(pk_)) sum(!is.finite(if ("eaf" %in% names(X)) X$eaf[match(pk_, X$key)] else rep(NA_real_, length(pk_))) | !is.finite(if ("eaf" %in% names(Y)) Y$eaf[match(pk_, Y$key)] else rep(NA_real_, length(pk_)))) else 0L
   led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel"))
   # Round 109: minimum minor allele frequency (MAF = min(EAF, 1 - EAF)), from the exposure EAF, else the outcome EAF; a variant with neither is kept
   # and counted as not checked. Rare variants give unstable associations and are poorly tagged by the reference panel.
@@ -494,6 +577,8 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   ec <- list(x = tryCatch(eaf_panel_check(d, d$eaf_x, ex$dir, .gwas_pop(ex$recipe) %||% ex$recipe$facts$ancestry, ex$recipe$trait), error = function(e) list(run = FALSE, why = conditionMessage(e), trait = ex$recipe$trait)),
              y = tryCatch(eaf_panel_check(d, d$eaf_y, ou$dir, .gwas_pop(ou$recipe) %||% ou$recipe$facts$ancestry, ou$recipe$trait), error = function(e) list(run = FALSE, why = conditionMessage(e), trait = ou$recipe$trait)))
   eaf_rows <- do.call(rbind, lapply(ec, `[[`, "rows")); led$eaf_check <- lapply(ec, function(z) z[setdiff(names(z), "rows")])
+  if (is.data.frame(eaf_rows) && "side" %in% names(eaf_rows)) { mp_ <- c(ds_identity_recipe(ex$recipe)$label, ds_identity_recipe(ou$recipe)$label); names(mp_) <- c(ex$recipe$trait, ou$recipe$trait)   # Round 119 (I-121): the table names datasets by trait and ID
+    hit_ <- eaf_rows$side %in% names(mp_); eaf_rows$side[hit_] <- unname(mp_[eaf_rows$side[hit_]]) }
   sc <- if (identical(ou$recipe$facts$kind, "binary")) "log_or" else "beta"
   scx <- if (identical(ex$recipe$facts$kind, "binary")) "log_or" else "beta"
   list(exposure_label = ex$recipe$trait, outcome_label = ou$recipe$trait, simulated = FALSE, ledger = led, selection = sel, eaf_rows = eaf_rows,
@@ -572,22 +657,33 @@ library_fill_eaf_panel <- function(trait, root = studies_root()) {
 }
 
 #' One pair as the methods need it, from the simulated catalogue or from imported datasets (never a mixture).
-pair_input <- function(exp_id, out_id, pthr = 5e-8, ties = "server", action = NULL) {
+pair_input <- function(exp_id, out_id, pthr = 5e-8, ties = "server", action = NULL, pal = NULL, clump = NULL) {   # Round 119 (I-147): clump holds r2 and kb for the robustness grid
   le <- startsWith(exp_id, "lib:"); lo <- startsWith(out_id, "lib:")
   if (le != lo) stop("A simulated trait cannot be paired with an imported one. Choose two simulated traits or two imported datasets.")
-  if (le) return(library_pair_input(exp_id, out_id, pthr, ties = ties, action = action))
+  if (le) return(library_pair_input(exp_id, out_id, pthr, ties = ties, action = action, pal = pal, clump = clump))
   if (!is.null(action)) stop("Simulated traits are already aligned, so the harmonisation action does not apply.")
   if (!identical(ties, "server")) stop("Simulated traits have no tied P values, so there is no tie sensitivity analysis to run.")
   p <- demo_input(exp_id, out_id); p$simulated <- TRUE; p$anc_x <- "EUR"; p$anc_y <- "EUR"; p$ledger <- NULL; p
 }
 
 #' What the engine can say about a pair before running it (Methods and Check screens). Real numbers from the data table.
+#' Round 119 (I-116): the instruments that entered through an outcome proxy and the IVW estimate without them (multiplicative random effects with a floor at fixed effects, as MR Studio's primary IVW).
+ivw_quick <- function(bx, by, sy, level = 0.95) { ok <- is.finite(bx) & is.finite(by) & is.finite(sy) & sy > 0 & bx != 0; bx <- bx[ok]; by <- by[ok]; sy <- sy[ok]; k <- length(bx); if (k < 2L) return(NULL)
+  w <- bx^2 / sy^2; b <- sum(w * by / bx) / sum(w); q <- sum(((by / bx - b) / abs(sy / bx))^2); se <- sqrt(1 / sum(w)) * max(1, sqrt(q / (k - 1L))); z <- stats::qnorm(1 - (1 - level) / 2)
+  list(b = b, se = se, lo = b - z * se, hi = b + z * se, n = k) }
+proxy_effect <- function(kept, proxies) {
+  px <- Filter(function(z) !is.null(z$id) && z$id %in% kept$variant_id, proxies %||% list()); if (!length(px)) return(list(n = 0L, list = list()))
+  ids <- vapply(px, function(z) as.character(z$id), ""); a <- ivw_quick(kept$beta_x, kept$beta_y, kept$se_y); keep <- !(kept$variant_id %in% ids)
+  w <- ivw_quick(kept$beta_x[keep], kept$beta_y[keep], kept$se_y[keep])
+  list(n = length(px), list = lapply(px, function(z) list(id = z$id, proxy = z$proxy)), all = a, without = w,
+       change_pct = if (!is.null(a) && !is.null(w) && a$b != 0) 100 * (w$b - a$b) / abs(a$b) else NULL)
+}
 pair_facts <- function(exp_id, out_id, pthr = 5e-8, p = NULL) {   # p: an input already built (Round 57, mediation steps)
   if (is.null(p)) p <- pair_input(exp_id, out_id, pthr); d <- p$input$data; kept <- d[d$mr_keep, ]
   Fs <- (kept$beta_x / kept$se_x)^2
   pal <- sum((kept$ea == "A" & kept$oa == "T") | (kept$ea == "T" & kept$oa == "A") | (kept$ea == "C" & kept$oa == "G") | (kept$ea == "G" & kept$oa == "C"))
-  list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1),
-       n_weak = sum(Fs < 10), palindromic = pal, scale = p$input$outcome_scale,
+  list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, exposure_ds = ds_check_name(exp_id, p$exposure_label), outcome_ds = ds_check_name(out_id, p$outcome_label), instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1),
+       n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
        has_n = nrow(kept) > 0 && all(c("n_x", "n_y") %in% names(kept)) && all(is.finite(kept$n_x) & is.finite(kept$n_y) & kept$n_x > 2 & kept$n_y > 2),
        simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger, ukb_both = isTRUE(p$ukb_both), og_x = !is.null(p$source_x), og_y = !is.null(p$source_y),
        scale_x = p$input$exposure_scale %||% "beta", steiger = steiger_readiness(p),
@@ -637,6 +733,10 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
   if (!length(methods)) stop("Choose at least one method.")
   exposure_label <- trimws(exposure_label); outcome_label <- trimws(outcome_label)
   if (!nzchar(exposure_label) || !nzchar(outcome_label)) stop("Give the exposure and the outcome a name.")
+  # Round 119 (I-121): scripts, tables and the folder name carry the datasets' source IDs and traits, never the Data library names
+  rx <- ds_run_side(exposure_label, input$exposure_id); ry <- ds_run_side(outcome_label, input$outcome_id)
+  exposure_label <- rx$label; outcome_label <- ry$label; relab <- function(x) { if (is.null(x)) return(x); x$exposure_id <- rx$id; x$outcome_id <- ry$id; x }
+  input <- relab(input); steiger_in <- relab(steiger_in)
   ad <- param_adapters()
   rm_ <- runnable_methods(methods, input, ad); methods <- rm_$methods
   if (!length(methods)) stop("None of the chosen methods can run on this pair: ", paste(sprintf("%s (%s)", names(rm_$left_out), rm_$left_out), collapse = "; "), ".")
@@ -650,7 +750,8 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
   spec <- lapply(methods, function(m) list(adapter = ad[[m]], input = if (m %in% c("steiger", "ivw_steiger")) steiger_in else if (m %in% c("gsmr", "ppmr")) gsmr_in else input,
                                            params = params[intersect(names(params), names(ad[[m]]$params))]))
   if (is.null(idx)) idx <- studio_pair_index(h$dir, exposure_label, outcome_label)
-  r <- run_script_task(h$con, h$dir, idx, exposure_label, outcome_label, spec)
+  keep <- grep(sprintf("^P%02d_", as.integer(idx)), studio_pair_folders(h$dir), value = TRUE)   # Round 119 (I-121): a pair saved before keeps its folder
+  r <- run_script_task(h$con, h$dir, idx, exposure_label, outcome_label, spec, folder = if (length(keep)) keep[1] else NULL)
   r$pair_folder <- basename(r$pair_dir); r$left_out <- rm_$left_out
   if (!isTRUE(r$reused)) tryCatch(.pair_timing_save(r$pair_dir, h$dir), error = function(e) NULL)   # Round 113: the method times, recorded once after the run
   r
@@ -731,6 +832,124 @@ study_files <- function(study) {
 #' Run a program that belongs to the user (an editor, RStudio) without the engine's own R settings. The bundled R sets R_HOME and
 #' library paths; a program started from here would otherwise inherit them and could pick up the bundled R instead of its own.
 GUIDE_URL <- "https://github.com/AliiReezaa/mr_studio_repo/blob/main/docs/USER_GUIDE.md"   # Round 72: user guide and tutorial (docs/)
+#' Round 119 (I-142): the user guide offline. docs/USER_GUIDE.md ships with the app (tauri resources) and is turned into an HTML page and a
+#' PDF in the settings folder the first time the guide is opened, and again whenever the guide file changes. The "?" of each step opens the
+#' matching section through a small redirect page, because browsers opened from the system drop the #section of a file address.
+GUIDE_STEP_ANCHORS <- c(question = "1-question", data = "2-data", check = "3-check", methods = "4-methods", run = "5-run", results = "6-results", export = "7-publish")
+find_guide_md <- function(engine_dir = get0("args_dir", ifnotfound = ".")) {
+  cands <- c(Sys.getenv("MRGUI_DOCS_DIR", ""), file.path(engine_dir, "..", "docs"), file.path(engine_dir, "..", "..", "docs"))
+  for (d in cands[nzchar(cands)]) { f <- file.path(d, "USER_GUIDE.md"); if (file.exists(f)) return(normalizePath(f, winslash = "/")) }
+  NULL
+}
+.guide_inline <- function(s) {
+  s <- gsub("!\\[([^]]*)\\]\\([^)]*\\)", "\\1", s)
+  s <- gsub("\\[([^]]+)\\]\\((#[^)]*)\\)", "\\1", s)
+  s <- gsub("\\[([^]]+)\\]\\(([^)]+)\\)", "\\1 (\\2)", s)
+  s <- gsub("<[^>]+>", "", s); s <- gsub("\\*\\*([^*]+)\\*\\*", "\\1", s); s <- gsub("(^|[^*])\\*([^* ][^*]*)\\*", "\\1\\2", s)
+  s <- gsub("`([^`]*)`", "\\1", s); s <- gsub("\\\\([][_*`#|\\\\])", "\\1", s); trimws(s)
+}
+#' The guide as blocks for pdf_write: headings, paragraphs, list items (one paragraph each), tables and code (as notes).
+guide_blocks <- function(txt) {
+  out <- list(); para <- character(); i <- 1L; n <- length(txt)
+  flush <- function() { if (length(para)) out[[length(out) + 1L]] <<- list(type = "p", text = .guide_inline(paste(para, collapse = " "))); para <<- character() }
+  while (i <= n) { l <- txt[i]
+    if (grepl("^```", l)) { flush(); j <- i + 1L; while (j <= n && !grepl("^```", txt[j])) j <- j + 1L
+      if (j > i + 1L) out[[length(out) + 1L]] <- list(type = "note", text = paste(txt[(i + 1L):(j - 1L)], collapse = "\n")); i <- j + 1L; next }
+    if (grepl("^#{1,6} ", l)) { flush(); lv <- nchar(sub(" .*$", "", l)); out[[length(out) + 1L]] <- list(type = c("title", "h1", "h2", "h2", "h2", "h2")[lv], text = .guide_inline(sub("^#+ +", "", l))); i <- i + 1L; next }
+    if (grepl("^\\s*\\|", l)) { flush(); j <- i; while (j <= n && grepl("^\\s*\\|", txt[j])) j <- j + 1L
+      rows <- lapply(txt[i:(j - 1L)], function(r) .guide_inline(trimws(strsplit(sub("^\\s*\\|", "", sub("\\|\\s*$", "", r)), "|", fixed = TRUE)[[1]])))
+      rows <- rows[!vapply(rows, function(r) all(grepl("^:?-+:?$", r)), TRUE)]; k <- max(lengths(rows)); rows <- lapply(rows, function(r) c(r, rep("", k - length(r)))[seq_len(k)])
+      if (length(rows) > 1L) { df <- as.data.frame(do.call(rbind, rows[-1]), stringsAsFactors = FALSE); names(df) <- make.unique(rows[[1]]); out[[length(out) + 1L]] <- list(type = "table", data = df) }
+      i <- j; next }
+    if (!nzchar(trimws(l))) { flush(); i <- i + 1L; next }
+    if (grepl("^\\s*([-*+]|[0-9]+\\.) ", l)) { flush(); para <- sub("^\\s*[-*+] ", "- ", l); i <- i + 1L; next }
+    para <- c(para, trimws(l)); i <- i + 1L }
+  flush(); out
+}
+.file_url <- function(p) {   # each path segment percent-encoded in UTF-8 (#, ?, & and spaces included); a Windows drive letter is kept
+  p <- enc2utf8(normalizePath(p, winslash = "/", mustWork = FALSE)); seg <- strsplit(p, "/", fixed = TRUE)[[1]]
+  seg <- vapply(seq_along(seg), function(i) if (i <= 2L && grepl("^[A-Za-z]:$", seg[i])) seg[i] else utils::URLencode(seg[i], reserved = TRUE), "")
+  paste0("file://", if (!startsWith(p, "/")) "/" else "", paste(seg, collapse = "/"))
+}
+#' Build (or reuse) the offline guide. Returns the HTML and PDF paths and the folder; the PDF entry is NA when it could not be written.
+guide_offline <- function(md, out_dir = file.path(settings_dir(), "guide")) {
+  txt <- readLines(md, encoding = "UTF-8", warn = FALSE); key <- digest::digest(paste(txt, collapse = "\n"), algo = "md5", serialize = FALSE)
+  dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  html <- file.path(out_dir, "user_guide.html"); pdf <- file.path(out_dir, "user_guide.pdf"); stamp <- file.path(out_dir, "source.md5")
+  steps <- file.path(out_dir, paste0("step_", names(GUIDE_STEP_ANCHORS), ".html"))
+  put <- function(lines, f) { tmp <- paste0(f, ".", Sys.getpid(), ".tmp"); writeLines(enc2utf8(lines), tmp, useBytes = TRUE)   # written whole, then renamed: a browser never reads half a page
+    if (!file.rename(tmp, f)) { unlink(tmp); stop("The offline guide could not be written to ", out_dir) } }
+  st <- if (file.exists(stamp)) readLines(stamp, warn = FALSE) else character()
+  if (all(file.exists(c(html, steps))) && length(st) == 2L && identical(st[1], key) && (identical(st[2], "pdf failed") || file.exists(pdf)))
+    return(list(dir = out_dir, html = html, pdf = if (file.exists(pdf)) pdf else NA_character_, built = FALSE))
+  tp <- paste0(pdf, ".", Sys.getpid(), ".tmp"); pok <- tryCatch({ pdf_write(tp, guide_blocks(txt)); file.exists(tp) && file.rename(tp, pdf) }, error = function(e) FALSE); unlink(tp)
+  if (!isTRUE(pok)) unlink(pdf)
+  body <- litedown::mark(txt, options = "-smartypants"); body <- gsub("id=\"(sec|chp):", "id=\"", body)
+  body <- gsub("href=\"(?!#|[a-z]+:)([^\"]+)\"", paste0("href=\"", dirname(GUIDE_URL), "/\\1\""), body, perl = TRUE)   # other files of docs/ (the tutorial): their online copy
+  css <- "body{font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;max-width:860px;margin:32px auto;padding:0 20px;line-height:1.55;color:#1d1d1f}code,pre{font-family:Menlo,Consolas,monospace;font-size:90%}pre{background:#f5f5f7;padding:12px;border-radius:8px;overflow:auto}table{border-collapse:collapse;margin:12px 0}th,td{border:1px solid #d2d2d7;padding:6px 10px;text-align:left;vertical-align:top}.banner{background:#eef4ff;border:1px solid #c7d7f5;border-radius:8px;padding:10px 14px;font-size:14px}"
+  put(c("<!DOCTYPE html>", "<html lang=\"en\"><head><meta charset=\"utf-8\"><title>MR Studio user guide</title>", paste0("<style>", css, "</style></head><body>"),
+    sprintf("<p class=\"banner\">This copy of the user guide came with MR Studio and opens without internet. The latest version is online: <a href=\"%s\">%s</a>.%s</p>", GUIDE_URL, GUIDE_URL,
+      if (isTRUE(pok)) " A PDF copy of this guide: <a href=\"user_guide.pdf\">user_guide.pdf</a>." else ""),
+    body, "</body></html>"), html)
+  for (k in seq_along(GUIDE_STEP_ANCHORS)) { a <- GUIDE_STEP_ANCHORS[[k]]
+    put(sprintf("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=user_guide.html%s\"><title>MR Studio user guide</title></head><body><p><a href=\"user_guide.html%s\">Open the user guide at this step</a></p></body></html>", paste0("#", a), paste0("#", a)), steps[k]) }
+  put(c(key, if (isTRUE(pok)) "pdf ok" else "pdf failed"), stamp)
+  list(dir = out_dir, html = html, pdf = if (isTRUE(pok)) pdf else NA_character_, built = TRUE)
+}
+
+#' Round 119 (I-141): the built-in sample study, insomnia (UK Biobank, OpenGWAS ukb-b-3957) on Alzheimer disease (FinnGen R5,
+#' finn-b-G6_ALZHEIMER), with the instruments and outcome associations shipped in engine/sample (proxies off), so it runs without a token.
+#' On finishing, its numbers are compared with TwoSampleMR on the same 38 variants, as an installation check.
+SAMPLE_SETS <- c(exposure = "Sample insomnia", outcome = "Sample Alzheimer disease")
+SAMPLE_METHODS <- c("ivw_mre", "egger", "presso", "radial", "radegger", "cook", "studres", "wmode_nome", "wm", "mode", "steiger", "loo")
+SAMPLE_REF <- list(source = "TwoSampleMR on the same 38 variants and FinnGen R5 data (validated 13 Dec 2026)", tol = 1e-4,
+  rows = list(list(what = "IVW estimate", method = "IVW (multiplicative random effects)", field = "estimate", ref = 0.97318),
+              list(what = "IVW standard error", method = "IVW (multiplicative random effects)", field = "se", ref = 0.43649),
+              list(what = "Variants used", method = "IVW (multiplicative random effects)", field = "n_ivs_used", ref = 38),
+              list(what = "MR-Egger estimate", method = "MR-Egger", field = "estimate", ref = 1.3017),
+              list(what = "Weighted median estimate", method = "Weighted median", field = "estimate", ref = 0.9040)))
+sample_dir <- function(engine_dir = get0("args_dir", ifnotfound = ".")) file.path(engine_dir, "sample")
+#' Copy the two sample datasets into the Data library (kept when the same data are already there) and create a study with the
+#' question, data, sample overlap and methods of the validated study set. Returns the study handle.
+sample_study_create <- function(root = studies_root(), project = "", src = sample_dir()) {
+  if (!all(file.exists(file.path(src, SAMPLE_SETS, "recipe.json")))) stop("The sample data are not in this installation of MR Studio.")
+  lib <- library_dir(root); dir.create(lib, recursive = TRUE, showWarnings = FALSE)
+  for (tok in ls(.RM_PENDING)) { x <- get(tok, envir = .RM_PENDING)   # a removal of a sample dataset still waiting to be committed is cancelled for that dataset
+    if (!identical(x$kind, "library") || !identical(x$root, root) || !any(x$names %in% SAMPLE_SETS)) next
+    keep <- !x$names %in% SAMPLE_SETS; if (any(keep)) { x$names <- x$names[keep]; x$paths <- x$paths[keep]; assign(tok, x, envir = .RM_PENDING) } else rm(list = tok, envir = .RM_PENDING) }
+  hidden_drop("library", SAMPLE_SETS, root)   # a sample dataset removed earlier is shown again, since the study uses it
+  for (nm in SAMPLE_SETS) { s <- file.path(src, nm); d <- file.path(lib, nm); pq <- "standardised.parquet"
+    if (dir.exists(d)) { if (!identical(unname(tools::md5sum(file.path(d, pq))), unname(tools::md5sum(file.path(s, pq)))))
+      stop(sprintf("The Data library already has a dataset named \"%s\" that is not the sample data. Rename or remove it there, then open the sample study again.", nm)); next }
+    tmp <- file.path(lib, paste0(".", nm, ".", Sys.getpid(), ".tmp")); unlink(tmp, recursive = TRUE); dir.create(tmp)
+    ok <- all(file.copy(list.files(s, full.names = TRUE), tmp, recursive = TRUE)) && file.rename(tmp, d)
+    if (!ok) { unlink(tmp, recursive = TRUE); stop(sprintf("The sample dataset \"%s\" could not be copied into the Data library.", nm)) } }
+  base <- "Sample study insomnia on Alzheimer disease"; nm <- base; i <- 1L
+  while (file.exists(file.path(root, project, nm))) { i <- i + 1L; nm <- paste(base, i) }
+  h <- studio_new(nm, root = root, project = project)
+  study_plan_save(h, list(kind = "basic", aim = "Sample study: does genetically predicted insomnia raise the risk of Alzheimer disease? It also checks this installation against TwoSampleMR.", prereg = FALSE, question_kind = "basic", sample = TRUE))
+  ex <- paste0("lib:", SAMPLE_SETS[["exposure"]]); out <- paste0("lib:", SAMPLE_SETS[["outcome"]])
+  ui_state_set(h$con, "design", list(list(ex = ex, out = out, rev = FALSE, mv = FALSE, exName = SAMPLE_SETS[["exposure"]], outName = SAMPLE_SETS[["outcome"]],
+    methods = SAMPLE_METHODS, params = list(ci_level = 0.95, min_f = 0, ivw_model = "mre_floor"))))
+  overlap_set(h, ex, out, "none", note = "UK Biobank (insomnia) and FinnGen (Alzheimer disease) do not share participants.")
+  h
+}
+#' The installation check: the sample pair's results against the TwoSampleMR reference (4 decimals). state is "passed", "differs"
+#' "changed" (the analyst changed a setting or the variants, so the comparison does not apply) or "not_run"; a method left out by the
+#' analyst shows as not run and does not fail the check.
+sample_check <- function(h) {
+  ex <- paste0("lib:", SAMPLE_SETS[["exposure"]]); out <- paste0("lib:", SAMPLE_SETS[["outcome"]])
+  p <- Filter(function(p) identical(as.character(unlist(p$ex)), ex) && identical(as.character(unlist(p$out)), out) && !isTRUE(p$rev) && !is.null(p$folder), ui_state_get(h$con, "pairs") %||% list())
+  r <- if (length(p)) tryCatch(pair_results(h$dir, p[[1]]$folder), error = function(e) NULL) else NULL
+  if (is.null(r) || !nrow(r)) return(list(state = "not_run", source = SAMPLE_REF$source))
+  rows <- lapply(SAMPLE_REF$rows, function(x) { v <- r[r$Method == x$method & r$estimand == "causal_effect", x$field]; v <- if (length(v)) as.numeric(v[1]) else NA_real_
+    list(what = x$what, value = v, ref = x$ref, ok = if (is.na(v)) NA else abs(v - x$ref) <= SAMPLE_REF$tol) })
+  ok <- vapply(rows, function(x) x$ok, NA); pr <- p[[1]]$params %||% list()
+  same <- isTRUE(all.equal(as.numeric(pr$ci_level %||% 0.95), 0.95)) && identical(as.character(pr$ivw_model %||% "mre_floor"), "mre_floor") && isTRUE(all.equal(as.numeric(pr$min_f %||% 0), 0)) &&
+    !isTRUE(p[[1]]$rev) && identical(rows[[3]]$value, 38)
+  st <- if (!same || all(is.na(ok[1:3]))) "changed" else if (isTRUE(all(ok[1:3])) && !any(ok %in% FALSE)) "passed" else "differs"
+  list(state = st, rows = rows, source = SAMPLE_REF$source, folder = p[[1]]$folder)
+}
 #' Round 106: the system's own folder picker for the studies folder (macOS choose folder, Windows choose.dir). Returns the chosen
 #' path, or "" when the user cancels; stops with a message where no picker is available (then the path is typed as before).
 pick_folder <- function(start = "") {
@@ -777,10 +996,83 @@ open_in_text_editor <- function(path, root = studies_root()) {
 
 
 # ---- UI state kept in the study database (plan, pairs) --------------------------------------------------------------------
-ui_state_get <- function(con, key) {
+ui_state_get <- function(con, key, attach = TRUE) {   # Round 119 (I-166): attach = FALSE leaves the screens' hits as markers (for a writer that keeps them)
   r <- DBI::dbGetQuery(con, "SELECT value_json FROM ui_state WHERE key = ?", params = list(key))
-  if (!nrow(r)) NULL else jsonlite::fromJSON(r$value_json, simplifyVector = FALSE)
+  if (!nrow(r)) NULL else { v <- jsonlite::fromJSON(r$value_json, simplifyVector = FALSE); if (identical(key, "screen") && isTRUE(attach)) screen_hits_attach(con, v) else v }
 }
+# ---- Round 119 (I-166): the hits of each saved instrument screen live in their own tables of the study database ----
+# screen_hits keeps each screen's hits as the JSON text the saved state held before (so every reader gets exactly what it got before),
+# screen_hit_cols the columns a choice and the PheWAS filters read, one row per hit, filled by SQLite from that text (the values the
+# old path took out of the state). The saved state keeps a marker in place of the hits: {"stored": "screen_hits", "n": N}.
+SCREEN_STORE_VERSION <- "1"
+screen_store_init <- function(con) {
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS screen_hits (skey TEXT PRIMARY KEY, n INTEGER NOT NULL, hits_json TEXT NOT NULL, updated_at TEXT NOT NULL)")
+  DBI::dbExecute(con, "CREATE TABLE IF NOT EXISTS screen_hit_cols (skey TEXT NOT NULL, i INTEGER NOT NULL, query_snp, trait, category, catalogue, proxy_snp, dataset_id, p, beta, se, n, related, PRIMARY KEY (skey, i))")
+  if (DBI::dbExistsTable(con, "meta")) DBI::dbExecute(con, "INSERT OR REPLACE INTO meta(key, value) VALUES ('screen_store_version', ?)", params = list(SCREEN_STORE_VERSION))
+  invisible(TRUE) }
+.screen_marker <- function(h) is.list(h) && !is.null(names(h)) && identical(h$stored, "screen_hits")
+# Puts each screen's stored hits back in the place of its marker (a marker without stored hits reads as no hits).
+screen_hits_attach <- function(con, v) {
+  ks <- Filter(function(k) is.list(v[[k]]) && is.list(v[[k]]$res) && .screen_marker(v[[k]]$res$hits), names(v) %||% character()); if (!length(ks)) return(v)
+  st <- if (DBI::dbExistsTable(con, "screen_hits")) DBI::dbGetQuery(con, sprintf("SELECT skey, hits_json FROM screen_hits WHERE skey IN (%s)", paste(rep("?", length(ks)), collapse = ", ")), params = as.list(ks)) else data.frame(skey = character(), hits_json = character())
+  for (k in ks) { j <- st$hits_json[match(k, st$skey)]; v[[k]]$res["hits"] <- list(if (is.na(j)) list() else jsonlite::fromJSON(j, simplifyVector = FALSE)) }
+  v }
+# The columns of one stored screen, kept in memory (the last 2 screens read) while its stored hits are unchanged (same row, time and count).
+.SCREEN_COLS <- new.env()
+.screen_cols_cached <- function(con, key, cols) {
+  s <- DBI::dbGetQuery(con, "SELECT rowid AS r, updated_at, n FROM screen_hits WHERE skey = ?", params = list(as.character(key))); id <- paste(con@dbname, key, sep = "\r")
+  stamp <- if (nrow(s)) paste(s$r, s$updated_at, s$n) else ""; hit <- .SCREEN_COLS[[id]]
+  if (!is.null(hit) && identical(hit$stamp, stamp) && nzchar(stamp)) return(hit$d)
+  d <- DBI::dbGetQuery(con, paste0("SELECT ", paste(cols, collapse = ", "), " FROM screen_hit_cols WHERE skey = ? ORDER BY i"), params = list(as.character(key)))
+  old <- setdiff(ls(.SCREEN_COLS), id); if (length(old) >= 2L) rm(list = old, envir = .SCREEN_COLS)
+  assign(id, list(stamp = stamp, d = d), envir = .SCREEN_COLS); d }
+.screen_cols_forget <- function(con, key) { id <- paste(con@dbname, key, sep = "\r"); if (exists(id, envir = .SCREEN_COLS, inherits = FALSE)) rm(list = id, envir = .SCREEN_COLS) }
+SCREEN_COL_SQL <- paste(sprintf("json_extract(h.value, '$.%s')", c("query_snp", "trait", "category", "catalogue", "proxy_snp", "dataset_id", "p", "beta", "se", "n", "related")), collapse = ", ")
+# Writes the saved screens: the hits of each screen into the tables, the rest (with a marker) into the saved state; one transaction.
+# A write that meets the other process's lock (the background move of the screens, a long screen run) is tried again, up to 3 times.
+screen_state_store <- function(con, value, at) { screen_store_init(con)
+  for (i in 1:3) { r <- tryCatch({ DBI::dbWithTransaction(con, .screen_state_store_tx(con, value, at)); TRUE }, error = function(e) e)
+    if (isTRUE(r)) return(invisible(TRUE)); if (i == 3L || !grepl("locked|busy", conditionMessage(r), ignore.case = TRUE)) stop(r); Sys.sleep(1) } }
+.screen_state_store_tx <- function(con, value, at) {
+    keep <- character()
+    for (k in names(value) %||% character()) { if (!is.list(value[[k]])) next; r <- value[[k]]$res; if (!is.list(r) || !("hits" %in% names(r))) next
+      if (.screen_marker(r$hits)) { if (nrow(DBI::dbGetQuery(con, "SELECT 1 FROM screen_hits WHERE skey = ?", params = list(k)))) { keep <- c(keep, k); next }
+        value[[k]]$res["hits"] <- list(list()); r$hits <- list() }
+      hj <- as.character(jsonlite::toJSON(r$hits, auto_unbox = TRUE, null = "null", na = "null", digits = NA)); n <- if (is.data.frame(r$hits)) nrow(r$hits) else length(r$hits)
+      DBI::dbExecute(con, "INSERT OR REPLACE INTO screen_hits(skey, n, hits_json, updated_at) VALUES (?, ?, ?, ?)", params = list(k, as.integer(n), hj, at))
+      DBI::dbExecute(con, "DELETE FROM screen_hit_cols WHERE skey = ?", params = list(k))
+      DBI::dbExecute(con, paste0("INSERT INTO screen_hit_cols SELECT ?, h.key, ", SCREEN_COL_SQL, " FROM json_each(?) h"), params = list(k, hj))
+      value[[k]]$res["hits"] <- list(list(stored = "screen_hits", n = as.integer(n))); keep <- c(keep, k); .screen_cols_forget(con, k) }
+    gone <- setdiff(DBI::dbGetQuery(con, "SELECT skey FROM screen_hits")$skey, keep)
+    for (k in gone) { .screen_cols_forget(con, k); DBI::dbExecute(con, "DELETE FROM screen_hits WHERE skey = ?", params = list(k)); DBI::dbExecute(con, "DELETE FROM screen_hit_cols WHERE skey = ?", params = list(k)) }
+    DBI::dbExecute(con, "INSERT OR REPLACE INTO ui_state(key, value_json, updated_at) VALUES ('screen', ?, ?)", params = list(ui_state_json("screen", value), at))
+    invisible(TRUE) }
+# On opening a study: screens saved with their hits inside the state (before I-166) move to the tables. SQLite copies each screen's hits
+# text out of the state as stored (nothing is converted), and the state is replaced only when the hits put back give the same JSON as
+# before, all in one transaction; otherwise the study keeps the old form, which every reader still reads.
+# Bytes of saved screen state still in the old form (0 when nothing is left to move).
+SCREEN_MOVE_BG_BYTES <- 5e6
+screen_store_pending <- function(con) {
+  v <- tryCatch(DBI::dbGetQuery(con, "SELECT length(CAST(value_json AS BLOB)) AS b FROM ui_state u WHERE key = 'screen' AND json_type(value_json) = 'object' AND EXISTS (SELECT 1 FROM json_each(u.value_json) j WHERE json_type(j.value, '$.res.hits') = 'array')")$b, error = function(e) numeric())
+  if (length(v)) as.numeric(v[1]) else 0 }
+screen_store_migrate <- function(con) {
+  SQL_KS <- "SELECT j.key AS k FROM ui_state u, json_each(u.value_json) j WHERE u.key = 'screen' AND json_type(u.value_json) = 'object' AND json_type(j.value, '$.res.hits') = 'array'"
+  if (!length(tryCatch(DBI::dbGetQuery(con, SQL_KS)$k, error = function(e) character()))) return(invisible(FALSE))
+  ok <- tryCatch({ screen_store_init(con); DBI::dbWithTransaction(con, {
+    # the screens are listed again inside the transaction, so a state written meanwhile (markers) is never copied as hits
+    ks <- DBI::dbGetQuery(con, SQL_KS)$k; if (!length(ks)) DBI::dbBreak()
+    DBI::dbExecute(con, "DROP TABLE IF EXISTS temp.screen_mig"); DBI::dbExecute(con, "CREATE TEMP TABLE screen_mig AS SELECT json(value_json) AS before, NULL AS back FROM ui_state WHERE key = 'screen'")
+    for (k in ks) {
+      DBI::dbExecute(con, "INSERT OR REPLACE INTO screen_hits(skey, n, hits_json, updated_at) SELECT ?1, json_array_length(value_json, '$.' || json_quote(?1) || '.res.hits'), json_extract(value_json, '$.' || json_quote(?1) || '.res.hits'), updated_at FROM ui_state WHERE key = 'screen' AND json_type(value_json, '$.' || json_quote(?1) || '.res.hits') = 'array'", params = list(k))
+      DBI::dbExecute(con, "DELETE FROM screen_hit_cols WHERE skey = ?", params = list(k)); .screen_cols_forget(con, k)
+      DBI::dbExecute(con, paste0("INSERT INTO screen_hit_cols SELECT ?1, h.key, ", SCREEN_COL_SQL, " FROM screen_hits s, json_each(s.hits_json) h WHERE s.skey = ?1"), params = list(k))
+      DBI::dbExecute(con, "UPDATE ui_state SET value_json = json_set(value_json, '$.' || json_quote(?1) || '.res.hits', json_object('stored', 'screen_hits', 'n', (SELECT n FROM screen_hits WHERE skey = ?1))) WHERE key = 'screen'", params = list(k)) }
+    DBI::dbExecute(con, "UPDATE temp.screen_mig SET back = (SELECT value_json FROM ui_state WHERE key = 'screen')")
+    for (k in ks) DBI::dbExecute(con, "UPDATE temp.screen_mig SET back = json_set(back, '$.' || json_quote(?1) || '.res.hits', json((SELECT hits_json FROM screen_hits WHERE skey = ?1)))", params = list(k))
+    if (!identical(DBI::dbGetQuery(con, "SELECT json(back) IS before AS same FROM temp.screen_mig")$same, 1L)) DBI::dbBreak()
+    TRUE }) }, error = function(e) FALSE)
+  tryCatch(DBI::dbExecute(con, "DROP TABLE IF EXISTS temp.screen_mig"), error = function(e) NULL)
+  invisible(isTRUE(ok)) }
 # Round 101: a run of the whole design is the study's list of pairs. A pair left out of it (an outcome replaced on the Data step)
 # kept its record, so the package still reported it; its folder stays on disk, but it leaves the list that the package and Results use.
 .pair_key <- function(p) paste(paste(unlist(p$ex), collapse = "+"), paste(unlist(p$out), collapse = "+"), isTRUE(p$rev), sep = "|")
@@ -789,9 +1081,41 @@ prune_pairs <- function(con, specs) {
   keep <- vapply(specs, .pair_key, ""); pl <- Filter(function(p) .pair_key(p) %in% keep, pl)
   ui_state_set(con, "pairs", pl); invisible(pl)
 }
+# Round 119 (full speed check): the saved instrument screens for opening a study, without their association rows (hits_n says how
+# many; the screen card asks for them with ui_state_screen_one when it is shown). SQLite cuts them out of the stored text without
+# parsing it in R (a 150,000-hit screen is 56 MB of JSON: 3.5 s to parse, and the study took over a minute to open). Returned as
+# JSON text that Shiny sends as it is; "[]" when the study has no screen, as before.
+ui_state_screen_light <- function(con) {
+  if (!nrow(DBI::dbGetQuery(con, "SELECT 1 FROM ui_state WHERE key = 'screen'"))) return(structure("[]", class = "json"))
+  v <- tryCatch(DBI::dbGetQuery(con, "SELECT json_group_object(j.key, json_set(json_remove(j.value, '$.res.hits'), '$.res.hits_n', CASE json_type(j.value, '$.res.hits') WHEN 'object' THEN json_extract(j.value, '$.res.hits.n') ELSE json_array_length(j.value, '$.res.hits') END)) AS v FROM ui_state u, json_each(u.value_json) j WHERE u.key = 'screen' AND json_type(u.value_json) = 'object'")$v, error = function(e) NULL)
+  if (length(v) == 1L && !is.na(v)) structure(v, class = "json") else ui_state_get(con, "screen") %||% list() }
+ui_state_screen_one <- function(con, key) {
+  v <- tryCatch(if (!DBI::dbExistsTable(con, "screen_hits")) DBI::dbGetQuery(con, "SELECT json_extract(value_json, '$.' || json_quote(?)) AS v FROM ui_state WHERE key = 'screen' AND json_type(value_json) = 'object'", params = list(as.character(key)))$v else DBI::dbGetQuery(con, "SELECT CASE json_type(value_json, '$.' || json_quote(?1) || '.res.hits') WHEN 'object' THEN json_set(json_extract(value_json, '$.' || json_quote(?1)), '$.res.hits', json(COALESCE((SELECT hits_json FROM screen_hits WHERE skey = ?1), '[]'))) ELSE json_extract(value_json, '$.' || json_quote(?1)) END AS v FROM ui_state WHERE key = 'screen' AND json_type(value_json) = 'object'", params = list(as.character(key)))$v, error = function(e) NULL)
+  if (length(v) == 1L && !is.na(v)) structure(v, class = "json") else (ui_state_get(con, "screen") %||% list())[[as.character(key)]] }
+# Round 119 (bug found in the full speed check): the instrument screen keeps empty fields as null, so a column that is empty in every
+# row (proxy_snp without proxies) is still there when the screen is read back.
+ui_state_json <- function(key, value) as.character(if (identical(key, "screen")) jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", na = "null", digits = NA) else jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", digits = NA))
+# Round 119 (full speed check): one saved screen for a choice or the PheWAS filters, with only the hit columns they read (taken
+# out by SQLite; a 150,000-hit screen took 9 s to read whole), typed as screen_state_df types them. NULL when there is none.
+SCREEN_LIGHT_CHR <- c("query_snp", "trait", "category", "catalogue", "proxy_snp", "dataset_id"); SCREEN_LIGHT_NUM <- c("p", "beta", "se", "n")
+screen_state_light <- function(con, key) tryCatch(.screen_state_light(con, key), error = function(e) NULL)   # Round 119 (watcher): an unreadable state reads as no screen
+.screen_state_light <- function(con, key) {
+  m <- DBI::dbGetQuery(con, "SELECT json_remove(json_extract(value_json, '$.' || json_quote(?)), '$.res.hits', '$.res.annot', '$.res.proxies', '$.filters.table') AS v FROM ui_state WHERE key = 'screen' AND json_type(value_json) = 'object'", params = list(as.character(key)))$v
+  if (length(m) != 1L || is.na(m)) return(NULL); X <- jsonlite::fromJSON(m, simplifyVector = FALSE); if (is.null(X$res)) return(X)
+  cols <- c(SCREEN_LIGHT_CHR, SCREEN_LIGHT_NUM, "related"); sel <- paste(sprintf("json_extract(h.value, '$.%s') AS %s", cols, cols), collapse = ", ")
+  ty <- DBI::dbGetQuery(con, "SELECT json_type(value_json, '$.' || json_quote(?) || '.res.hits') AS t FROM ui_state WHERE key = 'screen'", params = list(as.character(key)))$t
+  d <- if (identical(ty, "object")) .screen_cols_cached(con, key, cols) else DBI::dbGetQuery(con, paste0("SELECT ", sel, " FROM ui_state u, json_each(u.value_json, '$.' || json_quote(?) || '.res.hits') h WHERE u.key = 'screen' AND json_type(u.value_json) = 'object' AND json_type(u.value_json, '$.' || json_quote(?) || '.res.hits') = 'array' ORDER BY h.key"), params = list(as.character(key), as.character(key)))
+  if (nrow(d)) { for (k in SCREEN_LIGHT_CHR) d[[k]] <- as.character(d[[k]]); for (k in SCREEN_LIGHT_NUM) d[[k]] <- suppressWarnings(as.numeric(d[[k]])); d$related <- as.logical(d$related) } else d <- data.frame()
+  X$res$hits <- d; X$res$variants <- as.character(unlist(X$res$variants)); X$res$p_used <- as.numeric(X$res$p_used); X }
+# Writes parts of one saved screen (its choices, filters) into the stored text, leaving the rest as it is.
+screen_state_patch <- function(con, key, parts) { for (nm in names(parts))
+  DBI::dbExecute(con, "UPDATE ui_state SET value_json = json_set(value_json, '$.' || json_quote(?) || '.' || json_quote(?), json(?)), updated_at = ? WHERE key = 'screen'",
+                 params = list(as.character(key), nm, ui_state_json("screen", parts[[nm]]), format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
+  invisible(TRUE) }
 ui_state_set <- function(con, key, value) {
+  if (identical(key, "screen")) return(screen_state_store(con, value, format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))   # Round 119 (I-166): hits in their own tables
   DBI::dbExecute(con, "INSERT OR REPLACE INTO ui_state(key, value_json, updated_at) VALUES (?, ?, ?)",
-                 params = list(key, as.character(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", digits = NA)), format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
+                 params = list(key, ui_state_json(key, value), format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
   invisible(TRUE)
 }
 
@@ -1119,7 +1443,9 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   }
   est <- p_resolution_mark(est, dg)
   v <- rd(Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv"))[1])
-  vars <- if (!is.null(v)) lapply(seq_len(nrow(v)), function(i) list(id = v$variant_id[i], bx = v$beta_x[i], by = v$beta_y[i], sx = v$se_x[i], sy = v$se_y[i], keep = isTRUE(as.logical(v$mr_keep[i])))) else list()
+  g_ <- function(k, i) if (k %in% names(v)) { z <- v[[k]][i]; if (length(z) && !is.na(z)) z else NULL } else NULL   # Round 119 (I-127, I-128): alleles, frequencies and P values for the variant tables
+  vars <- if (!is.null(v)) lapply(seq_len(nrow(v)), function(i) list(id = v$variant_id[i], bx = v$beta_x[i], by = v$beta_y[i], sx = v$se_x[i], sy = v$se_y[i], keep = isTRUE(as.logical(v$mr_keep[i])),
+    ea = g_("ea", i), oa = g_("oa", i), eafx = g_("eaf_x", i), eafy = g_("eaf_y", i), px = g_("p_x", i), py = g_("p_y", i), nx = g_("n_x", i), ny = g_("n_y", i))) else list()
   out <- list(folder = pair_folder, estimates = unname(unlist(est, recursive = FALSE)), diagnostics = unname(unlist(dg, recursive = FALSE)), variants = vars, settings = pair_settings(study, pair_folder),
        replay = pair_replay(study, pair_folder))
   out$failed <- .pair_failed(study, pair_folder)   # Round 112
@@ -1136,14 +1462,18 @@ folder_size_bytes <- function(path) {
 }
 
 #' Self-check for Settings > Run diagnostics. Each item: name, ok, detail.
-run_diagnostics <- function(root = studies_root(), net = FALSE) {
+# Round 119 (full speed check): fast = TRUE (the start of the app) tells whether a package is installed and its version from its
+# files, without loading it (loading the six genome-wide packages and TwoSampleMR took 2.3 s before the first screen); the
+# Diagnostics button in Settings keeps the full check, which loads each package.
+run_diagnostics <- function(root = studies_root(), net = FALSE, fast = FALSE) {
+  has <- function(p) if (isTRUE(fast)) nzchar(system.file(package = p)) else requireNamespace(p, quietly = TRUE)
   chk <- function(name, expr) { r <- tryCatch(expr, error = function(e) list(ok = FALSE, detail = conditionMessage(e))); c(list(name = name), r) }
   Filter(Negate(is.null), list(
     chk("MR Studio", list(ok = TRUE, detail = paste("version", mrs_version_text()))),   # Round 101: with the build number
-    chk("Genome-wide method packages", { pk <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR"); have <- vapply(pk, requireNamespace, TRUE, quietly = TRUE)   # Round 101
+    chk("Genome-wide method packages", { pk <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR"); have <- vapply(pk, has, TRUE)   # Round 101
       list(ok = all(have), detail = paste(vapply(pk, function(p) if (have[[p]]) paste(p, as.character(utils::packageVersion(p))) else paste(p, "missing"), ""), collapse = "; ")) }),
     chk("R engine", list(ok = TRUE, detail = R.version.string)),
-    chk("TwoSampleMR package", list(ok = requireNamespace("TwoSampleMR", quietly = TRUE), detail = if (requireNamespace("TwoSampleMR", quietly = TRUE)) paste("version", as.character(utils::packageVersion("TwoSampleMR"))) else "not installed")),
+    chk("TwoSampleMR package", list(ok = has("TwoSampleMR"), detail = if (has("TwoSampleMR")) paste("version", as.character(utils::packageVersion("TwoSampleMR"))) else "not installed")),
     chk("Script runner (Rscript)", { r <- default_rscript(); list(ok = file.exists(r), detail = if (file.exists(r)) "found" else paste("missing:", r)) }),
     chk("Studies folder is writable", { dir.create(root, recursive = TRUE, showWarnings = FALSE); f <- tempfile(".mrstudio-check-", root); ok <- tryCatch({ writeLines("x", f); TRUE }, error = function(e) FALSE, warning = function(w) FALSE); unlink(f); list(ok = ok, detail = root) }),
     chk("Studies folder is not synchronised", { p <- study_path_problem(root); list(ok = is.null(p), detail = if (is.null(p)) "local folder" else p) }),
@@ -1205,6 +1535,30 @@ instrument_table <- function(exp_id, out_id, pthr = 5e-8, inp = NULL) {   # inp:
   data.frame(id = d$variant_id, bx = d$beta_x, by = d$beta_y, ratio = d$beta_y / d$beta_x, share = w / sum(w), f = (d$beta_x / d$se_x)^2, stringsAsFactors = FALSE)
 }
 
+# Round 119 (I-119, L2): one rule for the methods a sensitivity set reruns, with the reason for each method left out, so the screen, the
+# done message, the Comparison table and the report all name them. Detectors are not repeated (they are what suggests the set);
+# Steiger and leave-one-out belong to the primary instruments; methods that need 3 or more variants are left out below that.
+SENS_FEW3 <- c("egger", "wm", "smed", "mode", "smode", "raps", "conmix", "lasso", "egger_simex", "egger_boot")
+SENS_WHY <- c(detector = "outlier detector, which suggests the sensitivity analysis", steiger = "direction test, reported for the primary instruments",
+              loo = "leave-one-out, reported for the primary instruments", few = "needs at least 3 variants")
+sens_method_plan <- function(methods, kept, keep_presso = FALSE, keep_loo = FALSE, detectors = TRUE) {
+  methods <- unique(as.character(unlist(methods))); left <- list(); run <- methods
+  drop <- function(ids, why) { ids <- intersect(ids, run); for (m in ids) left[[length(left) + 1L]] <<- list(method = m, name = unname(METHOD_NAMES[m] %||% m), why = why); run <<- setdiff(run, ids) }
+  if (detectors) drop(setdiff(c("presso", "radial", "radegger"), if (keep_presso && kept > 3L) "presso"), "detector")
+  drop("steiger", "steiger"); if (!(keep_loo && kept >= 3L)) drop("loo", "loo")
+  if (kept < 3L) drop(SENS_FEW3, "few")
+  if (keep_loo && kept >= 3L) run <- union(run, "loo"); if (keep_presso && kept > 3L) run <- union(run, "presso")
+  if (!length(run)) run <- "ivw_mre"
+  list(run = run, left = left)
+}
+#' Plain sentence naming the methods a set did not rerun, grouped by reason ("" when none).
+sens_left_text <- function(left) {
+  if (!length(left)) return("")
+  why <- vapply(left, `[[`, "", "why"); nm <- vapply(left, `[[`, "", "name")
+  parts <- vapply(unique(why), function(w) sprintf("%s (%s)", paste(nm[why == w], collapse = ", "), SENS_WHY[[w]]), "")
+  paste0("Not rerun in this set: ", paste(parts, collapse = "; "), ".")
+}
+
 #' Sensitivity branch: the same pair analysed again without the chosen variants, as its own pair folder (the primary results stay as they are).
 studio_run_without <- function(h, exp_id, out_id, remove, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, keep_presso = FALSE, keep_loo = FALSE, inp = NULL)
   studio_run_reduced(h, if (!is.null(inp)) inp else if (length(unlist(exp_id)) > 1) mv_pair_input(unlist(exp_id), out_id, pthr) else pair_input(exp_id, out_id, pthr), remove, methods, ci_level, idx, params, keep_presso, keep_loo)   # Round 72e: MVMR pairs too
@@ -1216,13 +1570,12 @@ studio_run_reduced <- function(h, inp, remove, methods = c("ivw_mre", "egger"), 
   d$mr_keep[hit] <- FALSE; inp$input$data <- d
   kept <- sum(d$mr_keep)
   if (kept < 2L) stop("At least 2 instruments must remain.")
-  methods <- setdiff(methods, c("presso", "radial", "radegger", "steiger", "loo"))   # detectors are not repeated on a reduced set: they are what suggests the sensitivity analysis
-  if (keep_loo && kept >= 3L) methods <- union(methods, "loo")   # Round 47: leave-one-out before and after outlier removal (FR-98)
-  if (keep_presso && kept > 3L) methods <- union(methods, "presso")   # Round 42: the outlier module needs the global test after removal when it started the module (FR-96)
-  if (kept < 3L) methods <- setdiff(methods, c("egger", "wm", "smed", "mode", "smode", "raps", "conmix", "lasso", "egger_simex"))
+  # detectors are not repeated on a reduced set (they suggest it); Round 47: leave-one-out kept before and after outlier removal (FR-98);
+  # Round 42: the global test kept after removal when MR-PRESSO started the outlier module (FR-96); Round 119: one rule, reasons kept
+  pl <- sens_method_plan(methods, kept, keep_presso, keep_loo)
   lab <- sprintf("%s [without %d]", inp$exposure_label, length(remove))
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, methods, ci_level, idx = idx, params = params)
-  r$kept <- kept; r$label <- lab; r
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
+  r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r
 }
 
 
@@ -1230,13 +1583,10 @@ studio_run_reduced <- function(h, inp, remove, methods = c("ivw_mre", "egger"), 
 #' where equal P values decided it, as its own pair folder (the primary results stay as they are). Detectors are not repeated.
 studio_run_ties <- function(h, exp_id, out_id, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8) {
   inp <- pair_input(exp_id, out_id, pthr, ties = "strongest")
-  methods <- setdiff(methods, c("presso", "radial", "radegger", "steiger", "loo"))
-  kept <- sum(inp$input$data$mr_keep)
-  if (kept < 3L) methods <- setdiff(methods, c("egger", "wm", "smed", "mode", "smode", "raps", "conmix", "lasso", "egger_simex"))
-  if (!length(methods)) methods <- "ivw_mre"
+  kept <- sum(inp$input$data$mr_keep); pl <- sens_method_plan(methods, kept)
   lab <- sprintf("%s [ties: strongest]", inp$exposure_label)
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, methods, ci_level, idx = idx, params = params)
-  r$kept <- kept; r$label <- lab; r$ties <- inp$ledger$ties; r$selection <- inp$selection; r$ledger <- inp$ledger; r
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
+  r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r$ties <- inp$ledger$ties; r$selection <- inp$selection; r$ledger <- inp$ledger; r
 }
 
 #' Compare with default settings, for every setting (FR-66). The same pair is analysed again with the default of each setting a method
@@ -1385,7 +1735,7 @@ f_stats_prose <- function(fs, n_weak = NA, n_all = NA, min_f = 0) {
 #' One sentence on the MAF filter for Check, the report and STROBE-MR.
 maf_text <- function(m) {
   if (is.null(m)) return("")
-  s <- sprintf("Instruments with a minor allele frequency below %s (MAF = min(EAF, 1 - EAF)) were removed: %d.", format(m$min), as.integer(m$removed))
+  k <- as.integer(m$removed); s <- sprintf("%s with a minor allele frequency (MAF = min(EAF, 1 - EAF)) below %s %s removed.", if (k == 0L) "No instrument" else if (k == 1L) "One instrument" else sprintf("%d instruments", k), format(m$min), if (k > 1L) "were" else "was")   # Round 119 (I-125c): a full sentence
   if (isTRUE(m$not_checked > 0)) s <- paste(s, sprintf("%d %s no allele frequency in either dataset, so %s MAF could not be checked (kept).", as.integer(m$not_checked), if (m$not_checked == 1) "instrument has" else "instruments have", if (m$not_checked == 1) "its" else "their"))
   if (isTRUE(m$from_outcome > 0)) s <- paste(s, sprintf("For %d, the outcome EAF was used because the exposure has none.", as.integer(m$from_outcome)))
   s
@@ -1478,17 +1828,44 @@ pair_power <- function(exp_id, out_id, effect, alpha = 0.05, power_target = 0.8,
 #' Round 109: the 1000 Genomes population for GSMR's LD matrix: the population the pair carries (gsmr_pop), else European.
 gsmr_pop <- function(input) { p <- input$ld_pop %||% "EUR"; if (is.na(ld_pop_for(p))) "EUR" else ld_pop_for(p) }
 
+# ---- Round 119 (I-127): palindromic variants, before and after ----------------------------------------------------------------
+PAL_CUT <- 0.42   # TwoSampleMR::harmonise_data: a palindromic variant with minor allele frequency above 0.42 cannot be aligned by frequency
+PAL_WHAT <- c(kept_aligned = "kept, aligned by allele frequency", kept_flipped = "kept, strand flipped by allele frequency", kept_forward = "kept, both datasets taken as forward strand",
+              drop_maf = "dropped: minor allele frequency above the cut-off", drop_nofreq_x = "dropped: the exposure has no allele frequency", drop_nofreq_y = "dropped: the outcome has no allele frequency",
+              drop_disagree = "dropped: allele frequencies disagree")
+#' Apply another cut-off to palindromic variants after harmonisation with action 2 (sensitivity runs only). Below 0.42 more variants are
+#' dropped; above it, variants TwoSampleMR left out are aligned by the same rule (frequencies on opposite sides of 0.5 mean the other strand).
+#' nofreq = "forward": a palindromic variant of a dataset without frequencies is kept as if both datasets were on the forward strand.
+pal_rule <- function(d, pal_v, cut, nofreq = "drop") {
+  if (!is.finite(cut) || cut < 0.30 || cut > 0.49) stop("The cut-off for ambiguous palindromic variants must be between 0.30 and 0.49.", call. = FALSE)
+  maf <- pmin(d$eaf_x, 1 - d$eaf_x); both <- is.finite(d$eaf_x) & is.finite(d$eaf_y)
+  tight <- pal_v & d$mr_keep & both & is.finite(maf) & maf >= cut; d$mr_keep[tight] <- FALSE; d$harmonise_action[tight] <- "dropped_palindromic"
+  loose <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & both & maf < cut & abs(d$eaf_y - 0.5) > 0.5 - cut
+  if (any(loose)) { fl <- loose & (d$eaf_x - 0.5) * (d$eaf_y - 0.5) < 0; d$beta_y[fl] <- -d$beta_y[fl]; d$eaf_y[fl] <- 1 - d$eaf_y[fl]; d$mr_keep[loose] <- TRUE; d$harmonise_action[loose] <- ifelse(fl[loose], "flipped", "aligned") }
+  if (identical(nofreq, "forward")) { nf <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & !both; d$mr_keep[nf] <- TRUE; d$harmonise_action[nf] <- "aligned" }
+  d
+}
+#' One row per palindromic variant, kept or dropped, with what happened to it (Check card, Instrument review table, supplement sheet).
+pal_table <- function(d, pal_v, cut = PAL_CUT) {
+  if (!any(pal_v)) return(list()); k <- which(pal_v); maf <- pmin(d$eaf_x, 1 - d$eaf_x)
+  what <- vapply(k, function(i) { if (d$mr_keep[i]) { if (!is.finite(d$eaf_x[i]) || !is.finite(d$eaf_y[i])) "kept_forward" else if (identical(d$harmonise_action[i], "flipped")) "kept_flipped" else "kept_aligned" }
+    else if (!is.finite(d$eaf_x[i])) "drop_nofreq_x" else if (!is.finite(d$eaf_y[i])) "drop_nofreq_y" else if (is.finite(maf[i]) && maf[i] >= cut) "drop_maf" else "drop_disagree" }, "")
+  lapply(seq_along(k), function(j) { i <- k[j]; list(id = d$variant_id[i], ea = d$ea[i], oa = d$oa[i], eaf_x = d$eaf_x[i], eaf_y = d$eaf_y[i], maf = maf[i], what = what[j], why = unname(PAL_WHAT[what[j]]), keep = isTRUE(d$mr_keep[i]), bx = d$beta_x[i], sx = d$se_x[i], by = d$beta_y[i], sy = d$se_y[i], w_share = { w <- d$beta_x^2 / d$se_y^2; wk <- sum(w[d$mr_keep], na.rm = TRUE); w[i] / (wk + if (d$mr_keep[i]) 0 else w[i]) }) })
+}
+pal_summary <- function(tab) { if (!length(tab)) return("No palindromic (A/T or C/G) variant among the instruments.")
+  w <- vapply(tab, `[[`, "", "what"); n <- length(w); kp <- sum(startsWith(w, "kept")); dr <- n - kp
+  sprintf("%d palindromic (A/T or C/G): %s%s.", n, if (kp) sprintf("%d kept (%s)", kp, paste(sprintf("%d %s", as.integer(table(w[startsWith(w, "kept")])), sub("^kept, ", "", PAL_WHAT[names(table(w[startsWith(w, "kept")]))])), collapse = ", ")) else "none kept",
+    if (dr) sprintf(", %d dropped (%s)", dr, paste(sprintf("%d %s", as.integer(table(w[startsWith(w, "drop")])), sub("^dropped: ", "", PAL_WHAT[names(table(w[startsWith(w, "drop")]))])), collapse = ", ")) else "") }
+
 # ---- Round 109: harmonisation action as a sensitivity setting (TwoSampleMR::harmonise_data action 1, 2 or 3) ----
 HARM_ACTIONS <- c("1" = "all alleles assumed on the forward strand", "2" = "palindromic variants aligned by allele frequency (those too close to 0.5 dropped)", "3" = "every palindromic variant dropped")
 #' The same pair with another harmonisation action, run as its own labelled pair (the primary stays as it is).
-studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8) {
-  action <- as.integer(action); inp <- pair_input(exp_id, out_id, pthr, action = action)
-  methods <- setdiff(methods, c("steiger", "loo")); kept <- sum(inp$input$data$mr_keep)
-  if (kept < 3L) methods <- setdiff(methods, c("egger", "wm", "smed", "mode", "smode", "raps", "conmix", "lasso", "egger_simex"))
-  if (!length(methods)) methods <- "ivw_mre"
-  lab <- sprintf("%s [harmonisation: action %d]", inp$exposure_label, action)
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, methods, ci_level, idx = idx, params = params)
-  L <- inp$ledger; r$kept <- kept; r$label <- lab; r$counts <- list(flipped = L$flipped, dropped_palindromic = L$dropped_palindromic, dropped_mismatch = L$dropped_mismatch, kept = L$kept); r
+studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, pal = NULL) {
+  action <- as.integer(action); inp <- pair_input(exp_id, out_id, pthr, action = if (!is.null(pal)) 2L else action, pal = pal)   # Round 119 (I-127): pal, another cut-off or forward strand without frequencies
+  kept <- sum(inp$input$data$mr_keep); pl <- sens_method_plan(methods, kept, detectors = FALSE)   # a different variant set: the detectors run again
+  lab <- if (!is.null(pal)) sprintf("%s [palindromic: MAF cut-off %s%s]", inp$exposure_label, format(as.numeric(pal$cut %||% PAL_CUT)), if (identical(pal$nofreq, "forward")) ", no-frequency forward" else "") else sprintf("%s [harmonisation: action %d]", inp$exposure_label, action)
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
+  L <- inp$ledger; r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r$counts <- list(flipped = L$flipped, dropped_palindromic = L$dropped_palindromic, dropped_mismatch = L$dropped_mismatch, kept = L$kept); r
 }
 
 # ---- Round 116 (I-23): validation of a study before it runs ------------------------------------------------------------------
@@ -1521,7 +1898,7 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
   add <- function(..., dataset = "") { r <- .vrow(...); r$dataset <- dataset; rows[[length(rows) + 1L]] <<- r }
   ids <- unique(unlist(lapply(pairs, function(p) c(unlist(p$ex), unlist(p$out))))); lib <- ids[startsWith(ids, "lib:")]
   rec <- lapply(stats::setNames(lib, lib), function(i) tryCatch(library_recipe(sub("^lib:", "", i), root), error = function(e) NULL))
-  nm <- function(i) sub("^lib:", "", i)
+  nm <- function(i) ds_check_name(i, sub("^lib:", "", i))   # Round 119 (I-126d): library name with the source trait and ID
   for (i in lib) { v <- tryCatch(dataset_validate_cached(sub("^lib:", "", i), root), error = function(e) .vrow("BLOCK", "A1", "Dataset", conditionMessage(e), "Import or download it again."))
     if (nrow(v)) { v$dataset <- nm(i); rows[[length(rows) + 1L]] <- v[, c(VALID_COLS, "dataset")] } }
   if (length(setdiff(ids, lib))) add("INFO", "H32", "Simulated traits", "The simulated traits are built without errors; their checks pass by construction.")
@@ -1581,3 +1958,176 @@ pair_data_check <- function(pd, est = NULL) {
   if (!length(by) && !length(bx)) return(NULL)
   list(outcome = as.list(by), exposure = as.list(bx), text = paste(c(if (length(bx)) paste("Exposure data:", paste(bx, collapse = " ")), if (length(by)) paste("Outcome data:", paste(by, collapse = " "))), collapse = " "))
 }
+
+# ---- Round 119 (L4): external lookups with a dated cache, kept in the study so a replay never queries again ----
+# One JSON map per source and build under 01_study_plan/lookups/: item key -> answer, each with its access date and the source version.
+# Only missing keys are fetched; when the source cannot be reached the cached answers are still used and the rest are marked "not looked up".
+LOOKUP_DIR <- file.path("01_study_plan", "lookups")
+lookup_file <- function(study_dir, source) file.path(study_dir, LOOKUP_DIR, paste0(gsub("[^A-Za-z0-9_.-]", "_", source), ".json"))
+lookup_read <- function(study_dir, source) { f <- lookup_file(study_dir, source); if (!file.exists(f)) return(list(source = source, items = list())); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list(source = source, items = list())) }
+# Round 119 (full speed check): a list of records that all have the same fields, each one value of one type, is handed to jsonlite as a
+# table, which writes the same bytes (checked byte for byte) about ten times faster (150,000 PheWAS answers took about 90 s to save).
+# Anything else (nested values, missing or mixed fields) is written as it is.
+.lookup_recs_df <- function(L) { if (!is.list(L) || !length(L) || !is.null(names(L))) return(L); nm <- names(L[[1]])
+  if (is.null(nm) || anyDuplicated(nm) || !all(nzchar(nm))) return(L)
+  if (!all(vapply(L, function(r) is.list(r) && identical(names(r), nm) && all(vapply(r, function(v) is.atomic(v) && length(v) == 1L && is.null(attributes(v)), TRUE)), TRUE))) return(L)
+  cols <- lapply(nm, function(k) { cl <- unique(vapply(L, function(r) typeof(r[[k]]), "")); if (length(cl) != 1L) NULL else unlist(lapply(L, `[[`, k), use.names = FALSE) })
+  if (any(vapply(cols, is.null, TRUE))) return(L)
+  structure(stats::setNames(cols, nm), class = "data.frame", row.names = .set_row_names(length(L))) }
+.lookup_json_ready <- function(m) { for (k in names(m$items)) { it <- m$items[[k]]; if (!is.list(it)) next
+    for (f in names(it)) if (is.list(it[[f]]) && is.null(names(it[[f]])) && length(it[[f]])) it[f] <- list(.lookup_recs_df(it[[f]]))
+    m$items[[k]] <- it }
+  m }
+lookup_map <- function(study_dir, source, keys, fetch, version = "", offline = FALSE, refresh = FALSE) {   # refresh: query again ("Query again" button)
+  keys <- unique(as.character(keys)); m <- lookup_read(study_dir, source); have <- names(m$items %||% list()); miss <- if (refresh && !offline) keys else setdiff(keys, have); err <- NULL
+  if (length(miss) && !offline) { got <- tryCatch(fetch(miss), error = function(e) { err <<- conditionMessage(e); NULL })
+    if (!is.null(got) && length(got)) { day <- format(Sys.Date()); for (k in names(got)) m$items[[k]] <- c(got[[k]], list(accessed = day, version = version))
+      for (k in setdiff(miss, names(got))) m$items[[k]] <- list(found = FALSE, accessed = day, version = version)
+      f <- lookup_file(study_dir, source); dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE); m$source <- source
+      jsonlite::write_json(.lookup_json_ready(m), f, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
+      tryCatch(manifest_register(study_dir, file.path(LOOKUP_DIR, basename(f)), role = "external_lookup"), error = function(e) NULL) } }
+  list(items = (m$items %||% list())[intersect(keys, names(m$items %||% list()))], missing = setdiff(keys, names(m$items %||% list())),
+       error = if (!is.null(err)) paste("Could not reach the source:", substr(err, 1, 160)) else if (offline && length(miss)) "Offline: the items not in the cache were not looked up." else NULL)
+}
+
+# ---- Round 119 (I-140): nearest gene, distance and biotype of every instrument (Ensembl VEP, cached per study and build) ----
+GENE_SRC <- function(build) paste0("ensembl_vep_genes_", if (grepl("38", build %||% "")) "GRCh38" else "GRCh37")
+genes_lookup <- function(study_dir, rsids, build = "GRCh37", backend = ogw_backend(), offline = FALSE, refresh = FALSE) {
+  rs <- unique(rsids[grepl("^rs[0-9]+$", rsids)])
+  fetch <- function(ids) { d <- backend$annot(ids, build); if (is.null(d) || !nrow(d)) return(list()); stats::setNames(lapply(seq_len(nrow(d)), function(i) list(found = TRUE, gene = d$gene[i], chr = d$chr[i], pos = d$pos[i], distance_kb = d$distance_kb[i], biotype = d$biotype[i], consequence = d$consequence[i], protein_change = if ("protein_change" %in% names(d)) d$protein_change[i] else NA)), d$rsid) }
+  r <- lookup_map(study_dir, GENE_SRC(build), rs, fetch, version = paste("Ensembl VEP REST", if (grepl("38", build %||% "")) "GRCh38" else "GRCh37"), offline = offline, refresh = refresh)
+  c(r, list(build = if (grepl("38", build %||% "")) "GRCh38" else "GRCh37", skipped = setdiff(unique(rsids), rs)))
+}
+#' The cached genes of a study for the screen (no network): rsID -> "GENE" or "GENE (12 kb)", over every build cached.
+genes_cached <- function(study_dir) { out <- list(); for (b in c("GRCh37", "GRCh38")) { m <- lookup_read(study_dir, GENE_SRC(b))$items %||% list()
+  for (k in names(m)) if (isTRUE(m[[k]]$found) && !is.null(m[[k]]$gene)) out[[k]] <- list(gene = m[[k]]$gene, kb = m[[k]]$distance_kb %||% NA, biotype = m[[k]]$biotype %||% NA, accessed = m[[k]]$accessed %||% NA, build = b) }
+  out }
+
+# ---- Round 119 (I-130): population match between the exposure and outcome samples (Li and Morrison, Am J Hum Genet 2026) ----
+# (a) a grade from each dataset's population, ancestry and cohort; (b) a quantitative clue from the instruments: Hudson's Fst between the
+# exposure and outcome allele frequencies, and the 1000 Genomes subpopulation closest to each dataset (frequencies from Ensembl, cached).
+fst_hudson <- function(p1, p2, n1 = Inf, n2 = Inf) { ok <- is.finite(p1) & is.finite(p2) & p1 > 0 & p1 < 1 & p2 > 0 & p2 < 1; if (sum(ok) < 3) return(NA_real_)
+  p1 <- p1[ok]; p2 <- p2[ok]; n1 <- rep_len(n1, length(ok))[ok]; n2 <- rep_len(n2, length(ok))[ok]
+  num <- (p1 - p2)^2 - ifelse(is.finite(n1) & n1 > 1, p1 * (1 - p1) / (n1 - 1), 0) - ifelse(is.finite(n2) & n2 > 1, p2 * (1 - p2) / (n2 - 1), 0); den <- p1 * (1 - p2) + p2 * (1 - p1)
+  max(0, sum(num) / sum(den)) }
+.cohort_of <- function(d) { id <- d$id %||% ""; c <- tolower(paste(d$consortium %||% "", d$author %||% ""))
+  if (grepl("^ukb-|^ubm-", id) || grepl("uk biobank", c)) "UK Biobank" else if (grepl("^finn-", id) || grepl("finngen", c)) "FinnGen" else if (grepl("^bbj-", id) || grepl("biobank japan", c)) "BioBank Japan" else if (nzchar(trimws(d$consortium %||% ""))) trimws(d$consortium) else NA_character_ }
+.anc_of <- function(d) { a <- toupper(paste(d$ancestry %||% "", d$population %||% "")); for (k in c(EUR = "EUROPEAN|EUR", EAS = "EAST ASIAN|EAS|JAPAN|CHINESE", AFR = "AFRICAN|AFR", SAS = "SOUTH ASIAN|SAS", AMR = "HISPANIC|LATIN|AMR")) if (grepl(k, a)) return(names(which(c(EUR = "EUROPEAN|EUR", EAS = "EAST ASIAN|EAS|JAPAN|CHINESE", AFR = "AFRICAN|AFR", SAS = "SOUTH ASIAN|SAS", AMR = "HISPANIC|LATIN|AMR") == k))); NA_character_ }
+pop_match <- function(dx, dy, kept = NULL) {
+  cx <- .cohort_of(dx); cy <- .cohort_of(dy); ax <- .anc_of(dx); ay <- .anc_of(dy)
+  grade <- if (!is.na(cx) && identical(cx, cy)) "same" else if (!is.na(ax) && !is.na(ay) && ax != ay) "continent" else if (!is.na(ax) && identical(ax, ay)) "population" else "unknown"
+  fst <- if (!is.null(kept) && all(c("eaf_x", "eaf_y") %in% names(kept))) fst_hudson(kept$eaf_x, kept$eaf_y, if ("n_x" %in% names(kept)) 2 * kept$n_x else Inf, if ("n_y" %in% names(kept)) 2 * kept$n_y else Inf) else NA_real_
+  text <- switch(grade, same = sprintf("Both samples come from %s.", cx), population = sprintf("Same continental ancestry (%s) but different cohorts (%s and %s).", ax, cx %||% "not stated", cy %||% "not stated"),
+                 continent = sprintf("Different continental ancestries (%s and %s).", ax, ay), unknown = "The populations could not be compared from the dataset descriptions.")
+  list(grade = grade, cohort_x = cx, cohort_y = cy, anc_x = ax, anc_y = ay, fst = fst, n_snps = if (is.null(kept)) 0L else sum(is.finite(kept$eaf_x) & is.finite(kept$eaf_y)), text = text)
+}
+KG_SUBPOPS <- c("ACB", "ASW", "BEB", "CDX", "CEU", "CHB", "CHS", "CLM", "ESN", "FIN", "GBR", "GIH", "GWD", "IBS", "ITU", "JPT", "KHV", "LWK", "MSL", "MXL", "PEL", "PJL", "PUR", "STU", "TSI", "YRI")
+#' Closest 1000 Genomes subpopulation to each dataset by Fst over the instruments (effect-allele frequencies; Ensembl variation, cached).
+pop_closest <- function(study_dir, kept, fetch = NULL, offline = FALSE) {
+  rs <- kept$variant_id[grepl("^rs[0-9]+$", kept$variant_id)]; if (length(rs) < 3) return(NULL)
+  fetch <- fetch %||% function(ids) { o <- list(); for (ch in split(ids, ceiling(seq_along(ids) / 200))) { r <- httr::POST("https://rest.ensembl.org/variation/homo_sapiens", body = list(ids = as.list(ch)), encode = "json", query = list(pops = 1), httr::add_headers(Accept = "application/json"), httr::timeout(90)); httr::stop_for_status(r)
+    x <- httr::content(r, as = "parsed", simplifyVector = FALSE); for (k in names(x)) { pp <- Filter(function(y) grepl("^1000GENOMES:phase_3:[A-Z]{3}$", y$population %||% ""), x[[k]]$populations %||% list()); f <- list()
+      for (y in pp) { s <- sub("^.*:", "", y$population); f[[s]] <- c(f[[s]], stats::setNames(as.numeric(y$frequency), y$allele)) }; o[[k]] <- list(freqs = lapply(f, as.list)) } }; o }
+  r <- lookup_map(study_dir, "kg_subpop_freqs", rs, fetch, version = "Ensembl REST variation, 1000 Genomes phase 3 subpopulations", offline = offline)
+  fq <- function(id, sp, a) { v <- r$items[[id]]$freqs[[sp]][[a]]; if (is.null(v)) NA_real_ else as.numeric(v) }
+  k <- kept[kept$variant_id %in% names(r$items), , drop = FALSE]; if (nrow(k) < 3) return(list(error = r$error))
+  side <- function(e) { d <- vapply(KG_SUBPOPS, function(sp) fst_hudson(k[[e]], vapply(seq_len(nrow(k)), function(i) fq(k$variant_id[i], sp, k$ea[i]), 0)), 0); d <- d[is.finite(d)]; if (!length(d)) return(NULL); o <- sort(d)[1:min(3, length(d))]; list(best = names(o)[1], fst = unname(o[1]), top = as.list(o)) }
+  list(x = side("eaf_x"), y = side("eaf_y"), n = nrow(k), error = r$error, accessed = unique(vapply(r$items, function(z) z$accessed %||% "", "")))
+}
+pop_match_text <- function(pm, ex = "the exposure", out = "the outcome") {
+  if (is.null(pm) || identical(pm$grade, "same")) return("")
+  sprintf("The exposure and outcome samples differ in population (%s%s). Population mismatch between the two samples of a two-sample MR biases the estimate, on average toward the null, and the bias grows with genetic distance even within one continental ancestry [Li 2026]; a null result may therefore be attenuated.",
+    sub("\\.$", "", pm$text), if (is.finite(pm$fst %||% NA)) sprintf("; Fst between the instrument allele frequencies of %s and %s %s over %d variants", ex, out, formatC(pm$fst, format = "f", digits = 4), pm$n_snps) else "")
+}
+
+# Round 119 (I-134): instrument Manhattan plot for the Check screen (instruments present in the outcome; removed ones in grey)
+.facts_manh <- function(d, p, exp_id, pthr) { if (isTRUE(p$simulated) || is.null(p$ledger$pos) || !nrow(d)) return(NULL)
+  v <- lapply(seq_len(nrow(d)), function(i) list(id = d$variant_id[i], bx = d$beta_x[i], sx = d$se_x[i], px = if ("p_x" %in% names(d)) d$p_x[i] else NULL, keep = isTRUE(d$mr_keep[i]), by = if ("beta_y" %in% names(d)) d$beta_y[i] else NULL, sy = if ("se_y" %in% names(d)) d$se_y[i] else NULL))
+  b <- tryCatch(ds_identity(exp_id)$build %||% "GRCh37", error = function(e) "GRCh37"); fig_svg(manhattan_fig(manhattan_data(v, p$ledger$pos), if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37", p$ledger$threshold %||% pthr, hover = TRUE)) }
+
+# ---- Round 119 (I-138): earlier evidence on the same question: EpiGraphDB MR-EvE (precomputed MR between OpenGWAS datasets) and a PubMed
+# search for MR studies naming both traits. Nothing is interpreted: the results are listed with their source, link and the date checked.
+# Cached per study (01_study_plan/lookups, with the access date) through lookup_map, so it works offline from the cache.
+PRIOR_SRC <- list(mreve = "epigraphdb_mr_eve", pubmed = "pubmed_mr_search")
+PRIOR_MAX <- 20L
+prior_backend <- function() getOption("mrgui.prior_backend", list(
+  mreve = function(ex, out) { r <- httr::GET("https://api.epigraphdb.org/mr", query = list(exposure_trait = ex, outcome_trait = out, pval_threshold = 1), httr::timeout(15))
+    if (httr::status_code(r) != 200L) stop("EpiGraphDB answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
+    if (!is.list(x) || !("results" %in% names(x))) stop("EpiGraphDB gave no results field (an error page or a changed format).", call. = FALSE); x$results %||% list() },
+  esearch = function(term) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", query = list(db = "pubmed", term = term, retmode = "json", retmax = PRIOR_MAX, sort = "pub_date"), httr::timeout(15))
+    if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)$esearchresult
+    if (!is.list(x) || !is.null(x$ERROR) || is.null(x$count)) stop("PubMed gave no search result (", substr(as.character(x$ERROR %||% "an error page"), 1, 120), ").", call. = FALSE)
+    list(count = as.integer(x$count %||% 0), ids = as.character(unlist(x$idlist))) },
+  esummary = function(ids) { if (!length(ids)) return(list()); Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = paste(ids, collapse = ","), retmode = "json"), httr::timeout(15))
+    if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
+    if (!is.list(x) || !is.list(x$result)) stop("PubMed gave no summaries (an error page or a changed format).", call. = FALSE); x$result }))
+#' The PubMed query for a pair of traits: both trait names in the title or abstract, and Mendelian randomization (either spelling).
+prior_pubmed_term <- function(ex, out) { q <- function(x) paste0("\"", gsub("\"", "", trimws(x)), "\"[tiab]")
+  paste(q(ex), "AND", q(out), "AND (\"mendelian randomization\"[tiab] OR \"mendelian randomisation\"[tiab])") }
+.prior_key <- function(ex, out) paste(trimws(ex), "->", trimws(out))
+#' The traits to look up for a library dataset: the trait as the GWAS names it, and its OpenGWAS ID; NULL for simulated data.
+prior_trait <- function(rec) { if (is.null(rec)) return(NULL); s <- rec$source %||% list(); f <- rec$facts %||% list()
+  og <- (s$type %||% "") %in% c("opengwas", "opengwas_vcf"); if (isTRUE(rec$simulated)) return(NULL)
+  tr <- if (og) s$trait %||% rec$trait else f$source_trait %||% s$trait %||% ""
+  tr <- trimws(as.character(tr %||% "")); if (!nzchar(tr)) return(NULL); list(trait = tr, id = if (og) s$id %||% "" else "") }
+#' Look up earlier evidence for one exposure-outcome pair (traits as the GWAS name them; IDs to mark the same datasets).
+prior_evidence <- function(study_dir, ex, out, ex_id = "", out_id = "", offline = FALSE, refresh = FALSE, backend = prior_backend(), cache_only = FALSE) {
+  key <- .prior_key(ex, out)
+  m <- lookup_map(study_dir, PRIOR_SRC$mreve, key, function(k) { res <- backend$mreve(ex, out)
+    rows <- lapply(res, function(x) list(exposure_id = x$exposure$id %||% "", exposure_trait = x$exposure$trait %||% "", outcome_id = x$outcome$id %||% "", outcome_trait = x$outcome$trait %||% "",
+      b = as.numeric(x$mr$b %||% NA), se = as.numeric(x$mr$se %||% NA), pval = as.numeric(x$mr$pval %||% NA), method = x$mr$method %||% "", selection = x$mr$selection %||% "", moescore = as.numeric(x$mr$moescore %||% NA)))
+    stats::setNames(list(list(found = length(rows) > 0, rows = rows)), k) }, version = "EpiGraphDB MR-EvE (api.epigraphdb.org/mr)", offline = offline, refresh = refresh)
+  p <- lookup_map(study_dir, PRIOR_SRC$pubmed, key, function(k) { term <- prior_pubmed_term(ex, out); s <- backend$esearch(term); sm <- backend$esummary(s$ids)
+    rows <- lapply(s$ids, function(id) { x <- sm[[id]] %||% list(); au <- vapply(x$authors %||% list(), function(a) as.character(a$name %||% ""), "")
+      list(pmid = id, year = substr(as.character(x$pubdate %||% ""), 1, 4), journal = as.character(x$source %||% ""), first_author = if (length(au)) au[1] else "", n_authors = length(au), title = sub("\\.\\s*$", "", as.character(x$title %||% ""))) })
+    stats::setNames(list(list(found = length(rows) > 0, term = term, count = s$count, rows = rows)), k) }, version = "PubMed E-utilities esearch and esummary", offline = offline, refresh = refresh)
+  me <- m$items[[key]]; pm <- p$items[[key]]
+  mrows <- lapply(me$rows %||% list(), function(r) c(r, list(same = (nzchar(ex_id) && identical(r$exposure_id, ex_id)) || (nzchar(out_id) && identical(r$outcome_id, out_id)),
+                                                          direction = if (is.finite(r$b %||% NA)) (if (r$b > 0) "positive" else if (r$b < 0) "negative" else "none") else "not given")))
+  if (length(mrows)) mrows <- mrows[order(!vapply(mrows, function(r) isTRUE(r$same), TRUE), vapply(mrows, function(r) r$pval %||% 1, 0))]
+  list(exposure = ex, outcome = out, key = key, mreve = mrows, mreve_checked = me$accessed %||% "", mreve_note = if (is.null(me)) (if (cache_only) "Not checked yet." else m$error %||% "Not checked.") else "",
+       pubmed = lapply(pm$rows %||% list(), function(r) c(r, list(link = paste0("https://pubmed.ncbi.nlm.nih.gov/", r$pmid, "/")))), pubmed_count = as.integer(pm$count %||% 0L), pubmed_term = pm$term %||% prior_pubmed_term(ex, out),
+       pubmed_checked = pm$accessed %||% "", pubmed_note = if (is.null(pm)) (if (cache_only) "Not checked yet." else p$error %||% "Not checked.") else "")
+}
+#' The pairs of a study to check: every exposure with every outcome (and each mediator both ways in a mediation study), named by trait as the GWAS names it.
+prior_pairs <- function(exs, outs, meds = list(), cap = 12L) {
+  ok <- function(l) Filter(Negate(is.null), l); exs <- ok(exs); outs <- ok(outs); meds <- ok(meds)
+  pr <- c(unlist(lapply(exs, function(e) lapply(outs, function(o) list(ex = e, out = o))), recursive = FALSE),
+          unlist(lapply(meds, function(m) c(lapply(exs, function(e) list(ex = e, out = m)), lapply(outs, function(o) list(ex = m, out = o)))), recursive = FALSE))
+  pr <- Filter(function(p) !identical(tolower(p$ex$trait), tolower(p$out$trait)), pr); pr <- pr[!duplicated(vapply(pr, function(p) tolower(.prior_key(p$ex$trait, p$out$trait)), ""))]
+  list(pairs = utils::head(pr, cap), more = max(0L, length(pr) - cap)) }
+#' Earlier evidence for the datasets chosen in a study (library names); simulated datasets are skipped and named.
+prior_study <- function(study_dir, ex, out, med = character(), offline = FALSE, refresh = FALSE, root = studies_root(), backend = prior_backend(), cache_only = FALSE) {
+  lib <- tryCatch(library_list(root), error = function(e) list()); byn <- stats::setNames(lib, vapply(lib, function(r) as.character(r$trait %||% ""), ""))
+  rs <- function(nm) lapply(as.character(unlist(nm)), function(n) { t <- prior_trait(byn[[n]]); if (is.null(t)) NULL else c(t, list(name = n)) })
+  sk <- function(nm) as.character(unlist(nm))[vapply(as.character(unlist(nm)), function(n) is.null(prior_trait(byn[[n]])), TRUE)]
+  pp <- prior_pairs(rs(ex), rs(out), rs(med)); skipped <- unique(c(sk(ex), sk(out), sk(med)))
+  res <- lapply(pp$pairs, function(p) prior_evidence(study_dir, p$ex$trait, p$out$trait, p$ex$id, p$out$id, offline = offline || cache_only, refresh = refresh, backend = backend, cache_only = cache_only))
+  list(pairs = res, more = pp$more, skipped = as.list(skipped), offline = isTRUE(offline)) }
+# ---- Round 119 (I-146): the earlier studies found by I-138, listed in the package for the Discussion (a sheet and a report section).
+# Only the saved answers are used (no network while building); the text lists them as the sources give them and draws no conclusion.
+prior_fmt <- function(x) if (is.finite(x %||% NA)) formatC(x, digits = 3, format = "g") else "NA"
+prior_package <- function(study_dir, pairs, root = studies_root(), show = 5L) {
+  nm <- function(k) unique(sub("^lib:", "", as.character(unlist(lapply(pairs, function(p) p[[k]])))))   # library names as in the Data step (an MVMR pair's ex holds every exposure)
+  ps <- tryCatch(prior_study(study_dir, nm("ex"), nm("out"), nm("med"), root = root, cache_only = TRUE), error = function(e) NULL)
+  got <- Filter(function(r) nzchar(r$mreve_checked) || nzchar(r$pubmed_checked), ps$pairs %||% list())
+  if (!length(got)) return(list(lines = character(), sheet = NULL, checked = FALSE))
+  rows <- list(); lines <- "Earlier evidence found by MR Studio's check of EpiGraphDB MR-EvE (precomputed MR between OpenGWAS datasets) and PubMed (MR studies naming both traits in the title or abstract), listed as the sources give them for the Discussion. MR Studio draws no conclusion from them; read each source before citing it."
+  for (r in got) {
+    pr <- paste(r$exposure, "and", r$outcome)
+    if (nzchar(r$pubmed_checked)) {
+      lines <- c(lines, sprintf("%s, PubMed (searched %s for %s): %d %s found%s.", pr, r$pubmed_checked, r$pubmed_term, r$pubmed_count, if (r$pubmed_count == 1) "study" else "studies",
+                                if (length(r$pubmed) && r$pubmed_count > length(r$pubmed)) (if (length(r$pubmed) == 1L) "; the newest one is listed" else sprintf("; the newest %d are listed", length(r$pubmed))) else ""))
+      for (x in r$pubmed) { lines <- c(lines, sprintf("%s%s (%s). %s. %s. PMID %s.", if (nzchar(x$first_author)) x$first_author else "Unknown author", if ((x$n_authors %||% 1) > 1) " et al." else "", if (nzchar(x$year)) x$year else "n.d.", x$title, x$journal, x$pmid))
+        rows[[length(rows) + 1L]] <- data.frame(pair = pr, source = "PubMed", first_author = x$first_author, year = x$year, journal = x$journal, title = x$title, pmid = x$pmid, link = x$link,
+          exposure_dataset = "", outcome_dataset = "", direction = "not given", estimate = NA_real_, se = NA_real_, p = NA_real_, method = "", same_datasets_as_study = NA, checked = r$pubmed_checked, search = r$pubmed_term, stringsAsFactors = FALSE) } }
+    if (nzchar(r$mreve_checked)) {
+      lines <- c(lines, if (length(r$mreve)) sprintf("%s, EpiGraphDB MR-EvE (checked %s): %d dataset pair%s%s.", pr, r$mreve_checked, length(r$mreve), if (length(r$mreve) == 1) "" else "s", if (length(r$mreve) > show) sprintf("; %d listed here, all in the Earlier studies sheet", show) else "")
+                        else sprintf("%s, EpiGraphDB MR-EvE (checked %s): no precomputed MR for these trait names.", pr, r$mreve_checked))
+      for (i in seq_along(r$mreve)) { x <- r$mreve[[i]]
+        if (i <= show) lines <- c(lines, sprintf("%s (%s) on %s (%s): estimate %s (SE %s), P %s, %s%s; direction %s%s.", x$exposure_trait, x$exposure_id, x$outcome_trait, x$outcome_id, prior_fmt(x$b), prior_fmt(x$se), prior_fmt(x$pval), x$method,
+                                                 if (nzchar(x$selection)) paste0(", ", x$selection) else "", x$direction, if (isTRUE(x$same)) "; a dataset of this study" else ""))
+        rows[[length(rows) + 1L]] <- data.frame(pair = pr, source = "EpiGraphDB MR-EvE", first_author = "", year = "", journal = "", title = "", pmid = "", link = "",
+          exposure_dataset = paste0(x$exposure_trait, " (", x$exposure_id, ")"), outcome_dataset = paste0(x$outcome_trait, " (", x$outcome_id, ")"), direction = x$direction, estimate = x$b %||% NA_real_, se = x$se %||% NA_real_, p = x$pval %||% NA_real_,
+          method = paste0(x$method, if (nzchar(x$selection)) paste0(", ", x$selection) else ""), same_datasets_as_study = isTRUE(x$same), checked = r$mreve_checked, search = "", stringsAsFactors = FALSE) } } }
+  list(lines = lines, sheet = if (length(rows)) do.call(rbind, rows) else NULL, checked = TRUE) }

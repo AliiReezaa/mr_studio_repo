@@ -1,0 +1,14 @@
+"list_key","list_name","group","rule","version","catalogue_fetched","n"
+"proteins_sun2018","Plasma proteins, INTERVAL (Sun et al. 2018)","Proteins","ID batch prot-a","1","2026-11-27 03:50:37",3282
+"proteins_suhre2017","Plasma proteins, KORA (Suhre et al. 2017)","Proteins","ID batch prot-c","1","2026-11-27 03:50:37",1124
+"proteins_folkersen2017","Cardiovascular proteins (Folkersen et al. 2017)","Proteins","ID batch prot-b","1","2026-11-27 03:50:37",83
+"metabolites_shin2014","Blood metabolites (Shin et al. 2014)","Metabolites","ID batch met-a","1","2026-11-27 03:50:37",452
+"metabolites_kettunen2016","Circulating metabolites, NMR (Kettunen et al. 2016)","Metabolites","ID batch met-c","1","2026-11-27 03:50:37",123
+"metabolites_ukb_nmr","UK Biobank NMR metabolic biomarkers (met-d)","Metabolites","ID batch met-d","1","2026-11-27 03:50:37",249
+"immune_roederer2015","Immune cell traits (Roederer et al. 2015)","Immune cells","ID batch met-b","1","2026-11-27 03:50:37",150
+"immune_orru2020","Immune cell traits, SardiNIA (Orru et al. 2020)","Immune cells","first author Orru, 2020 (PMID 32929287)","1","2026-11-27 03:50:37",731
+"gut_microbes_kurilshikov2021","Gut microbiome taxa, MiBioGen (Kurilshikov et al. 2021)","Gut microbes","first author Kurilshikov, 2021 (PMID 33462485)","1","2026-11-27 03:50:37",211
+"gene_expression_eqtlgen","Blood gene expression, cis-eQTLs, eQTLGen (Vosa et al. 2018; traits are Ensembl gene IDs)","Other OpenGWAS batches","ID batch eqtl-a","1","2026-11-27 03:50:37",19935
+"brain_imaging_elliott2018","UK Biobank brain imaging phenotypes (Elliott et al. 2018)","Other OpenGWAS batches","ID batch ubm-a","1","2026-11-27 03:50:37",3143
+"brain_imaging_elliott2021","UK Biobank brain imaging phenotypes (Elliott et al. 2021)","Other OpenGWAS batches","ID batch ubm-b","1","2026-11-27 03:50:37",3935
+"biobank_japan","BioBank Japan traits (East Asian; ID batch bbj-a)","Other OpenGWAS batches","ID batch bbj-a","1","2026-11-27 03:50:37",120

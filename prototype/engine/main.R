@@ -15,22 +15,39 @@ init <- jsonlite::fromJSON(readLines(con, n = 1L, warn = FALSE))
 close(con)
 stopifnot(grepl("^[0-9a-f]{64}$", init$secret), grepl("^[0-9a-f]{64}$", init$login_token))
 
-port <- httpuv::randomPort(host = "127.0.0.1")
-install_gate(init$secret, init$login_token, port)
+# Round 119 (I-145): started by lab_server.R, the engine listens on the local network for one lab user (see lab_core.R)
+lab <- init$lab
+if (!is.null(lab)) {
+  stopifnot(grepl("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", lab$user), length(lab$hosts) >= 1L)
+  port <- as.integer(lab$port); stopifnot(!is.na(port), port >= 1024L, port <= 65535L); bind <- as.character(lab$bind %||% "0.0.0.0")
+  install_gate(init$secret, init$login_token, port, lab = list(hosts = unlist(lab$hosts)))
+  options(mrstudio.lab = list(user = lab$user, hosts = unlist(lab$hosts)))
+} else {
+  port <- httpuv::randomPort(host = "127.0.0.1"); bind <- "127.0.0.1"
+  install_gate(init$secret, init$login_token, port)
+}
 parent_pid <- init$parent_pid
-options(mrstudio.shell_notify = TRUE)   # Round 72e: notifications go to the desktop shell (shown as MR Studio)
+options(mrstudio.shell_notify = is.null(lab))   # Round 72e: notifications go to the desktop shell (shown as MR Studio); none on a lab server
 rm(init)
 
 # Exit when the desktop shell is gone (crash or force-quit), so no orphan engine
 # keeps running. macOS/Linux: poll the parent with signal 0. Windows: the shell
 # places the engine in a job object that the OS kills together with the shell.
+.parent_alive <- function(pid) {
+  if (.Platform$OS.type == "unix") return(isTRUE(tools::pskill(pid, 0L)))
+  if (is.null(getOption("mrstudio.lab"))) return(TRUE)   # the desktop shell's job object ends the engine on Windows
+  x <- tryCatch(system2("tasklist", c("/FI", shQuote(sprintf("PID eq %d", as.integer(pid))), "/FO", "CSV", "/NH"), stdout = TRUE, stderr = FALSE), error = function(e) NULL)
+  if (is.null(x)) return(TRUE)   # tasklist failed: counted as alive
+  f <- vapply(strsplit(x, "\",\"", fixed = FALSE), function(v) if (length(v) >= 2L) v[2] else "", "")
+  any(f == as.character(as.integer(pid)))   # Round 119 (I-145): a lab engine stops with its launcher on Windows too
+}
 watch_parent <- function() {
-  if (!is.null(parent_pid) && .Platform$OS.type == "unix" && !isTRUE(tools::pskill(parent_pid, 0L))) {
+  if (!is.null(parent_pid) && !.parent_alive(parent_pid)) {
     message("desktop shell is gone; engine exiting")
     shiny::stopApp()
     return(invisible())
   }
-  later::later(watch_parent, 2)
+  later::later(watch_parent, if (.Platform$OS.type == "unix") 2 else 10)
 }
 
 # The screen (see studio_core.R and app.R). Contracts v1.1 code is loaded once at start-up.
@@ -58,7 +75,10 @@ source(file.path(args_dir, "mrapss_core.R"))
 source(file.path(args_dir, "cause_core.R"))
 source(file.path(args_dir, "fullgwas_core.R"))
 source(file.path(args_dir, "live_core.R"))
+source(file.path(args_dir, "verify_core.R"))   # Round 119 (I-149): replay viewer
 source(file.path(args_dir, "bg_core.R"))   # Round 83: long analyses in a background process
+source(file.path(args_dir, "lab_core.R"))   # Round 119 (I-145): the lab server
+if (lab_mode()) options(mrstudio.lab_route = lab_route)
 source(file.path(args_dir, "app.R"))
 ui <- mr_ui_for(args_dir)
 server <- mr_server(args_dir)
@@ -70,4 +90,4 @@ app <- shiny::shinyApp(ui, server, onStart = function() {
     flush(stdout())
   }, 0)
 })
-shiny::runApp(app, host = "127.0.0.1", port = port, launch.browser = FALSE, quiet = TRUE)
+shiny::runApp(app, host = bind, port = port, launch.browser = FALSE, quiet = TRUE)

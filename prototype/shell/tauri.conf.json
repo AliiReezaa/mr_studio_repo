@@ -20,7 +20,8 @@
       "../engine/": "engine/",
       "../runtime/": "runtime/",
       "../../contracts/r/": "contracts/r/",
-      "../../contracts/sql/": "contracts/sql/"
+      "../../contracts/sql/": "contracts/sql/",
+      "../../docs/": "docs/"
     },
     "windows": {
       "nsis": { "installMode": "currentUser" }

@@ -51,11 +51,11 @@ studio_attach <- function(dir) {
 }
 
 #' Start action `t` with arguments `a` for the study in `study_dir`. Returns the job folder.
-bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine_dir", "")) {
+bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine_dir", ""), attach = TRUE) {   # Round 119 (I-149): attach = FALSE for a job without a study (study_dir only holds the job folder)
   if (is.null(BG_ACTIONS[[t]])) stop("Not a background action: ", t)
   job <- file.path(.bg_jobs_dir(study_dir), sprintf("%s_%s_%04d", t, format(Sys.time(), "%Y%m%d-%H%M%S"), sample.int(9999, 1)))
   dir.create(job, recursive = TRUE, showWarnings = FALSE)
-  saveRDS(list(t = t, a = a, act = act, study = normalizePath(study_dir, winslash = "/"), studies_root = studies_root()), file.path(job, "args.rds"))
+  saveRDS(list(t = t, a = a, act = act, study = if (attach) normalizePath(study_dir, winslash = "/") else "", studies_root = studies_root()), file.path(job, "args.rds"))
   file.create(file.path(job, "events.jsonl"))
   .bg_write_status(job, state = "running", t = t, started = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   code <- sprintf("source(file.path(%s, 'bg_core.R')); bg_job_run(%s, %s)", deparse(engine), deparse(engine), deparse(normalizePath(job, winslash = "/")))
@@ -80,7 +80,7 @@ bg_job_run <- function(engine, job) {
     options(mrgui.engine_dir = engine, mrstudio.act = x$act %||% "",
             mrstudio.say = function(msg, why = "") ev("live", msg = msg, why = why, act = getOption("mrstudio.act", "")),
             mrstudio.script_progress = function(dir, console_name) live_scripts(dir, console_name))
-    h <- studio_attach(x$study); on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
+    h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE
   }, error = function(e) { ev("error", msg = conditionMessage(e)); FALSE })
