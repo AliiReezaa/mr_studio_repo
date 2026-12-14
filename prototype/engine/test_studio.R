@@ -501,7 +501,7 @@ expect("opengwas exposure: it appears in the Data library and in the trait lists
 n_calls <- length(mock$calls); rx2 <- ogw_get_exposure("sim-exp-1", tok_ok)
 expect("opengwas exposure: asking again with the same settings reuses the saved copy and makes no request", isTRUE(rx2$reused) && length(mock$calls) == n_calls)
 expect("opengwas exposure: the same name with other settings is refused instead of overwritten", grepl("already in the Data library", err_of(ogw_get_exposure("sim-exp-1", tok_ok, p = 5e-6))))
-expect("opengwas exposure: out-of-range settings are refused with a sentence", grepl("between 1e-30 and 0.001", err_of(ogw_get_exposure("sim-exp-1", tok_ok, p = 0.5, name = "x"))) && grepl("r²", err_of(ogw_get_exposure("sim-exp-1", tok_ok, r2 = 0.9, name = "x"))) && grepl("window", err_of(ogw_get_exposure("sim-exp-1", tok_ok, kb = 1, name = "x"))))
+expect("opengwas exposure: out-of-range settings are refused with a sentence", grepl("between 1e-30 and 0.001", err_of(ogw_get_exposure("sim-exp-1", tok_ok, p = 0.5, name = "x"))) && grepl("must be above 0 and at most 0.5", err_of(ogw_get_exposure("sim-exp-1", tok_ok, r2 = 0.9, name = "x"))) && grepl("window", err_of(ogw_get_exposure("sim-exp-1", tok_ok, kb = 1, name = "x"))))
 expect("opengwas exposure: a dataset with no clumping panel (mixed ancestry) needs the user to choose one", { CATM$population[1] <- "Mixed"; mock$cat <- NULL; unlink(ogw_cache_file()); ogw_catalogue_update(tok_ok); r <- grepl("no clumping reference panel", err_of(ogw_get_exposure("sim-exp-1", tok_ok, name = "Mixed test"))); CATM$population[1] <- "European"; unlink(ogw_cache_file()); ogw_catalogue_update(tok_ok); r })
 
 ro <- ogw_get_outcome("sim-out-1", rx$trait, tok_ok)
@@ -1799,7 +1799,7 @@ local({
          identical(m3$ea, "ALT") && identical(m3$oa, "REF") && identical(m3$z, "ZSCORE") && identical(c3$hint$scale, "z") && isTRUE(all.equal(d3$beta[i3], zs / den, tolerance = 1e-9)) && isTRUE(all.equal(d3$se[i3], 1 / den, tolerance = 1e-9)) &&
          !vb$ok && any(grepl("binary trait", vb$errors)))
   # Preamble, byte-order mark, semicolons with decimal commas, lower-case alleles, chr-prefixed chromosomes
-  pre <- mk("pre.txt", c("﻿## produced by some pipeline", "## build GRCh37", "", "#CHROM;POS;ID;EA;NEA;BETA;SE", sprintf("chr1;%d;%s;%s;%s;%s;%s", 1000 + seq_len(k), snp, tolower(ea), tolower(oa), sub(".", ",", format(b, scientific = FALSE), fixed = TRUE), sub(".", ",", format(se, scientific = FALSE), fixed = TRUE))))
+  pre <- mk("pre.txt", c("\xef\xbb\xbf## produced by some pipeline", "## build GRCh37", "", "#CHROM;POS;ID;EA;NEA;BETA;SE", sprintf("chr1;%d;%s;%s;%s;%s;%s", 1000 + seq_len(k), snp, tolower(ea), tolower(oa), sub(".", ",", format(b, scientific = FALSE), fixed = TRUE), sub(".", ",", format(se, scientific = FALSE), fixed = TRUE))))
   c4 <- head_of(pre); v4 <- import_validate(c4$h$path, c4$h$sep, c4$h$columns, c4$map, modifyList(facts0, list(frq = "none")))
   d4 <- .import_transform(.import_read(c4$h$path, c4$h$sep, c4$h$columns, c4$map), facts0)$d
   expect("Round 77: comment lines, a byte-order mark, a #-heading, semicolons and decimal commas are handled; alleles upper-cased; chr1 written as 1",
@@ -1857,10 +1857,10 @@ local({
          identical(unlist(n$map[c("chr", "pos", "ea", "oa")]), c(chr = "CHR", pos = "POS", ea = "ALT", oa = "REF")) && is.null(n$map$snp) && identical(tf(n)$d$pos, c(100, 200, 300)) && any(grepl("chr:pos:ref:alt", unlist(n$h$notes))))
   # A paper's table: combined columns and typeset P values
   sc <- .split_combined(c("Lead SNP", "Chr:position (hg19)", "Effect/other allele", "OR (95% CI)", "Beta (SE)", "P"),
-                        data.frame(a = c("rs1", "rs2"), b = c("1:1,000", "2:2000"), c = c("t/c", "A/G"), d = c("1.12 (1.05–1.19)", "0.90 (0.80 to 1.01)"), e = c("−0.15 (0.01)", "0.2 (0.03)"), f = c("3.2 × 10−8", "0.04"), stringsAsFactors = FALSE))
+                        data.frame(a = c("rs1", "rs2"), b = c("1:1,000", "2:2000"), c = c("t/c", "A/G"), d = c("1.12 (1.05\xe2\x80\x931.19)", "0.90 (0.80 to 1.01)"), e = c("\xe2\x88\x920.15 (0.01)", "0.2 (0.03)"), f = c("3.2 \xc3\x97 10\xe2\x88\x928", "0.04"), stringsAsFactors = FALSE))
   expect("Round 79: combined columns of published tables are split (chr:pos, effect/other allele, OR with its 95% CI, beta with its SE), and typeset P values are read",
          identical(sc$head, c("Lead SNP", "Chromosome", "Position (hg19)", "Effect allele", "Other allele", "OR", "OR CI lower", "OR CI upper", "Beta", "SE", "P")) && identical(sc$body[[3]], c("1000", "2000")) &&
-         identical(sc$body[[4]], c("T", "A")) && identical(sc$body[[8]], c("1.19", "1.01")) && identical(sc$body[[9]], c("-0.15", "0.2")) && isTRUE(all.equal(.num_parse(c("3.2 × 10−8", "1.2x10^-5", "<1e-300", "5E-8")), c(3.2e-8, 1.2e-5, 1e-300, 5e-8))))
+         identical(sc$body[[4]], c("T", "A")) && identical(sc$body[[8]], c("1.19", "1.01")) && identical(sc$body[[9]], c("-0.15", "0.2")) && isTRUE(all.equal(.num_parse(c("3.2 \xc3\x97 10\xe2\x88\x928", "1.2x10^-5", "<1e-300", "5E-8")), c(3.2e-8, 1.2e-5, 1e-300, 5e-8))))
   # SE from a 95% CI (log scale for OR), and per-row SE from P where the SE cell is missing
   ci <- .import_transform(data.frame(ea = "A", oa = "G", beta = c("1.2", "0.8"), ci_lower = as.character(exp(log(c(1.2, 0.8)) - 1.959964 * 0.05)), ci_upper = as.character(exp(log(c(1.2, 0.8)) + 1.959964 * 0.05)), stringsAsFactors = FALSE), list(scale = "or"))$d
   pr <- .import_transform(data.frame(ea = "A", oa = "G", beta = c("0.1", "0.2"), se = c("0.02", "."), p = c("1e-6", as.character(2 * stats::pnorm(-0.2 / 0.04))), stringsAsFactors = FALSE), list(scale = "beta", p_scale = "p"))
@@ -5450,4 +5450,105 @@ expect("Round 119 I-170 and I-174: a study created while the user moved to anoth
     }
     ok
   }))
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); cs <- file.path(rd, "prototype", "ci", "collect_sources.py")
+  wf <- paste(readLines(file.path(rd, ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n"); src <- paste(readLines(cs, warn = FALSE), collapse = "\n")
+  stat <- grepl("if 400 <= e.code < 500 and e.code not in (408, 429):", src, fixed = TRUE) && grepl("ThreadPoolExecutor(max_workers=6)", src, fixed = TRUE) && grepl("sys.stdout.reconfigure(line_buffering=True)", src, fixed = TRUE) &&
+    grepl("compresslevel=1", src, fixed = TRUE) && grepl("- name: Collect the corresponding source of the GPL and LGPL components\n        # Round 119 (I-175)", wf, fixed = TRUE) && grepl("timeout-minutes: 30\n", wf, fixed = TRUE)
+  py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]; run <- TRUE
+  if (!is.na(py)) {
+    w <- tempfile("cs175_"); f <- tempfile(fileext = ".py")
+    writeLines(c(
+      "import hashlib, http.server, json, pathlib, subprocess, sys, tarfile, threading, time",
+      "w = pathlib.Path(sys.argv[1]); cs = sys.argv[2]",
+      "for d in ('srv/Archive', 'rt/conda-meta', 'rt/lib', 'pkgs', 'pl/plink-ng-x/1.9'): (w / d).mkdir(parents=True, exist_ok=True)",
+      "(w / 'rt/lib/a.so').write_text('x'); (w / 'pl/plink-ng-x/1.9/plink.c').write_text('int main(){}')",
+      "with tarfile.open(w / 'srv/plink.tgz', 'w:gz') as t: t.add(w / 'pl/plink-ng-x', arcname='plink-ng-x')",
+      "h = http.server.ThreadingHTTPServer(('127.0.0.1', 0), lambda *a, **k: http.server.SimpleHTTPRequestHandler(*a, directory=str(w / 'srv'), **k))",
+      "h.RequestHandlerClass.log_message = lambda *a: None",
+      "threading.Thread(target=h.serve_forever, daemon=True).start(); base = f'http://127.0.0.1:{h.server_port}'",
+      "for i in range(30):",
+      "    body = b'shared' if i in (1, 2) else f'src{i}'.encode(); f = f'p{i}_1.0.tar.gz'",
+      "    (w / 'srv/Archive' / f).write_bytes(body); sha = hashlib.sha256(body).hexdigest()",
+      "    rec = w / f'pkgs/p{i}-1-0/info/recipe'; rec.mkdir(parents=True)",
+      "    (rec / 'meta.yaml').write_text('\\n'.join(['source:', '  url:', f'    - {base}/contrib/{f}', f'    - {base}/Archive/{f}'] + ([] if i == 3 else [f'  sha256: {sha}'])) + '\\n')",
+      "    (w / f'rt/conda-meta/p{i}.json').write_text(json.dumps({'name': f'p{i}', 'version': '1', 'fn': f'p{i}-1-0.conda', 'license': 'GPL-3', 'files': ['lib/a.so']}))",
+      "out = w / 'o.tar.gz'; t0 = time.time()",
+      "r = subprocess.run([sys.executable, cs, '--runtime', str(w / 'rt'), '--pkgs', str(w / 'pkgs'), '--system', 't', '--out', str(out), '--plink-url', f'{base}/plink.tgz'], capture_output=True, text=True)",
+      "dt = time.time() - t0; tf = tarfile.open(out); names = tf.getnames(); idx = tf.extractfile('MR-Studio-sources-t/INDEX.tsv').read().decode()",
+      "dup = [l for l in idx.splitlines() if l.startswith('p2-1\\t')][0].split('\\t')[-1]",
+      "print(r.returncode == 0, dt < 20, r.stdout.count('] p') == 29, sum(n.endswith('_1.0.tar.gz') for n in names) == 29, ('MR-Studio-sources-t/' + dup) in names)"), f)
+    o <- suppressWarnings(system2(py, c("-I", shQuote(f), shQuote(w), shQuote(cs)), stdout = TRUE, stderr = FALSE))
+    run <- identical(o, "True True True True True")
+    unlink(c(w, f), recursive = TRUE)
+  }
+  expect("Round 119 I-175: the source collector skips a gone link (HTTP 404) at once and tries the next mirror, downloads six at a time with a per-file limit, prints one line per package, and the workflow step has a 30 minute limit (build-76 spent over an hour on that step)",
+    stat && run)
+})
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); ci <- file.path(rd, "prototype", "ci"); cs <- file.path(ci, "collect_sources.py")
+  wf <- paste(readLines(file.path(rd, ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n"); src <- paste(readLines(cs, warn = FALSE), collapse = "\n")
+  flow <- grepl("        id: sources\n        continue-on-error: true\n", wf, fixed = TRUE) && grepl("--pkgs \"${MAMBA_ROOT_PREFIX:?}/pkgs\"", wf, fixed = TRUE) &&
+    grepl("if [[ -f \"upload/MR-Studio-sources-${{ matrix.id }}.tar.gz.sha256\" && -f \"$S\" ]]; then gh release upload", wf, fixed = TRUE) && grepl("os.replace(part, a.out)", src, fixed = TRUE) && grepl("e.code not in (408, 429)", src, fixed = TRUE) && grepl("- name: Fail the build if the source archive is incomplete\n", wf, fixed = TRUE) &&
+    grepl("if: always() && steps.sources.outcome == 'failure'", wf, fixed = TRUE) && grepl("raise IOError(f\"got {got} of {want} bytes\")", src, fixed = TRUE) &&
+    grepl("://ftpmirror.gnu.org/", src, fixed = TRUE) && grepl("for attempt in (1, 2):", src, fixed = TRUE)
+  py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]; run <- TRUE
+  if (!is.na(py)) {
+    w <- tempfile("cs178_"); f <- tempfile(fileext = ".py")
+    writeLines(c(
+      "import hashlib, json, pathlib, subprocess, sys, tarfile",
+      "w = pathlib.Path(sys.argv[1]); ci = sys.argv[2]; sys.path.insert(0, ci); import collect_sources as c",
+      "def rec(name, files):",
+      "    d = w / 'pkgs' / name / 'info' / 'recipe'; d.mkdir(parents=True, exist_ok=True)",
+      "    for k, v in files.items(): (d / k).write_text(v)",
+      "    return d",
+      "r1 = c.recipe_sources(rec('a-1-0', {'recipe.yaml': 'source:\\n  url: https://x.org/a-${{ version }}.tgz\\n', 'rendered_recipe.yaml': 'recipe:\\n  package:\\n    name: a\\n  source:\\n  - url: https://x.org/a-1.tgz\\n    sha256: aa\\n  build:\\n    number: 0\\nfinalized_sources: []\\n'}))",
+      "r2 = c.recipe_sources(rec('b-1-0', {'recipe.yaml': 'source:\\n  url: https://x.org/b-${{ version }}.tgz\\n', 'rendered_recipe.yaml': 'recipe:\\n  package:\\n    name: b\\nfinalized_sources: []\\nfinalized_cache_sources:\\n- url: https://x.org/b-1.tgz\\n  sha256: bb\\nsystem_tools: {}\\n'}))",
+      "r3 = c.recipe_sources(rec('c-1-0', {'meta.yaml': 'package:\\n  name: c\\nsource:\\n  - folder: src\\n    url: https://x.org/c-1.tgz\\n    sha256: c1\\n  - folder: data\\n    url:\\n      - https://x.org/d-1.zip\\n      - https://y.org/d-1.zip\\n    sha256: c2\\nbuild:\\n  number: 0\\n'}))",
+      "ok = [r1[0]['urls'] == ['https://x.org/a-1.tgz'] and r1[0]['sha256'] == 'aa', r2[0]['urls'] == ['https://x.org/b-1.tgz'] and r2[0]['sha256'] == 'bb',",
+      "      len(r3) == 2 and r3[0]['sha256'] == 'c1' and r3[1]['urls'] == ['https://x.org/d-1.zip', 'https://y.org/d-1.zip'] and r3[1]['sha256'] == 'c2']",
+      "rec('t-1-0', {'recipe.yaml': 'source:\\n  url: https://x.org/t-${{ version }}.tgz\\n'}); rec('pandoc-3.1-0', {'meta.yaml': 'source:\\n  url: https://x.org/pandoc-3.1-macOS.zip\\n  sha256: pp\\n'})",
+      "(w / 'rt' / 'conda-meta').mkdir(parents=True); (w / 'rt' / 'lib').mkdir(); (w / 'rt' / 'lib' / 'x.so').write_text('x')",
+      "for n, v in (('t', '1'), ('pandoc', '3.1')): (w / 'rt' / 'conda-meta' / f'{n}.json').write_text(json.dumps({'name': n, 'version': v, 'fn': f'{n}-{v}-0.conda', 'license': 'GPL-2.0-or-later', 'files': ['lib/x.so']}))",
+      "r = subprocess.run([sys.executable, '-I', ci + '/collect_sources.py', '--runtime', str(w / 'rt'), '--pkgs', str(w / 'pkgs'), '--system', 't', '--out', str(w / 'o.tar.gz'), '--dry-run'], capture_output=True, text=True)",
+      "ok += [r.returncode == 1, 't-1: its recipe has an unfilled template in the source URL' in r.stdout, 'https://github.com/jgm/pandoc/archive/refs/tags/3.1.tar.gz' in r.stdout]",
+      "body = b'good'; (w / 'up').mkdir(); (w / 'up' / 'g.tgz').write_bytes(body); u = (w / 'up' / 'g.tgz').as_uri()",
+      "rec('g-1-0', {'meta.yaml': f'source:\\n  url: {u}\\n  sha256: {hashlib.sha256(b\"other\").hexdigest()}\\n'})",
+      "(w / 'rt' / 'conda-meta' / 't.json').unlink(); (w / 'rt' / 'conda-meta' / 'pandoc.json').unlink()",
+      "(w / 'rt' / 'conda-meta' / 'g.json').write_text(json.dumps({'name': 'g', 'version': '1', 'fn': 'g-1-0.conda', 'license': 'GPL-3.0', 'files': ['lib/x.so']}))",
+      "pl = w / 'pl'; (pl / 'plink-ng-x' / '1.9').mkdir(parents=True); (pl / 'plink-ng-x' / '1.9' / 'p.c').write_text('x')",
+      "with tarfile.open(w / 'plink.tgz', 'w:gz') as t: t.add(pl / 'plink-ng-x', arcname='plink-ng-x')",
+      "out = w / 'm.tar.gz'",
+      "r = subprocess.run([sys.executable, '-I', ci + '/collect_sources.py', '--runtime', str(w / 'rt'), '--pkgs', str(w / 'pkgs'), '--system', 't', '--out', str(out), '--plink-url', (w / 'plink.tgz').as_uri()], capture_output=True, text=True)",
+      "names = tarfile.open(out).getnames() if out.exists() else []",
+      "ok += [r.returncode == 1, 'MR-Studio-sources-t/MISSING.txt' in names, pathlib.Path(str(out) + '.sha256').exists(), '::warning::source missing: g-1' in r.stdout, r.stdout.count('checksum differs for ') == 2]",
+      "print(' '.join(str(x) for x in ok))"), f)
+    o <- suppressWarnings(system2(py, c("-I", shQuote(f), shQuote(w), shQuote(ci)), stdout = TRUE, stderr = FALSE))
+    run <- identical(o, paste(rep("True", 11), collapse = " "))
+    unlink(c(w, f), recursive = TRUE); unlink(file.path(ci, "__pycache__"), recursive = TRUE)
+  }
+  expect("Round 119 I-177 and I-178: the collector reads the filled-in recipe (rendered_recipe.yaml: recipe.source, then finalized_cache_sources), reports a template URL as missing, keeps each source of a multi-source recipe with its own checksum, takes pandoc's own source, writes MISSING.txt and the SHA-256 when a source is missing; the workflow keeps building and marks the build failed at the end",
+    flow && run)
+})
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); wl <- readLines(file.path(rd, ".github", "workflows", "prototype.yml"), warn = FALSE); wf <- paste(wl, collapse = "\n")
+  at <- function(s) grep(s, wl, fixed = TRUE)[1]
+  st <- at("- name: Start the screen logic and server tests (they run alongside the steps below)"); bi <- at("- name: Record the build number and commit for Settings and diagnostics")
+  ct <- at("- name: Contract tests with the moved runtime"); bu <- at("- name: Build installers"); wt <- at("- name: Screen logic and server tests (study, pair, run, results)")
+  nd <- at("- uses: actions/setup-node@v7")
+  order <- all(!is.na(c(st, bi, ct, bu, wt, nd))) && bi < nd && nd < st && st < ct && ct < bu && bu < wt && length(grep("actions/setup-node", wl, fixed = TRUE)) == 1L &&
+    grepl("command -v node > /dev/null || { echo \"Node is not on PATH, so the screen script tests could not run\"; exit 1; }", wf, fixed = TRUE)
+  runs <- length(grep("--file=prototype/engine/test_studio.R", wl, fixed = TRUE)) == 1L && grepl("nohup bash -c 'MRGUI_GSMR_XMAT=\"$1\" MRGUI_CONFIG_DIR=\"$2\" OMP_NUM_THREADS=1 \"$RBIN\"", wf, fixed = TRUE)
+  waits <- grepl("until [[ -f \"$RUNNER_TEMP/engine-tests.exit\" ]]; do\n            if ! kill -0 \"$(cat \"$RUNNER_TEMP/engine-tests.pid\")\" 2>/dev/null; then", wf, fixed = TRUE) && grepl("[[ \"$CODE\" == 0 && -n \"$SUMMARY\" ]] || exit 1", wf, fixed = TRUE) &&
+    grepl("[[ \"$SUMMARY\" == \"$LINES passed, 0 failed\" ]]", wf, fixed = TRUE) && grepl("timeout-minutes: 100\n", wf, fixed = TRUE) &&
+    grepl("echo $? > \"$RUNNER_TEMP/engine-tests.exit.tmp\" && mv \"$RUNNER_TEMP/engine-tests.exit.tmp\" \"$RUNNER_TEMP/engine-tests.exit\"' _ \"$XM\" \"$CFG\" < /dev/null > /dev/null 2>&1 &\n", wf, fixed = TRUE) &&
+    grepl("echo $! > \"$RUNNER_TEMP/engine-tests.pid\"", wf, fixed = TRUE) && grepl("the engine tests stopped without a result", wf, fixed = TRUE) &&
+    grepl("CODE=\"$(tr -d '\\r\\n' < \"$RUNNER_TEMP/engine-tests.exit\")\"", wf, fixed = TRUE) && grepl("SUMMARY=\"$(tr -d '\\r' < \"$RUNNER_TEMP/engine-tests.log\" | grep -E", wf, fixed = TRUE) &&
+    grepl("if pgrep -f \"MR Studio.app/.*bin/exec/R\" >/dev/null; then", wf, fixed = TRUE) && !grepl("pgrep -f \"bin/exec/R\"", wf, fixed = TRUE) &&
+    grepl("Where-Object { $_.Path -like \"$($exe.DirectoryName)*\" }", wf, fixed = TRUE) && grepl("export CARGO_BUILD_JOBS=$(( NCPU > 1 ? NCPU - 1 : 1 ))", wf, fixed = TRUE) && grepl("            always_copy: true\n", wf, fixed = TRUE)
+  cache <- grepl("          cache-downloads: true\n", wf, fixed = TRUE) && grepl("- uses: Swatinem/rust-cache@v2\n        with:\n          workspaces: prototype/shell -> target\n", wf, fixed = TRUE) &&
+    grepl("        run: |\n          rm -rf target/release/bundle\n", wf, fixed = TRUE) && !grepl("cache-environment", wf, fixed = TRUE)
+  expect("Round 119 I-176: the engine tests start in the background once the runtime and BUILD_INFO.json are final, run whole beside the contract tests and the installer build, and a later step waits and fails the build on any failure or unfinished run; package downloads and compiled crates are cached, the environment is solved fresh and the bundle folder is emptied before building",
+    order && runs && waits && cache)
+})
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

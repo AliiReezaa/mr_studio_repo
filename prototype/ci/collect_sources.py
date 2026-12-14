@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -28,11 +29,15 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 PLINK_SRC = ("https://codeload.github.com/chrchang/plink-ng/tar.gz/665f8a68ffe9f7870c5b1888b2bed44304325aa7",
              "665f8a68ffe9f7870c5b1888b2bed44304325aa7")   # "1.9.0-rc3 -> 1.9.0", 27 Sep 2026: the build pinned in the workflow
 # GPL and LGPL ask for the source; MPL (data.table) asks for the source of its files too, so those packages are included as well
+# conda-forge packages that repackage an upstream binary: their recipe's source is that binary, so the program's own source is named here
+BINARY_REPACKAGED = {"pandoc": ["https://github.com/jgm/pandoc/archive/refs/tags/{v}.tar.gz", "https://hackage.haskell.org/package/pandoc-{v}/pandoc-{v}.tar.gz"]}
 COPYLEFT = re.compile(r"\b(A|L)?GPL|GNU (Lesser |Library |Affero )?General Public|\bMPL\b|Mozilla Public", re.I)
 
 
@@ -44,51 +49,101 @@ def sha256(path):
     return h.hexdigest()
 
 
-def fetch(url, dest, tries=4):
+def fetch(url, dest, tries=3, deadline=300, quiet=False):
+    """Download url to dest. A missing file (HTTP 4xx) or a bad URL fails at once, so the next mirror is tried without waiting
+    (conda recipes of older R packages list the CRAN link first, which is gone once a newer version is out, then the Archive link);
+    network errors are retried. One file may take at most deadline seconds, so a server that trickles cannot stall the build."""
+    last = None
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "mr-studio-build"})
-            with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-                shutil.copyfileobj(r, f)
+            t0 = time.monotonic()
+            with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+                want, got = r.headers.get("Content-Length"), 0
+                for b in iter(lambda: r.read(1 << 20), b""):
+                    f.write(b)
+                    got += len(b)
+                    if time.monotonic() - t0 > deadline:
+                        raise TimeoutError(f"slower than {deadline} s")
+            if want and want.isdigit() and got != int(want):   # a connection closed early ends the read without an error
+                raise IOError(f"got {got} of {want} bytes")
             return True
-        except Exception as e:   # network errors: try again, then report
+        except urllib.error.HTTPError as e:
             last = e
-            time.sleep(5 * (i + 1))
-    print(f"  download failed: {url} ({last})")
+            if 400 <= e.code < 500 and e.code not in (408, 429):   # 408 and 429 (busy, rate limit) are worth another try
+                break
+        except ValueError as e:
+            last = e
+            break
+        except Exception as e:
+            last = e
+        if i < tries - 1:
+            time.sleep(3 * (i + 1))
+    if not quiet:
+        print(f"  download failed: {url} ({last})")
     return False
 
 
 def recipe_sources(recipe_dir):
-    """The source entries of a rendered conda recipe: list of dicts with urls (alternatives), sha256, md5, git_url, git_rev."""
-    for name in ("meta.yaml", "recipe.yaml", "rendered_recipe.yaml"):
+    """The source entries of a rendered conda recipe: list of dicts with urls (alternatives), sha256, md5, git_url, git_rev.
+    rattler-build packages keep their recipe.yaml as a template (urls with ${{ version }}) and the filled-in one in
+    rendered_recipe.yaml under a top-level "recipe:" key, so that file is read first; conda-build packages keep the rendered meta.yaml."""
+    p = recipe_dir / "rendered_recipe.yaml"
+    if p.exists():
+        rl = p.read_text(encoding="utf-8", errors="replace").splitlines()
+
+        def block(key, indent):
+            k = next((i for i, l in enumerate(rl) if l.rstrip() == " " * indent + key + ":"), None)
+            if k is None:
+                return []
+            out = []
+            for l in rl[k + 1:]:
+                ind = len(l) - len(l.lstrip())
+                if l.strip() and (ind < indent or (ind == indent and not l.lstrip().startswith("- "))):
+                    break
+                out.append(l[indent:])
+            return out
+        # recipe.source (one package per recipe), else the sources the build used (recipes with several outputs keep them here)
+        for body in (block("source", 2), block("finalized_sources", 0), block("finalized_cache_sources", 0)):
+            if any(l.strip() for l in body):
+                entries = _parse_sources("\n".join(["source:"] + ["  " + l for l in body]))
+                if entries:
+                    return entries
+    for name in ("meta.yaml", "recipe.yaml"):
         p = recipe_dir / name
         if p.exists():
-            text = p.read_text(encoding="utf-8", errors="replace")
-            break
-    else:
-        return []
+            return _parse_sources(p.read_text(encoding="utf-8", errors="replace"))
+    return []
+
+
+def _parse_sources(text):
+    """Source entries of the top-level source: block. A new entry starts at each list item at the block's own indent,
+    whatever its first key (conda-build often starts with folder:); deeper "- " lines are mirrors of the url above them."""
     lines = text.splitlines()
     try:
         start = next(i for i, l in enumerate(lines) if re.match(r"^source:\s*$", l))
     except StopIteration:
         return []
+    ind = lambda l: len(l) - len(l.lstrip(" "))
     block = []
     for l in lines[start + 1:]:
-        if l and not l[0].isspace() and not l.startswith("#"):
+        if l.strip() and not l.lstrip().startswith("#") and (ind(l) == 0 and not l.startswith("- ")):
             break
         block.append(l)
+    first = next((l for l in block if l.strip() and not l.lstrip().startswith("#")), "")
+    item_ind = ind(first) if first.lstrip().startswith("- ") else None
+    new = lambda: {"urls": [], "sha256": None, "md5": None, "git_url": None, "git_rev": None}
     entries, cur, key = [], None, None
     for l in block:
         s = l.strip()
         if not s or s.startswith("#"):
             continue
-        m = re.match(r"^-\s+(\w+):\s*(.*)$", s)
-        if m and m.group(1) in ("url", "git_url", "path", "git", "sha256", "md5"):
-            cur = {"urls": [], "sha256": None, "md5": None, "git_url": None, "git_rev": None}
+        if item_ind is not None and ind(l) == item_ind and s.startswith("- "):
+            cur = new()
             entries.append(cur)
-            s = f"{m.group(1)}: {m.group(2)}"
+            s = s[2:].strip()
         if cur is None:
-            cur = {"urls": [], "sha256": None, "md5": None, "git_url": None, "git_rev": None}
+            cur = new()
             entries.append(cur)
         m = re.match(r"^(\w+):\s*(.*)$", s)
         if m:
@@ -145,22 +200,30 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--plink-url", default=PLINK_SRC[0])   # for the tests: a local copy of the plink-ng archive
     a = ap.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)   # progress shows in the build log as it happens
     root = f"MR-Studio-sources-{a.system}"
     index, missing, stored = [], [], {}   # stored: SHA-256 -> place in the archive (one upstream source serves several packages)
     comps = conda_components(a.runtime, a.pkgs)
     print(f"{len(comps)} GPL, LGPL or MPL conda-forge packages in the runtime")
     work = pathlib.Path(tempfile.mkdtemp())
-    tar = None if a.dry_run else tarfile.open(a.out, "w:gz")
+    part = pathlib.Path(str(a.out) + ".part")   # renamed to the final name only when complete, so a killed run leaves no archive to publish
+    tar = None if a.dry_run else tarfile.open(part, "w:gz", compresslevel=1)   # the sources are compressed already
     try:
+        jobs, dups, planned = [], [], set()   # jobs: one per source entry to download; dups: entries whose source an earlier job fetches
         for c in comps:
             tag = f"{c['name']}-{c['version']}"
             srcs = recipe_sources(c["recipe"]) if c["recipe"] else []
+            if c["name"] in BINARY_REPACKAGED:
+                srcs = [{"urls": [u.format(v=c["version"]) for u in BINARY_REPACKAGED[c["name"]]], "sha256": None, "md5": None, "git_url": None, "git_rev": None}]
             if not srcs:
                 missing.append(f"{tag}: no source in its recipe ({'no recipe' if not c['recipe'] else c['recipe']})")
                 continue
             for k, s in enumerate(srcs):
                 if not s["urls"] and not s["git_url"]:
                     missing.append(f"{tag}: a source entry of its recipe has no URL")
+                    continue
+                if any("{{" in u for u in s["urls"] + [s["git_url"] or ""]):
+                    missing.append(f"{tag}: its recipe has an unfilled template in the source URL ({(s['urls'] or [s['git_url']])[0]})")
                     continue
                 if s["git_url"] and not s["urls"]:
                     m = re.match(r"https://github\.com/([^/]+/[^/.]+)", s["git_url"])
@@ -169,34 +232,61 @@ def main():
                         continue
                     s["urls"] = [f"https://codeload.github.com/{m.group(1)}/tar.gz/{s['git_rev']}"]
                 name = re.sub(r"[^A-Za-z0-9._+-]", "_", s["urls"][0].rstrip("/").split("/")[-1]) or f"source{k}"
-                if s["sha256"] and s["sha256"] in stored:
-                    index.append((tag, c["license"], s["urls"][0], s["sha256"], stored[s["sha256"]]))
+                if s["sha256"] and s["sha256"] in planned:
+                    dups.append((tag, c["license"], s["urls"][0], s["sha256"]))
                     continue
+                if s["sha256"]:
+                    planned.add(s["sha256"])
                 if a.dry_run:
                     index.append((tag, c["license"], s["urls"][0], s["sha256"] or "", f"conda/{tag}/{name}"))
                     if s["sha256"]:
                         stored[s["sha256"]] = f"conda/{tag}/{name}"
                     continue
-                dest = work / name
-                ok = False
-                for u in s["urls"]:
+                jobs.append((c, tag, s, k))
+
+        def get(n_job):
+            n, (c, tag, s, k) = n_job
+            dest = work / f"{n}"
+            urls = list(s["urls"]) + [u.replace("://ftp.gnu.org/", "://ftpmirror.gnu.org/") for u in s["urls"] if "://ftp.gnu.org/" in u]   # the GNU mirror network when the main server is slow
+            for u in urls:
+                for attempt in (1, 2):   # a second try when the checksum differs: a server without Content-Length can still cut a download short
+                    if not fetch(u, dest, quiet=u != urls[-1]):
+                        break
+                    got = sha256(dest)
+                    md5 = hashlib.md5(dest.read_bytes()).hexdigest() if s["md5"] else None
+                    if (s["sha256"] and got != s["sha256"]) or (s["md5"] and md5 != s["md5"]):
+                        print(f"  checksum differs for {u} (try {attempt})", flush=True)
+                        continue
+                    return u, got
+            return None, None
+
+        done_recipes = set()
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for n, ((c, tag, s, k), (u, got)) in enumerate(zip(jobs, pool.map(get, enumerate(jobs))), 1):
+                dest = work / f"{n - 1}"
+                if u is None:
+                    missing.append(f"{tag}: source not downloaded or checksum differs ({s['urls'][0]})")
+                    print(f"[{n}/{len(jobs)}] {tag}: MISSING", flush=True)
+                else:
                     name = re.sub(r"[^A-Za-z0-9._+-]", "_", u.rstrip("/").split("/")[-1]) or f"source{k}"
-                    if fetch(u, dest):
-                        got = sha256(dest)
-                        md5 = hashlib.md5(dest.read_bytes()).hexdigest() if s["md5"] else None
-                        if (s["sha256"] and got != s["sha256"]) or (s["md5"] and md5 != s["md5"]):
-                            print(f"  checksum differs for {u}")
-                            continue
-                        ok = True
+                    if not s["sha256"] and got in stored:
+                        index.append((tag, c["license"], u, got, stored[got]))
+                    else:
                         tar.add(dest, arcname=f"{root}/conda/{tag}/{name}")
                         index.append((tag, c["license"], u, got, f"conda/{tag}/{name}"))
                         stored[got] = f"conda/{tag}/{name}"
-                        break
+                    print(f"[{n}/{len(jobs)}] {tag}", flush=True)
                 dest.unlink(missing_ok=True)
-                if not ok:
-                    missing.append(f"{tag}: source not downloaded or checksum differs ({s['urls'][0]})")
-            if tar and c["recipe"]:
-                add_tree(tar, c["recipe"], f"{root}/conda/{tag}/recipe")
+                if c["recipe"] and tag not in done_recipes:
+                    done_recipes.add(tag)
+                    add_tree(tar, c["recipe"], f"{root}/conda/{tag}/recipe")
+        for tag, lic, u, h in dups:   # after the downloads, so they point to where the file was stored
+            index.append((tag, lic, u, h, stored.get(h, "not stored (its first download failed, listed above)")))
+        if tar:
+            for c in comps:
+                tag = f"{c['name']}-{c['version']}"
+                if c["recipe"] and tag not in done_recipes:
+                    add_tree(tar, c["recipe"], f"{root}/conda/{tag}/recipe")
         if a.pinned and a.pinned.exists():
             for d in sorted(p for p in a.pinned.iterdir() if p.is_dir()):
                 rev = subprocess.run(["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or "unknown"
@@ -235,7 +325,8 @@ def main():
                   "downloaded/: source files the build downloads and checks by SHA-256. plink/: PLINK 1.9 source of the bundled build.\n"
                   "INDEX.tsv lists every component with its licence and origin.\n")
         if tar:
-            for name, body in (("INDEX.tsv", "\n".join(lines) + "\n"), ("README.txt", readme)):
+            extra_files = [("MISSING.txt", "Sources that could not be collected for this build:\n" + "\n".join(missing) + "\n")] if missing else []
+            for name, body in [("INDEX.tsv", "\n".join(lines) + "\n"), ("README.txt", readme)] + extra_files:
                 b = body.encode("utf-8")
                 ti = tarfile.TarInfo(f"{root}/{name}")
                 ti.size, ti.mtime = len(b), int(time.time())
@@ -246,13 +337,16 @@ def main():
         if tar:
             tar.close()
         shutil.rmtree(work, ignore_errors=True)
-    if missing:
-        print("Sources missing:\n  " + "\n  ".join(missing))
-        sys.exit(1)
     if not a.dry_run:
+        os.replace(part, a.out)
         h = sha256(a.out)
         pathlib.Path(str(a.out) + ".sha256").write_text(f"{h}  {a.out.name}\n", encoding="utf-8")
         print(f"{a.out.name}: {a.out.stat().st_size // (1 << 20)} MB, SHA-256 {h}")
+    if missing:   # the archive is still written, with MISSING.txt; the build is marked failed at its end (see the workflow)
+        print("Sources missing:\n  " + "\n  ".join(missing))
+        for m in missing:
+            print(f"::warning::source missing: {m}")
+        sys.exit(1)
 
 
 def _renamed(m, name):
