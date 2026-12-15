@@ -49,8 +49,7 @@ settings_dir <- function() {
   if (nzchar(d)) d else tools::R_user_dir("MRStudio", "config")
 }
 SETTINGS_DEFAULT <- list(ogw_remember = FALSE, ogw_entered = "", theme = "paper", setup_done = FALSE, offline = FALSE, update = TRUE, awake = TRUE, notify = TRUE,
-                         studies_root = "", lang = "en")
-SETTINGS_LANGS <- c("en", "fa", "zh")   # Round 119 (I-144): the interface language; reports, figures and the guide stay in English
+                         studies_root = "")   # Round 119 (I-217): no interface language setting; an old saved "lang" is ignored, so the app opens in English
 SETTINGS_THEMES <- c("aurora", "paper", "graphite", "ocean", "rose", "lilac", "sage", "peach")   # Sage and Peach added 2026-11-05
 settings_read <- function() {
   f <- file.path(settings_dir(), "settings.json")
@@ -60,14 +59,12 @@ settings_read <- function() {
     for (k in names(s)) if (!is.null(u[[k]]) && length(u[[k]]) == 1L && identical(class(u[[k]]), class(s[[k]]))) s[[k]] <- u[[k]]
   }
   if (!s$theme %in% SETTINGS_THEMES) s$theme <- "paper"
-  if (!s$lang %in% SETTINGS_LANGS) s$lang <- "en"
   s
 }
 settings_set <- function(key, value) {
   if (!key %in% names(SETTINGS_DEFAULT)) stop("Unknown setting: ", key)
   if (!identical(class(value), class(SETTINGS_DEFAULT[[key]]))) stop("Wrong type for setting ", key)
   if (identical(key, "theme") && !value %in% SETTINGS_THEMES) stop("Unknown theme.")
-  if (identical(key, "lang") && !value %in% SETTINGS_LANGS) stop("Unknown language.")
   if (identical(key, "studies_root") && nzchar(value)) {
     prob <- study_path_problem(value); if (!is.null(prob)) stop("SYS_STUDY_FOLDER_REFUSED: ", prob, ". Choose a folder on this computer that is not synchronised.")
     check_path_length(value)
@@ -385,7 +382,7 @@ unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u
   if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
 library_catalogue <- function(root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list())
-  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = if (!is.null(r$facts$n) && nzchar(as.character(r$facts$n))) format(as.numeric(r$facts$n), big.mark = ",") else "unknown", anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
+  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, conv = r$scale_conversion$date %||% "", gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = { nv <- suppressWarnings(as.numeric(r$facts$n %||% NA)); if (length(nv) == 1L && is.finite(nv)) format(nv, big.mark = ",") else "unknown" }, anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
   list(exposures = lapply(Filter(function(r) isTRUE(r$usable_as_exposure), recs), mk, role = "exposure"),
        outcomes = lapply(Filter(function(r) isTRUE(r$usable_as_outcome), recs), mk, role = "outcome"))
 }
@@ -455,6 +452,14 @@ lib_pthr <- function(recipe, pthr = NULL) {
   if (identical(recipe$source$type, "opengwas")) return(num(recipe$source$params$pval) %||% 1)
   1
 }
+#' Round 119 (I-231): the words for the instrument threshold of a pair, for the narration. With no threshold from the screen each
+#' exposure dataset's own is used (lib_pthr), so that one is named, never "P NULL"; a dataset without a threshold keeps its saved variants.
+pthr_words <- function(pt, ex_ids, root = studies_root()) {
+  v <- if (!is.null(pt)) pt else unique(unlist(lapply(as.character(unlist(ex_ids)), function(id) if (startsWith(id, "lib:")) tryCatch(lib_pthr(.lib_recipe0(sub("^lib:", "", id), root)), error = function(e) NULL) else NULL)))
+  v <- v[is.finite(v)]
+  if (!length(v)) return("keeping the instruments the exposure dataset provides")
+  if (length(v) > 1L) return("keeping the variants below each exposure dataset's own P threshold")
+  if (v >= 1) "keeping the variants saved in the exposure dataset (no P threshold)" else paste("keeping the variants below P", format(v)) }
 #' The threshold the screen sent: NULL when it sent none, so lib_pthr() uses the dataset's own.
 .ui_pthr <- function(x) { v <- suppressWarnings(as.numeric(unlist(x))); if (length(v) == 1L && is.finite(v) && v > 0) v else NULL }
 #' Round 109: action, the harmonisation action 1, 2 or 3 chosen by the analyst (NULL: 1 for forward-strand files, else 2).
@@ -535,7 +540,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
     if ("eaf" %in% names(D) && any(is.finite(D$eaf))) D2$eaf <- D$eaf
     if ("p" %in% names(D)) D2$pval <- D$p
     if ("n" %in% names(D)) D2$samplesize <- D$n
-    suppressMessages(TwoSampleMR::format_data(D2, type = type, snp_col = "SNP", beta_col = "beta", se_col = "se", effect_allele_col = "effect_allele", other_allele_col = "other_allele",
+    .no_eaf_warning(TwoSampleMR::format_data(D2, type = type, snp_col = "SNP", beta_col = "beta", se_col = "se", effect_allele_col = "effect_allele", other_allele_col = "other_allele",
       eaf_col = "eaf", pval_col = "pval", samplesize_col = "samplesize"))   # always a name: format_data skips a column that is absent, but fails on NULL (Round 26)
   }
   # Round 26: palindromic variants are kept (action 1) only when the analyst declared, for both files, that alleles are on the forward strand.
@@ -872,8 +877,17 @@ guide_blocks <- function(txt) {
   seg <- vapply(seq_along(seg), function(i) if (i <= 2L && grepl("^[A-Za-z]:$", seg[i])) seg[i] else utils::URLencode(seg[i], reserved = TRUE), "")
   paste0("file://", if (!startsWith(p, "/")) "/" else "", paste(seg, collapse = "/"))
 }
+#' Round 119 (I-219): the offline guide is generated, so it lives with the app's data (macOS: ~/Library/Application Support, Windows: the
+#' local app data folder), not with the settings (macOS: ~/Library/Preferences). It follows MRGUI_CONFIG_DIR when that is set (tests,
+#' support), so a test never writes into the real folders.
+guide_dir <- function() {
+  d <- Sys.getenv("MRGUI_CONFIG_DIR", "")
+  if (nzchar(d)) file.path(d, "guide") else file.path(tools::R_user_dir("MRStudio", "data"), "guide")
+}
 #' Build (or reuse) the offline guide. Returns the HTML and PDF paths and the folder; the PDF entry is NA when it could not be written.
-guide_offline <- function(md, out_dir = file.path(settings_dir(), "guide")) {
+guide_offline <- function(md, out_dir = guide_dir()) {
+  old <- file.path(tools::R_user_dir("MRStudio", "config"), "guide")   # Round 119 (I-219): the copy earlier versions kept with the settings
+  if (!nzchar(Sys.getenv("MRGUI_CONFIG_DIR", "")) && dir.exists(old) && !identical(normalizePath(old, mustWork = FALSE), normalizePath(out_dir, mustWork = FALSE))) unlink(old, recursive = TRUE)
   txt <- readLines(md, encoding = "UTF-8", warn = FALSE); key <- digest::digest(paste(txt, collapse = "\n"), algo = "md5", serialize = FALSE)
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   html <- file.path(out_dir, "user_guide.html"); pdf <- file.path(out_dir, "user_guide.pdf"); stamp <- file.path(out_dir, "source.md5")
@@ -959,8 +973,9 @@ pick_folder <- function(start = "") {
     return(if (is.na(p)) "" else normalizePath(p, winslash = "/", mustWork = FALSE)) }
   if (identical(Sys.info()[["sysname"]], "Darwin")) {
     loc <- if (nzchar(start) && dir.exists(start)) sprintf(" default location (POSIX file \"%s\")", gsub("[\"\\\\]", "", start)) else ""
-    out <- suppressWarnings(system2("/usr/bin/osascript", c("-e", shQuote("activate"), "-e", shQuote(sprintf("POSIX path of (choose folder with prompt \"%s\"%s)", prompt, loc))), stdout = TRUE, stderr = TRUE))
+    out <- suppressWarnings(system2("/usr/bin/osascript", c("-e", shQuote("activate"), "-e", shQuote(sprintf("POSIX path of (choose folder with prompt \"%s\"%s)", prompt, loc))), stdout = TRUE, stderr = TRUE, timeout = 600))
     st <- attr(out, "status") %||% 0L
+    if (identical(as.integer(st), 124L)) stop("The folder picker had no answer for 10 minutes (it may be behind other windows); type the path instead.", call. = FALSE)   # Round 119 (I-239): the engine waited for it with no limit
     if (st != 0L) { if (any(grepl("-128", out))) return(""); stop("The folder picker could not be opened: ", paste(out, collapse = " ")) }
     return(sub("/$", "", out[length(out)])) }
   stop("This system has no folder picker; type the path instead.")
@@ -977,9 +992,16 @@ open_in_file_manager <- function(path, root = studies_root()) {
   r <- normalizePath(root, winslash = "/", mustWork = FALSE)
   if (!startsWith(p, paste0(r, "/")) && !identical(p, r)) stop("Only study folders can be opened from here.")
   if (.Platform$OS.type == "windows") utils::shell.exec(normalizePath(p))
-  else .with_user_env(system2(if (Sys.info()[["sysname"]] == "Darwin") "open" else "xdg-open", shQuote(p), wait = FALSE))
+  else .open_or_stop(if (Sys.info()[["sysname"]] == "Darwin") "open" else "xdg-open", shQuote(p), "The folder")
   invisible(TRUE)
 }
+#' Round 119 (I-239): open a file or folder with the system's opener and say so when it fails (it was started without waiting and its
+#' result ignored, so a missing xdg-open or a refused open did nothing, silently). open and xdg-open return at once.
+.open_or_stop <- function(cmd, args, what) {
+  r <- tryCatch(suppressWarnings(.with_user_env(system2(cmd, args, stdout = FALSE, stderr = FALSE, timeout = 20))), error = function(e) e)
+  if (inherits(r, "error") || !identical(as.integer(r), 0L))
+    stop(sprintf("%s could not be opened (%s). Open it yourself from the file manager.", what, if (inherits(r, "error")) conditionMessage(r) else paste(cmd, "ended with status", r)), call. = FALSE)
+  invisible(TRUE) }
 
 #' Open a script in the computer's plain text editor (TextEdit, Notepad). Used when RStudio is not installed. The script is not
 #' handed to whatever program is registered for .R files, because on many computers that is R itself, which cannot edit it well.
@@ -989,9 +1011,9 @@ open_in_text_editor <- function(path, root = studies_root()) {
   if (!startsWith(p, paste0(r, "/"))) stop("Only scripts inside the studies folder can be opened from here.")
   sys <- Sys.info()[["sysname"]]
   .with_user_env(
-    if (sys == "Darwin") system2("open", c("-t", shQuote(p)), wait = FALSE)
+    if (sys == "Darwin") .open_or_stop("open", c("-t", shQuote(p)), "The script")
     else if (.Platform$OS.type == "windows") system2("notepad.exe", shQuote(normalizePath(p, winslash = "\\")), wait = FALSE)
-    else system2("xdg-open", shQuote(p), wait = FALSE))
+    else .open_or_stop("xdg-open", shQuote(p), "The script"))
   invisible(p)
 }
 
@@ -1174,11 +1196,13 @@ studies_overview <- function(root = studies_root(), hidden = FALSE) {
     dir <- file.path(root, n)
     pf <- list.dirs(file.path(dir, "03_pairs"), recursive = FALSE, full.names = FALSE); pf <- pf[grepl("^P[0-9]+_", pf)]
     has_res <- any(vapply(pf, function(p) length(Sys.glob(file.path(dir, "03_pairs", p, "04_tables", "*_estimates.csv"))) > 0, logical(1)))
+    # Round 119 (I-245): sensitivity sets have pair folders too; the card counted them as pairs ("4 pairs" for 1 pair and 3 sets)
+    fx <- study_facts(dir); sf <- intersect(pf, unlist(fx$sens)); pf <- setdiff(pf, sf)
     nmeth <- study_method_count(dir, pf)
     mt <- file.mtime(file.path(dir, ".engine", "project.sqlite"))
     # Round 83: RUNNING while an analysis of the study runs in the background
-    list(name = n, status = if (exists("bg_running", mode = "function") && length(bg_running(file.path(root, n)))) "RUNNING" else if (has_res) "COMPLETE" else "DRAFT", pairs = length(pf), methods = nmeth, when = age_label(mt), mtime = as.numeric(mt),
-         created = study_created(dir), facts = study_facts(dir), project = if (grepl("/", n, fixed = TRUE)) sub("/.*$", "", n) else "", title = basename(n))   # Round 115: date made, kind, exposures and outcomes for the cards and filters
+    list(name = n, status = if (exists("bg_running", mode = "function") && length(bg_running(file.path(root, n)))) "RUNNING" else if (has_res) "COMPLETE" else "DRAFT", pairs = length(pf), planned = as.integer(fx$planned %||% 0L), sens = length(sf), methods = nmeth, when = age_label(mt), mtime = as.numeric(mt),
+         created = study_created(dir), facts = fx, project = if (grepl("/", n, fixed = TRUE)) sub("/.*$", "", n) else "", title = basename(n))   # Round 115: date made, kind, exposures and outcomes for the cards and filters
   })
   out[order(-vapply(out, function(x) x$mtime, 0))]
 }
@@ -1259,8 +1283,9 @@ study_facts <- function(dir) {
     nm <- function(p, k1, k2) { v <- unlist(p[[k2]]); if (!length(v)) v <- unlist(p[[k1]]); as.character(v) }
     ex <- unique(unlist(lapply(des, function(p) if (isTRUE(p$rev)) nm(p, "outName", "outNames") else nm(p, "exName", "exNames"))))
     out <- unique(unlist(lapply(des, function(p) if (isTRUE(p$rev)) nm(p, "exName", "exNames") else nm(p, "outName", "outNames"))))
-    list(kind = as.character(plan$kind %||% "basic"), exposures = as.list(ex), outcomes = as.list(out), ids = as.list(unique(as.character(unlist(lapply(des, function(p) c(p$ex, p$out)))))))
-  }, error = function(e) list(kind = "basic", exposures = list(), outcomes = list(), ids = list()))
+    list(kind = as.character(plan$kind %||% "basic"), planned = length(des), exposures = as.list(ex), outcomes = as.list(out), ids = as.list(unique(as.character(unlist(lapply(des, function(p) c(p$ex, p$out)))))),
+         sens = as.list(unique(as.character(unlist(lapply(ui_state_get(con, "sens") %||% list(), function(s) s$folder))))))   # Round 119 (I-245)
+  }, error = function(e) list(kind = "basic", exposures = list(), outcomes = list(), ids = list(), sens = list()))
   assign(dir, list(sig = sig, facts = facts), envir = .FACTS_CACHE)
   facts
 }
@@ -1273,7 +1298,7 @@ remove_preview <- function(kind, names, root = studies_root()) {
     f <- list.files(p, recursive = TRUE, all.files = TRUE, full.names = TRUE, no.. = TRUE)
     x <- list(name = n, path = p, bytes = sum(as.numeric(file.size(f)), na.rm = TRUE), files = length(f))
     if (identical(kind, "studies")) {
-      x$pairs <- length(studio_pair_folders(p)); x$packages <- length(list.dirs(file.path(p, "05_publication"), recursive = FALSE))
+      x$pairs <- length(setdiff(studio_pair_folders(p), unlist(study_facts(p)$sens))); x$packages <- length(list.dirs(file.path(p, "05_publication"), recursive = FALSE))
       x$running <- exists("bg_running", mode = "function") && length(bg_running(p)) > 0
     } else {
       id <- paste0("lib:", n)
@@ -1348,6 +1373,18 @@ move_to_trash <- function(path) {
 .pay_sig <- function(pd) { f <- list.files(file.path(pd, c("01_data", "02_scripts", "03_console", "04_tables", "07_replay_check")), full.names = TRUE, recursive = TRUE)
   if (!length(f)) return("")
   i <- file.info(f, extra_cols = FALSE); paste(f, i$size, format(as.numeric(i$mtime), digits = 17), sep = "\t", collapse = "\n") }
+#' Round 119 (I-291, option 3): the scale each Data library dataset of a pair had when the pair ran ("" as reported, else the date of its
+#' conversion to log odds ratios), kept with the pair; Results compare it with the library, so results from values since converted
+#' (or whose conversion was undone) are marked until the pair runs again. Pairs saved before have no record: they ran on the values as reported.
+pair_scale_record <- function(study, folder, ids, root = studies_root()) {
+  ids <- unique(as.character(unlist(ids))); ids <- ids[startsWith(ids, "lib:")]
+  v <- lapply(stats::setNames(ids, ids), function(i) tryCatch(library_recipe(sub("^lib:", "", i), root)$scale_conversion$date %||% "", error = function(e) ""))
+  rel <- file.path("03_pairs", folder, "01_data", "dataset_scale.json")
+  atomic_write_text(file.path(study, rel), jsonlite::toJSON(if (length(v)) v else structure(list(), names = character()), auto_unbox = TRUE))
+  tryCatch(manifest_register(study, rel, role = "dataset_scale"), error = function(e) NULL)
+  invisible(v)
+}
+pair_scale_read <- function(study, folder) { f <- file.path(study, "03_pairs", folder, "01_data", "dataset_scale.json"); if (!file.exists(f)) return(NULL); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL) }
 pair_payload <- function(study, pair_folder) {
   pd <- file.path(study, "03_pairs", pair_folder); sig <- .pay_sig(pd); hit <- .PAY_CACHE[[pd]]
   if (!is.null(hit) && identical(hit$sig, sig)) return(hit$pay)
@@ -1452,6 +1489,7 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   out$failed <- .pair_failed(study, pair_folder)   # Round 112
   out$data_check <- tryCatch(pair_data_check(pd, est), error = function(e) NULL)   # Round 118 (I-93)
   out$methods_run <- union(names(est), names(dg)); out$earlier <- tryCatch(pair_earlier_methods(study, pair_folder, out$methods_run), error = function(e) NULL)   # Round 118 (I-76)
+  out$ds_scale <- pair_scale_read(study, pair_folder)   # Round 119 (I-291, option 3)
   out$timing <- tryCatch(.pair_timing(file.path(study, "03_pairs", pair_folder)), error = function(e) NULL)   # Round 113: for the run time estimate
   if (exists("feasibility_results")) out$advice <- feasibility_results(out)   # rules that need results (R25 to R27)
   out
@@ -1466,8 +1504,15 @@ folder_size_bytes <- function(path) {
 # Round 119 (full speed check): fast = TRUE (the start of the app) tells whether a package is installed and its version from its
 # files, without loading it (loading the six genome-wide packages and TwoSampleMR took 2.3 s before the first screen); the
 # Diagnostics button in Settings keeps the full check, which loads each package.
-run_diagnostics <- function(root = studies_root(), net = FALSE, fast = FALSE) {
-  has <- function(p) if (isTRUE(fast)) nzchar(system.file(package = p)) else requireNamespace(p, quietly = TRUE)
+# Round 119 (I-197): TwoSampleMR::format_data warns that eaf is missing; allele frequencies are not used by these methods, so only that
+# warning is muffled (with its messages); any other warning still shows.
+.no_eaf_warning <- function(expr) withCallingHandlers(suppressMessages(expr), warning = function(w) {
+  m <- conditionMessage(w)
+  if (grepl("helpful for harmonisation", m, fixed = TRUE) && identical(trimws(sub("^.*helpful for harmonisation", "", m)), "eaf")) invokeRestart("muffleWarning")
+})
+run_diagnostics <- function(root = studies_root(), net = FALSE, fast = FALSE, deep = FALSE) {   # Round 119 (I-272): deep = Settings, proves each part works
+  # Round 119 (I-190): loading a namespace can print upstream warnings (GenomicSEM: 23 "replacing previous import"); they are not a fault here
+  has <- function(p) if (isTRUE(fast)) nzchar(system.file(package = p)) else suppressWarnings(requireNamespace(p, quietly = TRUE))
   chk <- function(name, expr) { r <- tryCatch(expr, error = function(e) list(ok = FALSE, detail = conditionMessage(e))); c(list(name = name), r) }
   Filter(Negate(is.null), list(
     chk("MR Studio", list(ok = TRUE, detail = paste("version", mrs_version_text()))),   # Round 101: with the build number
@@ -1476,11 +1521,26 @@ run_diagnostics <- function(root = studies_root(), net = FALSE, fast = FALSE) {
     chk("R engine", list(ok = TRUE, detail = R.version.string)),
     chk("TwoSampleMR package", list(ok = has("TwoSampleMR"), detail = if (has("TwoSampleMR")) paste("version", as.character(utils::packageVersion("TwoSampleMR"))) else "not installed")),
     chk("Script runner (Rscript)", { r <- default_rscript(); list(ok = file.exists(r), detail = if (file.exists(r)) "found" else paste("missing:", r)) }),
+    if (isTRUE(deep)) chk("Background tasks start", diag_job_check()),
+    if (isTRUE(deep)) chk("Figure fonts", diag_font_check()),
     chk("Studies folder is writable", { dir.create(root, recursive = TRUE, showWarnings = FALSE); f <- tempfile(".mrstudio-check-", root); ok <- tryCatch({ writeLines("x", f); TRUE }, error = function(e) FALSE, warning = function(w) FALSE); unlink(f); list(ok = ok, detail = root) }),
     chk("Studies folder is not synchronised", { p <- study_path_problem(root); list(ok = is.null(p), detail = if (is.null(p)) "local folder" else p) }),
     chk("PLINK (clumping on this computer)", { v <- if (exists("plink_version")) plink_version() else NA_character_; list(ok = !is.na(v), detail = if (is.na(v)) "not found in this installation" else v) }),
     if (isTRUE(net)) chk("Internet access to OpenGWAS", ogw_ping())
   ))
+}
+
+#' Run diagnostics (I-272): draw a one-line PDF with the device and family the figures use, and fail on any font message.
+diag_font_check <- function() {
+  f <- tempfile(fileext = ".pdf"); on.exit(unlink(f)); msgs <- character(); cairo <- isTRUE(unname(capabilities("cairo")))
+  withCallingHandlers({
+    if (cairo) grDevices::cairo_pdf(f, width = 3, height = 1, family = "sans") else grDevices::pdf(f, width = 3, height = 1, useDingbats = FALSE)
+    dv <- grDevices::dev.cur(); tryCatch({ graphics::par(mar = c(0, 0, 0, 0)); graphics::plot.new(); graphics::text(0.5, 0.5, "MR Studio 0.1 \u03b2 \u00b2") }, finally = grDevices::dev.off(dv))
+  }, warning = function(w) { msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning") }, message = function(m) { msgs <<- c(msgs, conditionMessage(m)); invokeRestart("muffleMessage") })
+  fm <- grep("font|Fontconfig|glyph|metric", msgs, value = TRUE, ignore.case = TRUE)
+  ok <- file.exists(f) && file.size(f) > 500 && !length(fm)
+  list(ok = ok, detail = if (ok) paste0("a test PDF was drawn", if (cairo) " with Cairo" else " (without Cairo: SVG and PNG figures are not available)") else
+    paste("the test PDF", if (!file.exists(f) || file.size(f) <= 500) "was not written" else "was drawn with font problems", if (length(fm)) paste0(": ", paste(unique(fm), collapse = " | ")) else ""))
 }
 
 # ---- Open in RStudio (FR-86) and Compare with default (FR-66) ------------------------------------------------------------
@@ -1509,9 +1569,10 @@ open_in_rstudio <- function(study, pair_folder, root = studies_root()) {
   v <- verify_script_path(study, pair_folder, root)
   rs <- rstudio_path()
   if (is.na(rs)) return(list(opened = FALSE, script = v$script, pair = v$pair))
-  .with_user_env(if (Sys.info()[["sysname"]] == "Darwin") system2("open", c("-a", shQuote(rs), shQuote(v$script)), wait = FALSE)
-                 else system2(rs, shQuote(v$script), wait = FALSE))
-  list(opened = TRUE, script = v$script, pair = v$pair)
+  # Round 119 (I-239): on macOS "open -a" waits only until RStudio is asked to open the file, so its result tells whether that worked
+  ok <- if (Sys.info()[["sysname"]] == "Darwin") !inherits(tryCatch(.open_or_stop("open", c("-a", shQuote(rs), shQuote(v$script)), "RStudio"), error = function(e) e), "error")
+        else { r <- tryCatch(.with_user_env(system2(rs, shQuote(v$script), wait = FALSE)), error = function(e) e); !inherits(r, "error") && !identical(as.integer(r), 127L) }
+  list(opened = ok, script = v$script, pair = v$pair)
 }
 
 #' The interval a result would have had at the default level (95%), recomputed from the saved estimate and standard error with the
@@ -1876,10 +1937,12 @@ studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "e
 dataset_validate_cached <- function(name, root = studies_root()) {
   dir <- file.path(library_dir(root), basename(name)); fs <- c(lib_table_path(dir, "standardised"), file.path(dir, "standardised.csv"), file.path(dir, "recipe.json"))
   fs <- fs[file.exists(fs)]; sig <- paste(vapply(fs, function(f) paste(file.size(f), format(file.mtime(f), "%Y%m%d%H%M%OS3")), ""), collapse = ";")
-  sig <- paste0("rules-3;", sig)   # Round 117 (I-47, I-48): results saved under the earlier P value and sex rules are checked again
+  sig <- paste0("rules-5;", sig)   # Round 117 (I-47, I-48): results saved under the earlier P value and sex rules are checked again
   cf <- file.path(dir, "validation.json"); c0 <- if (file.exists(cf)) tryCatch(jsonlite::fromJSON(cf), error = function(e) NULL) else NULL
   if (!is.null(c0) && identical(c0$sig, sig)) { r <- as.data.frame(c0$rows, stringsAsFactors = FALSE); if (!nrow(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE); return(r) }
   ds <- library_dataset(name, root); f <- ds$recipe$facts %||% list(); f$unit <- ds$recipe$source$unit %||% f$unit
+  f$ncase <- f$ncase %||% ds$recipe$source$ncase; f$ncontrol <- f$ncontrol %||% ds$recipe$source$ncontrol   # Round 119 (I-291): OpenGWAS case counts sit in the source
+  f$scale_conv <- ds$recipe$scale_conversion   # Round 119 (I-291, option 3): a converted dataset says so
   r <- dataset_validate(ds$data, f); rm(ds)
   tryCatch(atomic_write_text(cf, jsonlite::toJSON(list(sig = sig, checked_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), rows = r), auto_unbox = TRUE, dataframe = "rows")), error = function(e) NULL)
   r
@@ -1913,6 +1976,7 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
     if (any(sx == "female") && any(sx == "male")) add("BLOCK", "G29", "Sex of the samples", sprintf("%s mixes a female-only and a male-only GWAS.", lab), "Use GWAS of the same sex, or sex-combined ones.", dataset = lab)
     else if (any(sx %in% c("female", "male")) && any(sx == "both")) add("REVIEW", "G29", "Sex of the samples", "A sex-specific GWAS combined with a sex-combined one.", "Effects may differ by sex; say so in the limitations.", dataset = lab)
     an <- unique(stats::na.omit(vapply(c(ex, out), function(i) toupper(rec[[i]]$facts$ancestry %||% NA_character_), "")))
+    an <- an[!vapply(an, .is_placeholder, TRUE)]   # Round 119 (I-238): an unstated ancestry is not a second ancestry
     if (length(an) > 1) add("REVIEW", "G28", "Ancestry", sprintf("GWAS of different ancestries (%s).", paste(an, collapse = ", ")), "Two-sample MR assumes one population; report it as a limitation.", dataset = lab)
     if (is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", "The sample overlap question is not answered.", "Answer the sample overlap question on the Check screen.", dataset = lab)
     if (length(ex) > 1) {
@@ -1930,7 +1994,21 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
   r <- r[!duplicated(r[, c("level", "code", "found", "dataset")]), , drop = FALSE]; r <- r[order(match(r$level, c("BLOCK", "REVIEW", "INFO"))), , drop = FALSE]; rownames(r) <- NULL
   if (!is.null(h$dir)) tryCatch({ rel <- "02_datasets/validation_summary.csv"; dir.create(file.path(h$dir, "02_datasets"), showWarnings = FALSE, recursive = TRUE)
     utils::write.csv(r, file.path(h$dir, rel), row.names = FALSE); manifest_register(h$dir, rel, role = "validation_summary") }, error = function(e) NULL)
+  attr(r, "scale") <- scale_offers(lib, rec, rows, nm)
   r
+}
+#' Round 119 (I-291, option 3): the datasets of the study whose effects are on the 0/1 scale (with whether they can be converted, and why
+#' not) or that are converted, for the Convert and Undo buttons of the Check step.
+scale_offers <- function(lib, rec, rows, nm) {
+  b10 <- unlist(lapply(rows, function(v) if (is.data.frame(v) && nrow(v)) v$dataset[v$code == "B10" & v$level == "REVIEW" & v$what == "Effects on the 0/1 scale"]))
+  out <- list()
+  for (i in lib) { rc <- rec[[i]]; if (is.null(rc)) next
+    if (!is.null(rc$scale_conversion)) out[[length(out) + 1L]] <- list(id = i, name = nm(i), state = "converted", date = rc$scale_conversion$date %||% "", k = rc$scale_conversion$k)
+    else if (nm(i) %in% b10) { kk <- scale_counts(rc)
+      out[[length(out) + 1L]] <- list(id = i, name = nm(i), state = "flagged", can = !is.null(kk), k = if (is.null(kk)) NULL else kk$k,
+        ncase = kk$ncase, ncontrol = kk$ncontrol, src = kk$src %||% "", pmid = kk$pmid %||% "",   # Round 119 (I-291 tick)
+        why = if (is.null(kk)) "The numbers of cases and controls are not recorded, so k (the share of cases) is unknown." else "") } }
+  out
 }
 
 #' Round 118 (I-76): the methods of the run before the current one of a pair (archive/run_<time>/<pair>/04_tables), and those of them the
@@ -2011,14 +2089,21 @@ fst_hudson <- function(p1, p2, n1 = Inf, n2 = Inf) { ok <- is.finite(p1) & is.fi
   p1 <- p1[ok]; p2 <- p2[ok]; n1 <- rep_len(n1, length(ok))[ok]; n2 <- rep_len(n2, length(ok))[ok]
   num <- (p1 - p2)^2 - ifelse(is.finite(n1) & n1 > 1, p1 * (1 - p1) / (n1 - 1), 0) - ifelse(is.finite(n2) & n2 > 1, p2 * (1 - p2) / (n2 - 1), 0); den <- p1 * (1 - p2) + p2 * (1 - p1)
   max(0, sum(num) / sum(den)) }
+#' Round 119 (I-238): placeholder text for a missing value ("NA", "Not reported", "unknown", "-", "?"), never a real value to compare or show.
+.is_placeholder <- function(v) { v <- tolower(trimws(as.character(unlist(v))[1])); !length(v) || is.na(v) || v %in% c("", "na", "n/a", "nan", "null", "none", "not stated", "not reported", "unknown", "-", "?") }
 .cohort_of <- function(d) { id <- d$id %||% ""; c <- tolower(paste(d$consortium %||% "", d$author %||% ""))
-  if (grepl("^ukb-|^ubm-", id) || grepl("uk biobank", c)) "UK Biobank" else if (grepl("^finn-", id) || grepl("finngen", c)) "FinnGen" else if (grepl("^bbj-", id) || grepl("biobank japan", c)) "BioBank Japan" else if (nzchar(trimws(d$consortium %||% ""))) trimws(d$consortium) else NA_character_ }
-.anc_of <- function(d) { a <- toupper(paste(d$ancestry %||% "", d$population %||% "")); for (k in c(EUR = "EUROPEAN|EUR", EAS = "EAST ASIAN|EAS|JAPAN|CHINESE", AFR = "AFRICAN|AFR", SAS = "SOUTH ASIAN|SAS", AMR = "HISPANIC|LATIN|AMR")) if (grepl(k, a)) return(names(which(c(EUR = "EUROPEAN|EUR", EAS = "EAST ASIAN|EAS|JAPAN|CHINESE", AFR = "AFRICAN|AFR", SAS = "SOUTH ASIAN|SAS", AMR = "HISPANIC|LATIN|AMR") == k))); NA_character_ }
+  if (grepl("^ukb-|^ubm-", id) || grepl("uk biobank", c)) "UK Biobank" else if (grepl("^finn-", id) || grepl("finngen", c)) "FinnGen" else if (grepl("^bbj-", id) || grepl("biobank japan", c)) "BioBank Japan" else if (!.is_placeholder(d$consortium %||% "")) trimws(d$consortium) else NA_character_ }
+.anc_of <- function(d) { a <- toupper(paste(d$ancestry %||% "", d$population %||% ""))
+  # Round 119 (I-238): whole words, so "Middle Eastern" is not read as EAS
+  pats <- c(EUR = "EUROPEAN|\\bEUR\\b", EAS = "EAST ASIAN|\\bEAS\\b|JAPAN|CHINESE", AFR = "AFRICAN|\\bAFR\\b", SAS = "SOUTH ASIAN|\\bSAS\\b", AMR = "HISPANIC|LATIN|\\bAMR\\b")
+  for (k in names(pats)) if (grepl(pats[[k]], a)) return(k)
+  NA_character_ }
 pop_match <- function(dx, dy, kept = NULL) {
   cx <- .cohort_of(dx); cy <- .cohort_of(dy); ax <- .anc_of(dx); ay <- .anc_of(dy)
   grade <- if (!is.na(cx) && identical(cx, cy)) "same" else if (!is.na(ax) && !is.na(ay) && ax != ay) "continent" else if (!is.na(ax) && identical(ax, ay)) "population" else "unknown"
   fst <- if (!is.null(kept) && all(c("eaf_x", "eaf_y") %in% names(kept))) fst_hudson(kept$eaf_x, kept$eaf_y, if ("n_x" %in% names(kept)) 2 * kept$n_x else Inf, if ("n_y" %in% names(kept)) 2 * kept$n_y else Inf) else NA_real_
-  text <- switch(grade, same = sprintf("Both samples come from %s.", cx), population = sprintf("Same continental ancestry (%s) but different cohorts (%s and %s).", ax, cx %||% "not stated", cy %||% "not stated"),
+  text <- switch(grade, same = sprintf("Both samples come from %s.", cx), population = if (is.na(cx) || is.na(cy)) sprintf("Same continental ancestry (%s); whether the cohorts overlap is not stated%s.", ax, if (is.na(cx) && is.na(cy)) "" else sprintf(" (one is %s)", if (is.na(cx)) cy else cx))
+                   else sprintf("Same continental ancestry (%s) but different cohorts (%s and %s).", ax, cx, cy),
                  continent = sprintf("Different continental ancestries (%s and %s).", ax, ay), unknown = "The populations could not be compared from the dataset descriptions.")
   list(grade = grade, cohort_x = cx, cohort_y = cy, anc_x = ax, anc_y = ay, fst = fst, n_snps = if (is.null(kept)) 0L else sum(is.finite(kept$eaf_x) & is.finite(kept$eaf_y)), text = text)
 }
@@ -2103,6 +2188,9 @@ prior_study <- function(study_dir, ex, out, med = character(), offline = FALSE, 
   rs <- function(nm) lapply(as.character(unlist(nm)), function(n) { t <- prior_trait(byn[[n]]); if (is.null(t)) NULL else c(t, list(name = n)) })
   sk <- function(nm) as.character(unlist(nm))[vapply(as.character(unlist(nm)), function(n) is.null(prior_trait(byn[[n]])), TRUE)]
   pp <- prior_pairs(rs(ex), rs(out), rs(med)); skipped <- unique(c(sk(ex), sk(out), sk(med)))
+  # Round 119 (I-267): why each was not checked; an imported file without a GWAS trait name is real data, never called simulated
+  why <- vapply(skipped, function(n) { r <- byn[[n]]; if (is.null(r)) "not in the Data library" else if (isTRUE(r$simulated)) "simulated" else "no GWAS trait name recorded; add it on Data to check it" }, "")
+  skipped <- if (length(skipped)) sprintf("%s (%s)", skipped, why) else skipped
   res <- lapply(pp$pairs, function(p) prior_evidence(study_dir, p$ex$trait, p$out$trait, p$ex$id, p$out$id, offline = offline || cache_only, refresh = refresh, backend = backend, cache_only = cache_only))
   list(pairs = res, more = pp$more, skipped = as.list(skipped), offline = isTRUE(offline)) }
 # ---- Round 119 (I-146): the earlier studies found by I-138, listed in the package for the Discussion (a sheet and a report section).

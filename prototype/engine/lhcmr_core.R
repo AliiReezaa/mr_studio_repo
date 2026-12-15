@@ -27,7 +27,7 @@ lhcmr_ref_status <- function(dir = lhcmr_ref_dir()) list(dir = dir, ld = file.ex
 lhcmr_ref_fetch <- function(dir = lhcmr_ref_dir(), files = NULL) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   for (w in c("ld", "rho")) { r <- LHCMR_REF[[w]]; f <- file.path(dir, r$file)
-    if (!is.null(files[[w]])) file.copy(files[[w]], f, overwrite = TRUE) else if (!(file.exists(f) && identical(unname(tools::md5sum(f)), r$md5))) .lhcmr_download(r$url, f)
+    if (!is.null(files[[w]])) file.copy(files[[w]], f, overwrite = TRUE) else if (!(file.exists(f) && identical(unname(tools::md5sum(f)), r$md5))) { .lhcmr_download(r$url, paste0(f, ".part")); file.rename(paste0(f, ".part"), f) }   # Round 119 (I-239): a stopped download leaves only a .part file, never a file that counts as installed
     if (!identical(unname(tools::md5sum(f)), r$md5)) { unlink(f); stop(sprintf("The downloaded %s is not the authors' pinned file (MD5 differs).", r$file)) } }
   lhcmr_ref_status(dir)
 }
@@ -106,12 +106,12 @@ lhcmr_pair_run <- function(h, pair, root = studies_root(), dir = lhcmr_ref_dir()
   i <- ldref_info(lapply(ds, `[[`, "recipe"), "lhcmr", ldsc); if (nzchar(i$refused)) stop(i$refused, call. = FALSE)   # Round 81: European only, with the reason
   ldpos <- NULL; rel <- file.path("02_datasets", "lhcmr"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE); files <- character(2)
   for (k in 1:2) { tr <- ds[[k]]$recipe$trait; f <- file.path(rel, paste0(.ldsc_slug(tr), ".tsv.gz")); files[k] <- f
-    if (!file.exists(file.path(h$dir, f))) {
+    if (!prep_current(h$dir, f, ds[[k]]$recipe)) {
       if (is.null(ldpos)) { ldpos <- as.data.frame(data.table::fread(file.path(dir, LHCMR_REF$ld$file), select = c("chr", "pos", "rs"))); names(ldpos) <- c("CHR", "POS", "RSID") }   # the authors' file: chr, pos, rs
       m <- lhcmr_prepare(ds[[k]]$data, ldpos)
       if (nrow(m) < 500000L) stop(sprintf("\"%s\" has %s variants in the LHC-MR LD file; LHC-MR needs genome-wide summary statistics.", tr, format(nrow(m), big.mark = ",")))
       data.table::fwrite(m, file.path(h$dir, f), sep = "\t")
-      jf <- sub("\\.tsv\\.gz$", "_preparation.json", f); atomic_write_text(file.path(h$dir, jf), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
+      jf <- sub("\\.tsv\\.gz$", "_preparation.json", f); atomic_write_text(file.path(h$dir, jf), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256, dataset_key = ds_key(ds[[k]]$recipe)), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
       manifest_register(h$dir, c(f, jf), role = "lhcmr_input") } }
   rd <- file.path("04_across_pairs", "lhcmr"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(h$dir, rd, paste0(pair$folder, ".R"))
   writeLines(lhcmr_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(file.path(dir, LHCMR_REF$ld$file), winslash = "/"), normalizePath(file.path(dir, LHCMR_REF$rho$file), winslash = "/"),
@@ -143,6 +143,10 @@ lhcmr_job_read <- function(h, pair) { f <- .lhcmr_status_file(h$dir, pair$folder
   # a run whose process is gone (app or computer closed) is reported as stopped: starting it again continues from the saved fits
   if (!is.null(j) && j$state %in% c("running", "paused") && !is.null(j$pid) && !.pid_alive(j$pid))
     j <- list(state = "stopped", msg = "The run stopped (the app or the computer was closed). Run it again to continue from the fits already saved.", time = j$time)
+  # Round 119 (I-239): a run whose R process never started (no process id long after it was started, or a log saying R could not start)
+  lg <- file.path(dirname(f), paste0(pair$folder, "_job.log")); t0 <- sub("_status\\.json$", "_started.txt", f)
+  if (!is.null(j) && job_never_started(j$state, j$pid, if (file.exists(t0)) readLines(t0, warn = FALSE)[1] else j$time, lg)) j <- list(state = "error", msg = job_never_started_msg("LHC-MR", lg), time = j$time)
+  if (!is.null(j) && file.exists(t0)) j$started <- readLines(t0, warn = FALSE)[1]
   j }
 .pid_alive <- function(pid) if (.Platform$OS.type == "windows") any(grepl(paste0(" ", pid, " "), tryCatch(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid))), stdout = TRUE), error = function(e) ""))) else isTRUE(tryCatch(tools::pskill(as.integer(pid), 0L), error = function(e) FALSE))
 #' Upper bound of the variants LHC-MR will use for a pair (the smaller dataset, capped at the authors' LD file), read from the recipes.
@@ -172,6 +176,7 @@ lhcmr_pair_start <- function(h, pair, root = studies_root(), engine = getOption(
     "  pair <- jsonlite::fromJSON(pj); lhcmr_pair_run(list(dir = sdir), pair, root = root, cores = cores); st('done')",
     "}, error = function(e) st('error', conditionMessage(e)))"), job)
   writeLines(jsonlite::toJSON(list(state = "running", msg = "", time = format(Sys.time(), "%Y-%m-%d %H:%M:%S")), auto_unbox = TRUE), sf)
+  writeLines(format(Sys.time(), "%Y-%m-%d %H:%M:%S"), sub("_status\\.json$", "_started.txt", sf))   # Round 119 (I-241): "Running since" is the start, not the last progress write
   rscript_background(c("--vanilla", shQuote(job), shQuote(engine), shQuote(h$dir), shQuote(root), shQuote(pj), shQuote(sf), cores),
                      log = file.path(dirname(sf), paste0(pair$folder, "_job.log")), vars = list(MRGUI_LDSC_DIR = ldsc_ref_dir(), MRGUI_STUDIES_DIR = root))
   invisible(lhcmr_job_read(h, pair))
@@ -180,14 +185,19 @@ lhcmr_pair_start <- function(h, pair, root = studies_root(), engine = getOption(
 #' Download the authors' two LD files (about 500 MB) in a separate R process; progress is the size of the files.
 lhcmr_fetch_start <- function(dir = lhcmr_ref_dir(), engine = getOption("mrgui.engine_dir", "")) {
   dir.create(dir, recursive = TRUE, showWarnings = FALSE); sf <- file.path(dir, "fetch_status.json")
-  writeLines(jsonlite::toJSON(list(state = "running", msg = ""), auto_unbox = TRUE), sf)
-  code <- sprintf("sf <- %s; tryCatch({ source(file.path(%s, 'ldsc_core.R')); source(file.path(%s, 'lhcmr_core.R')); lhcmr_ref_fetch(%s); writeLines(jsonlite::toJSON(list(state = 'done', msg = ''), auto_unbox = TRUE), sf) }, error = function(e) writeLines(jsonlite::toJSON(list(state = 'error', msg = conditionMessage(e)), auto_unbox = TRUE), sf))",
+  # Round 119 (I-239): with its time, a log and its process id, so a download whose R never started, or that was stopped, is noticed
+  writeLines(jsonlite::toJSON(list(state = "running", msg = "", time = format(Sys.time(), "%Y-%m-%d %H:%M:%S")), auto_unbox = TRUE), sf)
+  code <- sprintf("sf <- %s; j <- jsonlite::fromJSON(sf); j$pid <- Sys.getpid(); writeLines(jsonlite::toJSON(j, auto_unbox = TRUE), sf); tryCatch({ source(file.path(%s, 'ldsc_core.R')); source(file.path(%s, 'lhcmr_core.R')); lhcmr_ref_fetch(%s); writeLines(jsonlite::toJSON(list(state = 'done', msg = ''), auto_unbox = TRUE), sf) }, error = function(e) writeLines(jsonlite::toJSON(list(state = 'error', msg = conditionMessage(e)), auto_unbox = TRUE), sf))",
                   deparse(sf), deparse(engine), deparse(engine), deparse(dir))
-  rscript_background(c("--vanilla", "-e", shQuote(code))); invisible(TRUE)
+  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(dir, "fetch.log")); invisible(TRUE)
 }
 lhcmr_status <- function(h = NULL, pair = NULL, dir = lhcmr_ref_dir()) {
   f <- file.path(dir, "fetch_status.json"); fj <- if (file.exists(f)) tryCatch(jsonlite::fromJSON(f), error = function(e) NULL) else NULL
-  mb <- sum(file.size(file.path(dir, c(LHCMR_REF$ld$file, LHCMR_REF$rho$file))), na.rm = TRUE) / 1e6
+  if (!is.null(fj) && identical(fj$state, "running")) {   # Round 119 (I-239): a download that never started, or whose process is gone
+    lg <- file.path(dir, "fetch.log")
+    if (exists("job_never_started", mode = "function") && job_never_started(fj$state, fj$pid, fj$time %||% format(file.mtime(f), "%Y-%m-%d %H:%M:%S"), lg)) fj <- list(state = "error", msg = job_never_started_msg("The download", lg))
+    else if (!is.null(fj$pid) && !.pid_alive(fj$pid)) fj <- list(state = "error", msg = "The download stopped (the app or the computer was closed). Click Download to try again.") }
+  mb <- sum(file.size(file.path(dir, c(LHCMR_REF$ld$file, LHCMR_REF$rho$file, paste0(c(LHCMR_REF$ld$file, LHCMR_REF$rho$file), ".part")))), na.rm = TRUE) / 1e6
   if (identical(fj$state, "error") && grepl("^download from '", fj$msg %||% "")) fj$msg <- "The LD files of the LHC-MR authors could not be downloaded from Google Drive. Check the internet connection and press Download again; a partly downloaded file is checked and replaced."   # Round 101: an error saved by an earlier version showed R's raw message
   c(lhcmr_ref_status(dir), list(fetch = fj, fetched_mb = round(mb), ldsc_official = ldsc_ref_status()$official, job = if (!is.null(h) && !is.null(pair)) lhcmr_job_read(h, pair) else NULL))
 }

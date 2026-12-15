@@ -6,9 +6,9 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Engine {
     pub child: Child,
@@ -49,7 +49,9 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
         return Err(format!("R engine not found at {}", bin.display()));
     }
     if let Some(dir) = log_path.parent() { let _ = std::fs::create_dir_all(dir); }
-    let log = std::fs::File::create(log_path).map_err(|e| format!("cannot create log: {e}"))?;
+    // Round 119 (I-216): appended, so a restart keeps what the stopped engine wrote; the shell rotates it once per app start
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(log_path).map_err(|e| format!("cannot open log: {e}"))?;
+    let _ = writeln!(log, "=== {} engine starting ===", utc_now());
 
     let mut cmd = Command::new(&bin);
     cmd.arg("--no-echo").arg("--no-restore").arg("--vanilla")
@@ -65,7 +67,7 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
         .env("MKL_CBWR", "COMPATIBLE") // Round 119 (I-182): one MKL code path on every CPU and for any memory alignment
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::from(log));
+        .stderr(Stdio::from(log.try_clone().map_err(|e| format!("cannot open log: {e}"))?));
     if !cfg!(windows) {
         cmd.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8"); // contracts C10.1
     }
@@ -77,6 +79,7 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
     }
 
     let mut child = cmd.spawn().map_err(|e| format!("cannot start engine: {e}"))?;
+    log_line(log_path, &format!("engine started, pid {}", child.id()));
     #[cfg(windows)]
     if let Err(e) = kill_with_shell(&child) {
         let _ = child.kill();
@@ -119,6 +122,51 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
     let port = ready.get("port").and_then(|p| p.as_u64()).filter(|p| *p > 0 && *p < 65536)
         .ok_or_else(|| { let _ = child.kill(); "engine did not report a port".to_string() })? as u16;
     Ok(Engine { child, port, login_token })
+}
+
+/// Round 119 (I-216): the current time in UTC, as 2026-12-14 12:08:18 UTC (no date crate is needed for one line per event).
+pub fn utc_now() -> String {
+    let s = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let (days, rem) = (s.div_euclid(86_400), s.rem_euclid(86_400));
+    // civil date from days since 1970-01-01 (Howard Hinnant's algorithm)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", rem / 3_600, rem % 3_600 / 60, rem % 60)
+}
+
+/// Round 119 (I-216): one line in the engine log, written by the shell (the engine's own messages go there too).
+pub fn log_line(log_path: &Path, text: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path) {
+        let _ = writeln!(f, "=== {} {} ===", utc_now(), text);
+    }
+}
+
+/// Round 119 (I-216): how the engine ended, for the log and the page: its exit code, or the signal that stopped it.
+pub fn describe_exit(status: &ExitStatus) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = status.signal() {
+            let name = match sig { 1 => "SIGHUP", 2 => "SIGINT", 3 => "SIGQUIT", 6 => "SIGABRT", 9 => "SIGKILL", 10 => "SIGBUS", 11 => "SIGSEGV", 13 => "SIGPIPE", 15 => "SIGTERM", _ => "signal" };
+            return format!("stopped by signal {sig} ({name}){}", if sig == 9 || sig == 15 { ", sent by another program or by the system" } else { "" });
+        }
+    }
+    match status.code() { Some(c) => format!("exited with code {c}"), None => "exited".into() }
+}
+
+/// Round 119 (I-216): keep the log of the previous app session as engine.previous.log, so an engine that stopped is still
+/// explained after the app is reopened (the old code truncated engine.log at every start).
+pub fn rotate_log(log_path: &Path) {
+    if std::fs::metadata(log_path).map(|m| m.len() > 0).unwrap_or(false) {
+        let _ = std::fs::rename(log_path, log_path.with_file_name("engine.previous.log"));
+    }
 }
 
 /// Windows: put the engine in a job object that is killed when the last handle

@@ -164,6 +164,16 @@ rp10 <- replay_check(pair10, c("presso", "radial", "radegger"), stored10)
 expect("detectors: replay is identical", identical(rp10$status, "identical"))
 expect("detector schemas complete", all(vapply(list(ADAPTER_PRESSO_V11, ADAPTER_RADIAL_V11, ADAPTER_RADEGGER_V11), function(a) length(validate_param_schema(a)) == 0, logical(1))))
 
+# ---- Round 119 (I-203): MR-RAPS with the Tukey loss on these data skips one solver start; the script and the app agree ----
+pair203 <- file.path(out_dir, "P203_raps")
+m203 <- list(list(adapter = ADAPTER_RAPS_V11, input = input10, params = list(loss = "tukey")))
+materialise_pair(pair203, m203, SEED)
+run203 <- run_in_dir(pair203, run_pair_script(pair203))
+pr203 <- resolve_params(ADAPTER_RAPS_V11, m203[[1]]$params); o203 <- ADAPTER_RAPS_V11$run(input10, pr203, list(seed = SEED)); r203 <- read_method_results(pair203, "raps")
+expect("raps (I-203): the script runs, equals the app run (1e-12), both record the skipped solver start, and the console has no solver text",
+  run203$status == 0L && cmp(r203$estimates, o203$estimates) && cmp(r203$diagnostics, o203$diagnostics) && "raps_solver_start_skipped" %in% r203$diagnostics$name &&
+    !any(grepl("diagonal element is zero", unlist(lapply(list.files(pair203, pattern = "[.]txt$", recursive = TRUE, full.names = TRUE), readLines, warn = FALSE)), fixed = TRUE)))
+
 # ---- Round 37: debiased IVW (MendelianRandomization::mr_divw) ----
 pair37 <- file.path(out_dir, "P37_divw")
 m37 <- list(list(adapter = ADAPTER_DIVW_V11, input = input10, params = list(dispersion = "balanced")))

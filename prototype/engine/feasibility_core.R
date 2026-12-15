@@ -119,7 +119,7 @@ feasibility_results <- function(pay) {
     if (r$test == "egger_intercept" && length(ic)) { p <- as.numeric(ic[[1]]$p); if (is.finite(p) && p < thr) v <- list(p = .feas_p(p)) }
     if (r$test == "steiger_reversed") { d <- g("steiger", "steiger_direction")
       if (!is.null(d) && !(isTRUE(as.numeric(d$value) == 1) && is.finite(as.numeric(d$p)) && as.numeric(d$p) < 0.05))
-        v <- list(detail = sprintf(" (direction %s, P = %s)", if (isTRUE(as.numeric(d$value) == 1)) "as assumed but not clearly" else "reversed", .feas_p(d$p))) }
+        v <- list(detail = sprintf(" (direction %s%s)", if (isTRUE(as.numeric(d$value) == 1)) "as assumed but not clearly" else "reversed", if (is.finite(as.numeric(d$p))) paste0(", P = ", .feas_p(d$p)) else ", its P could not be computed")) }   # Round 119 (I-238): never "P = NA"
     if (!is.null(v)) out[[length(out) + 1L]] <- list(rule = r$rule_id, level = r$level, msg = .fill(r$message, v), recommend = r$recommend, source = r$source)
   }
   out

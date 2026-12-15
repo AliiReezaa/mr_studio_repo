@@ -66,17 +66,21 @@ def gnu_alternatives(urls):
     return [u for u in out if not (u in seen or seen.add(u))]
 
 
-def fetch(url, dest, tries=3, deadline=300, quiet=False):
-    """Download url to dest. A missing file (HTTP 4xx) or a bad URL fails at once, so the next mirror is tried without waiting
-    (conda recipes of older R packages list the CRAN link first, which is gone once a newer version is out, then the Archive link);
-    network errors are retried. One file may take at most deadline seconds, so a server that trickles cannot stall the build."""
-    last = None
+def fetch(url, dest, tries=3, deadline=300, quiet=False, timeout=60, errors=None, info=None):
+    """Download url to dest. A missing file (HTTP 4xx) or a bad URL fails at once, so the next mirror is tried without waiting;
+    network errors are retried. One file may take at most deadline seconds, so a server that trickles cannot stall the build.
+    timeout is the socket timeout (connect and each read). Returns "checked" when the server gave the length and all of it arrived,
+    "unchecked" when it gave none; on failure None when retrying cannot help (HTTP 4xx, a bad URL) and False after network errors.
+    With errors (a list), the reason is added to it instead of printed; with info (a dict), the Content-Type is recorded in it."""
+    last, permanent = None, False
     for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "mr-studio-build"})
             t0 = time.monotonic()
-            with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+            with urllib.request.urlopen(req, timeout=timeout) as r, open(dest, "wb") as f:
                 want, got = r.headers.get("Content-Length"), 0
+                if info is not None:
+                    info["type"] = r.headers.get("Content-Type")
                 for b in iter(lambda: r.read(1 << 20), b""):
                     f.write(b)
                     got += len(b)
@@ -84,21 +88,68 @@ def fetch(url, dest, tries=3, deadline=300, quiet=False):
                         raise TimeoutError(f"slower than {deadline} s")
             if want and want.isdigit() and got != int(want):   # a connection closed early ends the read without an error
                 raise IOError(f"got {got} of {want} bytes")
-            return True
+            return "checked" if want and want.isdigit() else "unchecked"
         except urllib.error.HTTPError as e:
             last = e
             if 400 <= e.code < 500 and e.code not in (408, 429):   # 408 and 429 (busy, rate limit) are worth another try
+                permanent = True
                 break
         except ValueError as e:
-            last = e
+            last, permanent = e, True
             break
         except Exception as e:
             last = e
         if i < tries - 1:
             time.sleep(3 * (i + 1))
-    if not quiet:
+    if errors is not None:
+        errors.append(f"{url} ({last})")
+    elif not quiet:
         print(f"  download failed: {url} ({last})")
-    return False
+    return None if permanent else False
+
+
+def fetch_source(s, dest, quick=20, patient_mirror=60):
+    """Round 119 (I-183, I-185): download one source entry (s: urls, sha256, md5) to dest. Every address first gets one quick try
+    (quick seconds to connect or read), so a dead host costs seconds while others remain; the addresses that failed with a network
+    error (not a missing file) are then tried again with more patience: the recipe's own with the full retries, mirrors once with
+    patient_mirror seconds. The same address is fetched again after a checksum mismatch only when the server gave no length (a
+    cut-off download); a complete file with another checksum is a different file. Returns the address, the checksum and the reasons
+    for the addresses that failed (printed by the caller only when the whole entry fails)."""
+    errors, retry = [], []
+    urls = gnu_alternatives(cran_current_first(s["urls"]))
+    for patient in (False, True):
+        for u in (urls if not patient else retry):
+            own = u in s["urls"]
+            for attempt in (1, 2):
+                info = {}
+                if not patient:
+                    res = fetch(u, dest, tries=1, deadline=300 if own else 120, timeout=quick, errors=errors, info=info)
+                elif own:
+                    res = fetch(u, dest, errors=errors, info=info)
+                else:
+                    res = fetch(u, dest, tries=1, deadline=120, timeout=patient_mirror, errors=errors, info=info)
+                if res is False and not patient:
+                    retry.append(u)   # a network error: tried again, with more patience, after all other addresses
+                if not res:
+                    break
+                got = sha256(dest)
+                md5 = hashlib.md5(dest.read_bytes()).hexdigest() if s["md5"] else None
+                if (s["sha256"] and got != s["sha256"]) or (s["md5"] and md5 != s["md5"]):
+                    errors.append(f"{u} (checksum differs for the file received: {dest.stat().st_size} bytes, {info.get('type') or 'no content type'}, try {attempt})")
+                    if res == "checked":
+                        break
+                    continue
+                return u, got, errors
+    return None, None, errors
+
+
+def cran_current_first(urls):
+    """Round 119 (I-184): conda-forge R recipes list the CRAN Archive link before the current one, and the Archive holds only versions
+    that are no longer current, so for a current version the Archive link always failed first (97 lines per build). The current
+    link of the same file is tried first; the order is otherwise kept."""
+    def archived(u):
+        return bool(re.search(r"/src/contrib/Archive/[^/]+/[^/]+$", u))
+    return [u for u in urls if not archived(u)] + [u for u in urls if archived(u)]
 
 
 def recipe_only(recipe_dir):
@@ -280,29 +331,21 @@ def main():
 
         def get(n_job):
             n, (c, tag, s, k) = n_job
-            dest = work / f"{n}"
-            urls = gnu_alternatives(s["urls"])
-            for u in urls:
-                for attempt in (1, 2):   # a second try when the checksum differs: a server without Content-Length can still cut a download short
-                    # Round 119 (I-182): every failed address is reported, so a cause is never hidden; an added mirror gets one try and two
-                    # minutes, so mirrors that hang cannot push the step past its time limit
-                    if not (fetch(u, dest) if u in s["urls"] else fetch(u, dest, tries=1, deadline=120)):
-                        break
-                    got = sha256(dest)
-                    md5 = hashlib.md5(dest.read_bytes()).hexdigest() if s["md5"] else None
-                    if (s["sha256"] and got != s["sha256"]) or (s["md5"] and md5 != s["md5"]):
-                        print(f"  checksum differs for {u} (try {attempt})", flush=True)
-                        continue
-                    return u, got
-            return None, None
+            return fetch_source(s, work / f"{n}")
+
+        multi = {tag for (c, tag, s, k) in jobs if k > 0}
 
         done_recipes = set()
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for n, ((c, tag, s, k), (u, got)) in enumerate(zip(jobs, pool.map(get, enumerate(jobs))), 1):
+            for n, ((c, tag, s, k), (u, got, errs)) in enumerate(zip(jobs, pool.map(get, enumerate(jobs))), 1):
+                # Round 119 (I-186): a package with several sources says which one; failed addresses are printed when the entry fails
+                label = f"{tag} (source {k + 1})" if tag in multi else tag
                 dest = work / f"{n - 1}"
                 if u is None:
                     missing.append(f"{tag}: source not downloaded or checksum differs ({s['urls'][0]})")
-                    print(f"[{n}/{len(jobs)}] {tag}: MISSING", flush=True)
+                    print(f"[{n}/{len(jobs)}] {label}: MISSING", flush=True)
+                    for e in errs:
+                        print(f"  download failed: {e}", flush=True)
                 else:
                     name = re.sub(r"[^A-Za-z0-9._+-]", "_", u.rstrip("/").split("/")[-1]) or f"source{k}"
                     if not s["sha256"] and got in stored:
@@ -311,7 +354,7 @@ def main():
                         tar.add(dest, arcname=f"{root}/conda/{tag}/{name}")
                         index.append((tag, c["license"], u, got, f"conda/{tag}/{name}"))
                         stored[got] = f"conda/{tag}/{name}"
-                    print(f"[{n}/{len(jobs)}] {tag}", flush=True)
+                    print(f"[{n}/{len(jobs)}] {label}", flush=True)
                 dest.unlink(missing_ok=True)
                 if c["recipe"] and tag not in done_recipes:
                     done_recipes.add(tag)

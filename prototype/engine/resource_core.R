@@ -47,8 +47,31 @@ rscript_background <- function(args, log = NULL, vars = list()) {
   vars <- c(list(RHOME = R.home(), R_LIBS = paste(.libPaths(), collapse = .Platform$path.sep)), vars)
   old <- Sys.getenv(names(vars), unset = NA, names = TRUE); do.call(Sys.setenv, vars)
   on.exit(for (k in names(old)) if (is.na(old[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, stats::setNames(list(old[[k]]), k)), add = TRUE)
-  system2(default_rscript(), args, stdout = if (is.null(log)) FALSE else log, stderr = if (is.null(log)) FALSE else log, wait = FALSE)
+  # Round 119 (I-239): a launch that fails at once (no Rscript, no permission) is written into the job's log, where the screen reads it
+  r <- tryCatch(system2(default_rscript(), args, stdout = if (is.null(log)) FALSE else log, stderr = if (is.null(log)) FALSE else log, wait = FALSE),
+                warning = function(w) w, error = function(e) e)
+  if (inherits(r, "condition") || (is.numeric(r) && r %in% c(126L, 127L))) {
+    if (!is.null(log)) cat("MR Studio could not start R: ", if (inherits(r, "condition")) conditionMessage(r) else paste("exit status", r), "\n", sep = "", file = log, append = TRUE)
+    return(invisible(1L)) }
+  invisible(0L)
 }
+
+# ---- Round 119 (I-239): background jobs whose R process never started ---------------------------------------------------------------
+# Every background job writes "running" before R starts, and its own process id once it runs. A job without a process id long after it
+# was started, or whose log shows that R could not start, never ran: its status said "running" for ever and the screen waited (LD
+# scores, LHC-MR, MRlap, CAUSE, MR-APSS, the reference downloads, complete-GWAS downloads). Readers now report it as stopped, with the log.
+JOB_START_S <- 120
+JOB_FATAL <- "MR Studio could not start R|ldpaths: No such file or directory|exec/R: No such file or directory|Execution halted|cannot execute|command not found|is not recognized as an internal or external command|cannot find the path specified"
+job_log_tail <- function(log, n = 6L) { if (is.null(log) || !length(log) || !file.exists(log)) return(character())
+  x <- tryCatch(readLines(log, warn = FALSE), error = function(e) character()); utils::tail(x[nzchar(trimws(x))], n) }
+#' TRUE when a job still marked running never started. `t0` the time it was started ("%Y-%m-%d %H:%M:%S", or a POSIXct).
+job_never_started <- function(state, pid, t0, log = NULL, now = Sys.time()) {
+  if (!identical(state, "running") || !is.null(pid)) return(FALSE)
+  t0 <- if (inherits(t0, "POSIXct")) t0 else as.POSIXct(as.character(t0 %||% "")[1], format = "%Y-%m-%d %H:%M:%S")
+  age <- suppressWarnings(as.numeric(difftime(now, t0, units = "secs"))); if (!(length(age) == 1L && is.finite(age) && age >= 0)) return(FALSE)
+  age > JOB_START_S || (age > 10 && any(grepl(JOB_FATAL, job_log_tail(log, 20L)))) }
+job_never_started_msg <- function(what, log = NULL) { tl <- job_log_tail(log)
+  paste0(what, " could not run: its R process did not start, or stopped at once. Start it again; if this happens again, the last lines of its log say why", if (length(tl)) paste0(": ", paste(tl, collapse = " | ")) else " (no log was written).") }
 
 # ---- LHC-MR estimates (calibrated on the validation fit, see validation/darrous2021_lhcmr/README.md) ---------------------------------
 # Peak memory grows with the variants and the workers; time falls with the workers, which share the 250 fits.

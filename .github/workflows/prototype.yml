@@ -60,9 +60,9 @@ jobs:
         with:
           init-shell: bash
           post-cleanup: none
-          # Round 119 (I-176): the downloaded package files are cached between builds; the environment is still solved fresh from
-          # runtime.yml every time and each file is checked against the channel's checksum, so the runtime is the same as without it
-          cache-downloads: true
+          # Round 119 (I-187): no download cache. setup-micromamba saves it only when it creates an environment itself, so it kept an
+          # almost empty first save (about 1 MB) and never filled; the runtime build takes about 2.5 minutes, which a cache of the
+          # package files (over 1 GB) would cost again to restore and save
           # Round 72b: run 44748712659 failed on Intel Mac when one conda-forge download timed out after 30 s. Longer timeouts and more
           # retries, with back-off, for every package download of this job.
           condarc: |
@@ -70,7 +70,7 @@ jobs:
             remote_read_timeout_secs: 120
             remote_max_retries: 6
             remote_backoff_factor: 3
-            # Round 119 (I-176): copies, not hard links, so nothing in the runtime shares a file with the cached package folder
+            # Round 119 (I-176): copies, not hard links, so nothing in the runtime shares a file with the package folder
             always_copy: true
 
       - name: Build R runtime, then move it (relocation test)
@@ -220,11 +220,27 @@ jobs:
           # (run 44577398117: arm64-apple-darwin20.0.0-clang not found). Installed after the relocation test, into the moved runtime;
           # the trim step below removes them before packaging.
           if [[ "$RUNNER_OS" == "macOS" ]]; then
-            micromamba install -y -p "$PWD/prototype/runtime" -c conda-forge c-compiler cxx-compiler fortran-compiler
-            export PATH="$PWD/prototype/runtime/bin:$PATH" SDKROOT="$(xcrun --show-sdk-path)"
+            # Round 119 (I-207, I-215): r-base already brings clang, clang++ and the Fortran compiler itself; only the Fortran wrapper
+            # is added, at the version of that compiler, with every installed package frozen. The fortran-compiler metapackage pinned
+            # gfortran 15 and made the solver swap r-base, cairo, libtiff, libxml2 and stringi for other builds (build-80), so the
+            # shipped runtime differed from runtime-lock; the check below fails the build if any installed package changes.
+            RT="$PWD/prototype/runtime"; A="$(python -c 'import platform; print("arm64" if platform.machine() == "arm64" else "64")')"
+            GV="$(python -c 'import glob, json, sys; print(json.load(open(glob.glob(sys.argv[1] + "/conda-meta/gfortran_impl_osx-*.json")[0]))["version"])' "$RT")"
+            ls "$RT/conda-meta" | grep '[.]json$' | sort > "$RUNNER_TEMP/meta_before.txt"
+            micromamba install -y -p "$RT" -c conda-forge --freeze-installed "gfortran_osx-$A=$GV"
+            ls "$RT/conda-meta" | grep '[.]json$' | sort > "$RUNNER_TEMP/meta_after.txt"
+            CHANGED="$(comm -23 "$RUNNER_TEMP/meta_before.txt" "$RUNNER_TEMP/meta_after.txt")"
+            if [[ -n "$CHANGED" ]]; then echo "the compiler install changed packages of the runtime:"; echo "$CHANGED"; exit 1; fi
+            echo "added: $(comm -13 "$RUNNER_TEMP/meta_before.txt" "$RUNNER_TEMP/meta_after.txt" | tr '\n' ' ')"
+            export PATH="$RT/bin:$PATH" SDKROOT="$(xcrun --show-sdk-path)"
             # R's build settings still name the build location (run 44591943858: ld: library not found for -lR, -L.../build_runtime/lib);
             # relocate_macos.py rewrites only the launcher and ldpaths, so Makeconf is pointed at the moved runtime here.
-            sed -i '' "s|$RUNNER_TEMP/build_runtime|$PWD/prototype/runtime|g" prototype/runtime/lib/R/etc/Makeconf
+            sed -i '' "s|$RUNNER_TEMP/build_runtime|$RT|g" "$RT/lib/R/etc/Makeconf"
+            # Round 119 (I-207): Makeconf names the Fortran library folder of the compiler r-base was built with (15.3.0); point it
+            # at the folder of the compiler in the runtime, so linking finds the libraries it uses and ld no longer warns
+            GD="$(ls -d "$RT"/lib/gcc/*-apple-darwin*/"$GV" 2>/dev/null | head -n 1 || true)"
+            if [[ -n "$GD" ]]; then sed -E -i '' "s|$RT/lib/gcc/[^/ ]+-apple-darwin[^/ ]+/[0-9][0-9.]*|$GD|g" "$RT/lib/R/etc/Makeconf"; else echo "no Fortran library folder for $GV; Makeconf kept"; fi
+            grep -o "lib/gcc/[^ ]*" "$RT/lib/R/etc/Makeconf" | sort -u || true
           fi
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             RT="$PWD/prototype/runtime"
@@ -291,7 +307,8 @@ jobs:
             install.packages(c(ss, Sys.getenv(c("PK_GENOMICSEM", "PK_MRCML", "PK_LHCMR", "PK_MRLAP", "PK_MRAPSS"))), repos = NULL, type = "source", INSTALL_opts = c("--no-docs", "--no-multiarch", "--no-test-load"))
             for (n in c("mixtools", "simsalapar", "GenomicSEM", "MRcML", "lhcMR", "MRlap", "MRAPSS", "mvtnorm")) { if (!requireNamespace(n, quietly = TRUE)) stop("package did not install: ", n); cat(sprintf("%-12s %s\n", n, as.character(utils::packageVersion(n)))) }
             # MRCD is compiled (C++ and LAPACK); where the runner cannot build it, the app reports that BiDirectCausal is not installed.
-            mk <- file.path(tempdir(), "Makevars"); writeLines("FLIBS=", mk); Sys.setenv(R_MAKEVARS_USER = mk)
+            # Round 119 (I-206): Eigen inside MRCD warns about ignored attributes on every file (about 3,600 log lines on Windows)
+            mk <- file.path(tempdir(), "Makevars"); writeLines(c("FLIBS=", paste0(c("CXXFLAGS", "CXX11FLAGS", "CXX14FLAGS", "CXX17FLAGS"), " += -Wno-ignored-attributes")), mk); Sys.setenv(R_MAKEVARS_USER = mk)
             tryCatch(install.packages(unname(Sys.getenv(c("PK_MRCD", "PK_BIDIRECTCAUSAL"))), repos = NULL, type = "source", INSTALL_opts = c("--no-docs", "--no-multiarch")), error = function(e) message("optional: ", conditionMessage(e)))
             for (n in c("MRCD", "BiDirectCausal")) cat(sprintf("%-12s %s\n", n, if (requireNamespace(n, quietly = TRUE)) as.character(utils::packageVersion(n)) else "NOT INSTALLED (optional)"))
             # Round 70: CAUSE is compiled (Rcpp, RcppParallel); where the runner cannot build it, the app reports that cause is not installed.
@@ -384,25 +401,18 @@ jobs:
           # Round 119 (I-169): the source archive holds plink-ng at the commit of this build (1.9.0 of 27 Sep 2026, collect_sources.py)
           prototype/engine/tools/plink/$PB --version | grep -q "PLINK v1.9.0 .*(27 Sep 2026)" || { echo "PLINK build differs from the source pinned in collect_sources.py"; exit 1; }
 
-      - name: Collect the corresponding source of the GPL and LGPL components
-        # Round 119 (I-175): build-76 (run 49269769249) spent over an hour here: each gone CRAN link was retried with waits before the
-        # Archive link; downloads now fail fast on a missing file, run six at a time and print one line per package; this limit stops a stall
-        timeout-minutes: 30
-        # Round 119 (I-178): a missing source no longer skips the installer and the tests; the archive is still written (with
-        # MISSING.txt) and the last step of the job marks the build failed, so an incomplete archive can never pass unnoticed
-        id: sources
-        continue-on-error: true
-        # Round 119 (I-169): one archive per installer, published next to it (THIRD_PARTY_LICENSES.md, "Source code of the bundled
-        # components"): the upstream source and recipe of every GPL, LGPL or MPL conda-forge package left in the runtime, the pinned
-        # GitHub packages as installed (mr.raps as patched), the source files downloaded above and PLINK 1.9's source.
+      - name: Make the macOS runtime relocatable again, after the last change to it
+        if: runner.os == 'macOS'
         run: |
-          mkdir -p upload
-          EXTRA=()
-          for f in simex_1.8.tar.gz mrclust_039ed855.tar.gz gsmr2_e7953cc.tar.gz rmvmr110 opt109 simsalapar_1.0-13.tar.gz mixtools_2.0.0.1.tar.gz; do
-            if [[ -e "$RUNNER_TEMP/$f" ]]; then EXTRA+=("$RUNNER_TEMP/$f"); fi
-          done
-          python prototype/ci/collect_sources.py --runtime prototype/runtime --pkgs "${MAMBA_ROOT_PREFIX:?}/pkgs" --pinned _pinned \
-            --extra "${EXTRA[@]}" --system "${{ matrix.id }}" --out "upload/MR-Studio-sources-${{ matrix.id }}.tar.gz"
+          # Round 119 (I-224): build 80 installed the Fortran compiler after the first relocation; the solver replaced r-base, and the
+          # reinstalled launcher (lib/R/bin/R) and 4 libraries named the build folder again. Every background job of the installed app
+          # (Run, downloads, the earlier-studies check, the replay check) starts R through that launcher and died at once. The pass
+          # below runs after the last install and fails the build if R's own files still name a build folder.
+          RT="$PWD/prototype/runtime"
+          python3 prototype/ci/relocate_macos.py "$RUNNER_TEMP/build_runtime" "$RT"
+          python3 prototype/ci/relocate_macos.py "$RT" "$RT"
+          BAD="$(grep -l -e "$RT" -e "$RUNNER_TEMP/build_runtime" -e "$GITHUB_WORKSPACE" "$RT/lib/R/bin/R" "$RT/bin/R" "$RT"/lib/R/etc/ldpaths "$RT"/lib/R/etc/Renviron "$RT"/lib/R/etc/Makeconf "$RT"/etc/fonts/fonts.conf 2>/dev/null || true)"
+          if [[ -n "$BAD" ]]; then echo "R's own files still name the build folder:"; echo "$BAD"; exit 1; fi
 
       - name: Record the build number and commit for Settings and diagnostics
         shell: python
@@ -432,6 +442,27 @@ jobs:
           nohup bash -c 'MRGUI_GSMR_XMAT="$1" MRGUI_CONFIG_DIR="$2" OMP_NUM_THREADS=1 "$RBIN" --no-echo --no-restore --vanilla --file=prototype/engine/test_studio.R > "$RUNNER_TEMP/engine-tests.log" 2>&1; echo $? > "$RUNNER_TEMP/engine-tests.exit.tmp" && mv "$RUNNER_TEMP/engine-tests.exit.tmp" "$RUNNER_TEMP/engine-tests.exit"' _ "$XM" "$CFG" < /dev/null > /dev/null 2>&1 &
           echo $! > "$RUNNER_TEMP/engine-tests.pid"; echo "started (pid $!)"
 
+      # Round 119 (I-188): after the engine tests start (they need PLINK, not this archive), so the tests no longer wait for it
+      - name: Collect the corresponding source of the GPL and LGPL components
+        # Round 119 (I-175): build-76 (run 49269769249) spent over an hour here: each gone CRAN link was retried with waits before the
+        # Archive link; downloads now fail fast on a missing file, run six at a time and print one line per package; this limit stops a stall
+        timeout-minutes: 30
+        # Round 119 (I-178): a missing source no longer skips the installer and the tests; the archive is still written (with
+        # MISSING.txt) and the last step of the job marks the build failed, so an incomplete archive can never pass unnoticed
+        id: sources
+        continue-on-error: true
+        # Round 119 (I-169): one archive per installer, published next to it (THIRD_PARTY_LICENSES.md, "Source code of the bundled
+        # components"): the upstream source and recipe of every GPL, LGPL or MPL conda-forge package left in the runtime, the pinned
+        # GitHub packages as installed (mr.raps as patched), the source files downloaded above and PLINK 1.9's source.
+        run: |
+          mkdir -p upload
+          EXTRA=()
+          for f in simex_1.8.tar.gz mrclust_039ed855.tar.gz gsmr2_e7953cc.tar.gz rmvmr110 opt109 simsalapar_1.0-13.tar.gz mixtools_2.0.0.1.tar.gz; do
+            if [[ -e "$RUNNER_TEMP/$f" ]]; then EXTRA+=("$RUNNER_TEMP/$f"); fi
+          done
+          python prototype/ci/collect_sources.py --runtime prototype/runtime --pkgs "${MAMBA_ROOT_PREFIX:?}/pkgs" --pinned _pinned \
+            --extra "${EXTRA[@]}" --system "${{ matrix.id }}" --out "upload/MR-Studio-sources-${{ matrix.id }}.tar.gz"
+
       - name: Contract tests with the moved runtime
         run: |
           cd contracts
@@ -447,7 +478,7 @@ jobs:
 
       - name: Connection gate tests (contracts C10)
         run: |
-          python -m pip install --quiet websockets
+          PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip install --quiet websockets
           MRGUI_R_CMD="$RBIN|--no-echo|--no-restore|--vanilla" python prototype/engine/test_gate.py
 
       - name: Real https request to OpenGWAS with the moved runtime
@@ -502,16 +533,41 @@ jobs:
             sleep 3
             # Round 119 (I-176): only the app's own engine counts; the engine tests run their own R beside this step
             if pgrep -f "MR Studio.app/.*bin/exec/R" >/dev/null; then echo "engine left running"; exit 1; fi
+            # Round 119 (I-224): the smoke test above starts only the engine (bin/exec/R), which never used R's launcher, so build 80
+            # passed while every background job of the installed app failed. Copy the app to another folder (with a space, like
+            # /Applications/MR Studio.app) and start a background job from the copy exactly as the app does.
+            MOVED="$RUNNER_TEMP/moved bundle"; rm -rf "$MOVED"; mkdir -p "$MOVED"; ditto "prototype/shell/target/release/bundle/macos/MR Studio.app" "$MOVED/MR Studio.app"
+            RES="$MOVED/MR Studio.app/Contents/Resources"; RH="$RES/runtime/lib/R"
+            BAD="$(grep -l -e "$GITHUB_WORKSPACE" -e "$RUNNER_TEMP/build_runtime" "$RH/bin/R" "$RH"/etc/ldpaths "$RH"/etc/Renviron "$RH"/etc/Makeconf 2>/dev/null || true)"
+            if [[ -n "$BAD" ]]; then echo "the bundled R still names the build folder:"; echo "$BAD"; exit 1; fi
+            env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \
+              "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_jobs.R --args "$RES"
+            # Round 119 (I-234): no text file of the final app may name a build folder (reviewed allowlist), and real work must run from the copy
+            python3 prototype/ci/check_build_paths.py "$MOVED/MR Studio.app"
+            env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \
+              "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_e2e.R --args "$RES"
           else
             INSTALLER="$(ls prototype/shell/target/release/bundle/nsis/*.exe | head -1)"
             powershell -NoProfile -Command "Start-Process -Wait -FilePath '$(cygpath -w "$INSTALLER")' -ArgumentList '/S'"
             powershell -NoProfile -Command '
               $exe = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter "mr-studio.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
               if (-not $exe) { Write-Error "installed app not found"; exit 1 }
-              $p = Start-Process -FilePath $exe.FullName -Wait -PassThru
+              # Round 119 (I-202): the app has no console window, so its smoke output is written to files and printed here
+              $so = Join-Path $env:RUNNER_TEMP "smoke_out.txt"; $se = Join-Path $env:RUNNER_TEMP "smoke_err.txt"
+              $p = Start-Process -FilePath $exe.FullName -Wait -PassThru -RedirectStandardOutput $so -RedirectStandardError $se
+              Get-Content $so, $se -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
               # Round 119 (I-176): only the engine of the installed app counts; the engine tests run their own Rterm beside this step
               if (Get-Process -Name Rterm -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$($exe.DirectoryName)*" }) { Write-Error "engine left running"; exit 1 }
+              # Round 119 (I-224): start a background job from the installed app (not the build folder) exactly as the app does
+              $res = $exe.DirectoryName; $rh = Join-Path $res "runtime\Lib\R"; $env:R_HOME = $rh
+              & (Join-Path $rh "bin\x64\Rterm.exe") --vanilla --no-echo "--file=$((Resolve-Path "prototype/ci/check_bundle_jobs.R").Path)" --args $res
+              if ($LASTEXITCODE -ne 0) { Write-Error "a background job could not start from the installed app"; exit 1 }
+              # Round 119 (I-234): build-folder paths in the installed app, and real work (Run, replay, package, PLINK) from the installed app
+              python (Resolve-Path "prototype/ci/check_build_paths.py").Path $res
+              if ($LASTEXITCODE -ne 0) { Write-Error "the installed app names a build folder"; exit 1 }
+              & (Join-Path $rh "bin\x64\Rterm.exe") --vanilla --no-echo "--file=$((Resolve-Path "prototype/ci/check_bundle_e2e.R").Path)" --args $res
+              if ($LASTEXITCODE -ne 0) { Write-Error "the end-to-end test failed in the installed app"; exit 1 }
               exit $p.ExitCode'
           fi
 

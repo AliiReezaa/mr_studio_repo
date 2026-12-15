@@ -70,13 +70,6 @@ Open **Settings > Data and access**.
 - **1000 Genomes reference panel** (optional, 1.57 GB). Needed to clump on your own computer: your own GWAS files, or OpenGWAS
   downloads if you prefer local clumping. Without it, OpenGWAS downloads are clumped on the OpenGWAS server.
 
-**Language** (Settings, Behaviour): English, Persian or Chinese for the menus, buttons, headings, notes and help texts (including
-the help of every import question). Persian lays the window out from right to left; tables, numbers, variant IDs, file paths and
-code stay left to right, and a pair is always shown as exposure to outcome in that order. Persian text uses Latin digits throughout, the
-same as the numbers in the results. Messages from the engine (they
-carry numbers and method names), reports, figures, tables, the draft text and this guide stay in English, as journals need, and
-dataset and study names are never translated.
-
 **Lab server.** A lab can run MR Studio on one computer and let several people use it from their browsers on the local network,
 each with their own studies. The results are the same as in the desktop app. See [LAB_SERVER.md](LAB_SERVER.md) for setting it up.
 
@@ -119,11 +112,13 @@ Choose **Find more on OpenGWAS**, search by trait name or dataset ID, and pick a
 - **Compare datasets.** When several datasets match, tick **Compare** on two to six of them (or choose **Compare the first 5**) to see them
   side by side: N, cases and controls, effective N, ancestry, sex, build, year, number of variants, consortium, author and unit, as the
   catalogue lists them, with signs of sample overlap with the datasets already in your Data library (the same dataset, both including
-  UK Biobank, the same consortium, or the same first author and year). When you came from the Data step, overlap with the outcome (or
+  UK Biobank, the same consortium, or the same first author and year; a consortium or author the catalogue leaves blank never counts).
+  A sign that every compared dataset shares is listed once above the table. When you came from the Data step, overlap with the outcome (or
   exposure) already chosen for this study is named first, since that overlap biases a two-sample MR estimate. A trait without case
   counts shows "none (continuous trait)" when the catalogue gives a unit, otherwise "not stated in the catalogue". A suggestion from fixed rules is shaded, with its reasons. The
   rules, in order: no sign of overlap (with the other side of this study or your library); the same ancestry as most of your
-  library; at least 1,000,000 variants; the larger effective sample size; the more recent study. When the rules cannot separate the top datasets it says so. The suggestion picks nothing: you
+  library; at least 1,000,000 variants; the larger effective sample size (shown as unknown, and ranked after every known value, when a
+  case-control trait lacks its cases or controls or the kind of trait is not stated); the more recent study. When the rules cannot separate the top datasets it says so. The suggestion picks nothing: you
   choose with **Use as exposure** or **Use as outcome**. Overlap is judged from catalogue information only, so check the papers.
 - **Your own files.** On import, the field **Trait as the GWAS names it** offers catalogue trait names spelled like what you type. Use one
   only if it is the same trait as in your file.
@@ -311,10 +306,12 @@ The app checks every pair before you choose methods, and shows each result with 
   and for a binary exposure it is not given.
 - **What happened to each instrument**: found in the outcome or not, found through a proxy, dropped because the alleles could not be
   matched or because it is palindromic with an ambiguous strand.
-- **What happened to the variants**: how many were palindromic (A/T or C/G alleles, which read the same on both DNA strands), and
+- **Ambiguous variants**: how many were palindromic (A/T or C/G alleles, which read the same on both DNA strands), and
   for each one whether it was kept as it was, kept after flipping the outcome strand, or dropped, and why (minor allele frequency
   above 0.42, no allele frequency in one dataset, or the two frequencies disagree). **Show the palindromic variants** opens the full
-  table with the frequencies, the betas, the ratio, F and the share of the IVW weight each variant carries.
+  table with the frequencies, the betas, the ratio, F and the share of the IVW weight each variant carries. The card then adds only
+  what is left to say: why the strand could be trusted (forward-strand files), or what you can do when variants were dropped for a
+  missing allele frequency.
 - **Ancestry** of each GWAS, as OpenGWAS lists it or as you declared it.
 - **Sample overlap**: whether the two GWAS share participants. This cannot be calculated from instruments alone, so you answer it
   (**Answer now**); the answer is reported in the draft text.

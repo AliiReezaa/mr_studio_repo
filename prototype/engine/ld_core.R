@@ -71,6 +71,10 @@ ld_panel_status <- function(dir = ld_panel_dir()) {
   size <- vapply(pops, function(p) sum(file.size(file.path(dir, paste0(p, c(".bed", ".bim", ".fam")))), na.rm = TRUE), 0)
   st <- .ld_job_read(dir)
   if (!is.null(st) && st$state %in% c("downloading", "verifying", "unpacking", "copying") && !ld_job_active(dir)) { st$state <- "stopped"; st$msg <- if (identical(st$mode, "folder")) "Copying the panel files stopped (for example because MR Studio was closed). Choose the files again to restart." else if (identical(st$mode, "local")) "Checking and unpacking your file stopped (for example because MR Studio was closed). Choose the file again to restart." else "The download stopped (for example because MR Studio was closed). Start it again to continue where it stopped." }
+  # Round 119 (I-239): a job whose R never started is told at once (its log says why), not after 10 minutes as "MR Studio was closed"
+  if (!is.null(st) && st$state %in% c("downloading", "verifying", "unpacking", "copying") && exists("JOB_FATAL")) {
+    lg <- file.path(dir, if (identical(st$mode, "folder")) "copy.log" else "download.log"); tl <- job_log_tail(lg, 20L)
+    if (any(grepl(JOB_FATAL, tl))) { st$state <- "stopped"; st$msg <- job_never_started_msg(if (identical(st$mode, "folder")) "Copying the panel files" else "The download", lg) } }
   part <- file.path(dir, "1kg.v3.tgz.part")
   ver <- vapply(pops, function(p) have[[p]] && ld_panel_matches_pin(p, dir), TRUE)
   # Round 81: the job's "pinned" flag was written when the job ran (with the pins of that version); the note follows the current pins
@@ -401,7 +405,7 @@ eaf_panel_check <- function(d, eaf, ds_dir, ancestry, trait, dir = ld_panel_dir(
   kept <- d$mr_keep %in% TRUE; e <- eaf; e[!kept] <- NA_real_
   if (!any(is.finite(e))) return(no(sprintf("\"%s\" reports no effect-allele frequency.", trait)))
   pop <- ld_pop_for(ancestry)
-  if (is.na(pop)) return(no(sprintf("Its ancestry (%s) is not one of the five 1000 Genomes ancestries.", ancestry %||% "unknown")))
+  if (is.na(pop)) return(no(sprintf("Its ancestry (%s) is not one of the five 1000 Genomes ancestries.", { an <- as.character(unlist(ancestry %||% ""))[1]; if (is.na(an) || tolower(trimws(an)) %in% c("", "na", "n/a", "nan", "null", "none", "not stated", "not reported", "unknown", "-", "?")) "not reported" else an })))
   if (is.na(bin)) return(no("PLINK is not available in this installation."))
   if (!all(file.exists(file.path(dir, paste0(pop, c(".bed", ".bim", ".fam"))))))
     return(no(sprintf("The %s (%s) reference panel is not installed (Settings > Data and access).", LD_POP_NAMES[[pop]], pop)))
@@ -433,8 +437,10 @@ proxy_reasons <- function(missing, rsq = 0.8, maf = 0.42, pop = "EUR", dir = ld_
   ld <- data.frame(SNP_A = character(), SNP_B = character(), R2 = numeric(), stringsAsFactors = FALSE)
   if (length(inp)) {
     writeLines(inp, file.path(tmp, "m.txt"))
-    suppressWarnings(system2(bin, c("--bfile", shQuote(bfile), "--r2", "--ld-snp-list", shQuote(file.path(tmp, "m.txt")), "--ld-window-kb", kb, "--ld-window", "999999", "--ld-window-r2", "0.2",
+    o <- suppressWarnings(system2(bin, c("--bfile", shQuote(bfile), "--r2", "--ld-snp-list", shQuote(file.path(tmp, "m.txt")), "--ld-window-kb", kb, "--ld-window", "999999", "--ld-window-r2", "0.2",
                                     "--threads", "1", "--memory", "1500", "--out", shQuote(file.path(tmp, "ld"))), stdout = TRUE, stderr = TRUE))
+    # Round 119 (I-239): a PLINK that failed gave "no proxy" reasons for every variant, which were wrong; then no reasons are given
+    if (!identical(as.integer(attr(o, "status") %||% 0L), 0L) || !file.exists(file.path(tmp, "ld.ld"))) return(NULL)
     f <- file.path(tmp, "ld.ld"); if (file.exists(f)) { x <- utils::read.table(f, header = TRUE, stringsAsFactors = FALSE); ld <- x[x$SNP_A != x$SNP_B, c("SNP_A", "SNP_B", "R2"), drop = FALSE] } }
   cand <- unique(ld$SNP_B[ld$R2 >= rsq])
   fr <- if (length(cand)) { writeLines(cand, file.path(tmp, "c.txt"))

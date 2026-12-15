@@ -9,9 +9,6 @@ input,textarea{font-family:inherit}
 .sw:hover{transform:scale(1.12)}
 .cta:not(:disabled):hover{filter:brightness(1.08)}
 .mono{font-family:'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace}
-[dir=rtl] table,[dir=rtl] input,[dir=rtl] textarea,[dir=rtl] code,[dir=rtl] pre,[dir=rtl] svg{direction:ltr;unicode-bidi:isolate}
-[dir=rtl] :is(p,div,span,h1,h2,h3,h4,label,li,button,a,small,strong,em,th){unicode-bidi:plaintext}
-[dir=rtl] :is(div,section):has(> table){direction:ltr}
 .opt{position:relative}
 .tip{display:none;position:absolute;z-index:5;bottom:calc(100% + 10px);width:310px;box-sizing:border-box;padding:16px;border-radius:14px;background:var(--panel);border:1px solid var(--accent);box-shadow:0 12px 32px rgba(0,0,0,.18);text-align:left}
 .opt:hover .tip,.opt:focus-within .tip{display:block}

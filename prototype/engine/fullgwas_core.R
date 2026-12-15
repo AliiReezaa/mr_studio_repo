@@ -120,7 +120,8 @@ fullgwas_job_start <- function(spec, root = studies_root(), engine = getOption("
   spec$name <- nm; spec$library <- normalizePath(.fg_lib(root), winslash = "/", mustWork = FALSE)
   writeLines(jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null", digits = NA), file.path(dir, "spec.json"))
   unlink(file.path(dir, "cancel"))
-  .fg_write_status(dir, key = spec$key, name = nm, mode = spec$mode, state = "running", step = if (identical(spec$mode, "local")) "reading" else "downloading",
+  # Round 119 (I-239): pid = NULL removes the process id of an earlier run, which Resume kept (a dead id made the new run look stopped)
+  .fg_write_status(dir, key = spec$key, name = nm, mode = spec$mode, state = "running", pid = NULL, step = if (identical(spec$mode, "local")) "reading" else "downloading",
                    msg = "", bytes = spec$bytes %||% NULL, rows = 0, trait = spec$source$trait %||% nm, id = spec$source$id %||% NULL)
   code <- sprintf("source(file.path(%s, 'fullgwas_core.R')); fullgwas_job_run(%s)", deparse(engine), deparse(normalizePath(dir, winslash = "/")))
   rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(dir, "job.log"))
@@ -181,6 +182,7 @@ fullgwas_job_read <- function(key, root = studies_root()) {
   dir <- .fg_dl_dir(key, root); f <- .fg_status_file(dir); if (!file.exists(f)) return(NULL)
   s <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL); if (is.null(s)) return(NULL)
   part <- file.path(dir, "gwas.vcf.gz.part"); s$done_bytes <- if (file.exists(part)) file.size(part) else if (identical(s$state, "done")) s$bytes else 0
+  if (exists("job_never_started", mode = "function") && job_never_started(s$state, s$pid, s$time, file.path(dir, "job.log"))) { s$state <- "error"; s$msg <- job_never_started_msg("The download", file.path(dir, "job.log")) }   # Round 119 (I-239)
   s$alive <- identical(s$state, "running") && .fg_alive(s$pid)
   if (identical(s$state, "running") && !is.null(s$pid) && !s$alive) { s$state <- "cancelled"; s$msg <- "Stopped when MR Studio or the computer was closed. Resume continues where it stopped." }
   s$key <- key; s

@@ -168,10 +168,10 @@ ldsc_pair_run <- function(h, pair, source = NULL, pprev = c(NA_real_, NA_real_),
   hm3 <- utils::read.table(file.path(dir, "w_hm3.snplist"), header = TRUE, stringsAsFactors = FALSE)
   rel <- file.path("02_datasets", "ldsc"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE); files <- character(2); led <- list()
   for (k in 1:2) { tr <- ds[[k]]$recipe$trait; f <- file.path(rel, paste0(.ldsc_slug(tr), ".sumstats.gz")); files[k] <- f
-    if (!file.exists(file.path(h$dir, f))) { m <- ldsc_munge(ds[[k]]$data, hm3); led[[tr]] <- attr(m, "ledger")
+    if (!prep_current(h$dir, f, ds[[k]]$recipe)) { m <- ldsc_munge(ds[[k]]$data, hm3); led[[tr]] <- attr(m, "ledger")
       if (nrow(m) < LDSC_MIN_SNPS) stop(sprintf("\"%s\" has %s HapMap3 variants after preparation; LD score regression needs genome-wide summary statistics (at least %s).", tr, format(nrow(m), big.mark = ","), format(LDSC_MIN_SNPS, big.mark = ",")))
       con <- gzfile(file.path(h$dir, f), "w"); utils::write.table(m, con, sep = "\t", quote = FALSE, row.names = FALSE); close(con)
-      atomic_write_text(file.path(h$dir, sub("\\.sumstats\\.gz$", "_preparation.json", f)), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
+      atomic_write_text(file.path(h$dir, sub("\\.sumstats\\.gz$", "_preparation.json", f)), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256, dataset_key = ds_key(ds[[k]]$recipe)), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
       manifest_register(h$dir, c(f, sub("\\.sumstats\\.gz$", "_preparation.json", f)), role = "ldsc_input") } }
   sp <- vapply(ds, function(x) { f <- x$recipe$facts; if (!identical(f$kind, "binary")) return(NA_real_); a <- suppressWarnings(as.numeric(f$ncase)); b <- suppressWarnings(as.numeric(f$ncontrol)); if (length(a) && length(b) && is.finite(a) && is.finite(b)) a / (a + b) else NA_real_ }, 0)
   pprev <- as.numeric(pprev); pprev[is.na(sp)] <- NA_real_; sp[is.na(pprev)] <- NA_real_   # liability scale only with both proportions
@@ -209,7 +209,14 @@ ldsc_text <- function(res) {
 
 # ---- Background computation (separate R process, progress in a file), so the app stays usable for the 10 to 30 minutes it takes ----
 .ldsc_job_file <- function(dir) file.path(dir, "compute_status.json")
-ldsc_job_read <- function(dir = ldsc_ref_dir()) { f <- .ldsc_job_file(dir); if (!file.exists(f)) return(NULL); tryCatch(jsonlite::fromJSON(f), error = function(e) NULL) }
+ldsc_job_read <- function(dir = ldsc_ref_dir()) { f <- .ldsc_job_file(dir); if (!file.exists(f)) return(NULL); j <- tryCatch(jsonlite::fromJSON(f), error = function(e) NULL)
+  # Round 119 (I-239): the computation's status said "running" for ever when its R never started, or when the app was closed while it ran;
+  # a new computation was then refused ("already being computed") and the screen polled for ever
+  if (!is.null(j) && identical(j$state, "running")) { lg <- file.path(dir, "compute.log")
+    if (exists("job_never_started", mode = "function") && job_never_started(j$state, j$pid, j$time, lg)) j$msg <- job_never_started_msg("Computing the LD scores", lg)
+    else if (!is.null(j$pid) && !.ldsc_alive(j$pid)) j$msg <- "Computing the LD scores stopped (the app or the computer was closed). Compute them again."
+    if (nzchar(j$msg %||% "")) j$state <- "error" }
+  j }
 ldsc_status <- function(dir = ldsc_ref_dir()) c(ldsc_ref_status(dir), list(job = ldsc_job_read(dir), fetch = if (exists("ldsc_fetch_read")) ldsc_fetch_read(dir), genomicsem = nzchar(system.file(package = "GenomicSEM"))))
 #' Map positions (cM) of the official files, used for 1 cM windows when they are installed.
 ldsc_official_cm <- function(dir = ldsc_ref_dir()) { d <- ldsc_ld_folder("official", dir); if (!.ldsc_complete(d)) return(NULL)
@@ -222,7 +229,8 @@ ldsc_compute_start <- function(pop = "EUR", dir = ldsc_ref_dir(), engine = getOp
     ldsc_ref_fetch("hm3", dir, files = list(hm3 = f)) }
   job <- file.path(dir, "compute_job.R")
   writeLines(c("a <- commandArgs(TRUE); engine <- a[1]; dir <- a[2]; pop <- a[3]",
-    "st <- function(state, pct = 0, chr = NA, msg = '') writeLines(jsonlite::toJSON(list(state = state, pop = pop, pct = pct, chr = chr, msg = msg, time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), auto_unbox = TRUE), file.path(dir, 'compute_status.json'))",
+    "st <- function(state, pct = 0, chr = NA, msg = '') writeLines(jsonlite::toJSON(list(state = state, pop = pop, pct = pct, chr = chr, msg = msg, pid = Sys.getpid(), time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), auto_unbox = TRUE), file.path(dir, 'compute_status.json'))",
+    "st('running')   # Round 119 (I-239): records this process at once, so a computation that never started is told apart",
     "tryCatch({ `%||%` <- function(a, b) if (is.null(a)) b else a; source(file.path(engine, 'ld_core.R')); source(file.path(engine, 'ldsc_core.R')); options(mrgui.engine_dir = engine)",
     "  out <- ldsc_ld_folder(pop, dir); tmp <- paste0(out, '.part'); unlink(tmp, recursive = TRUE)",
     "  ldsc_ldscores_compute(pop, out = tmp, hm3 = file.path(dir, 'w_hm3.snplist'), cm = ldsc_official_cm(dir), progress = function(ch, f) st('running', round(100 * f), ch))",
@@ -250,6 +258,8 @@ ldsc_fetch_read <- function(dir = ldsc_ref_dir()) {
   s <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL); if (is.null(s)) return(NULL)
   if (identical(s$state, "running") && !is.null(s$pid) && !.ldsc_alive(s$pid))
     s <- modifyList(s, list(state = "stopped", msg = "The download stopped when MR Studio or the computer was closed. Click Download to continue where it stopped."))
+  if (exists("job_never_started", mode = "function") && job_never_started(s$state, s$pid, s$time, file.path(dir, "fetch.log")))   # Round 119 (I-239)
+    s <- modifyList(s, list(state = "stopped", msg = job_never_started_msg("The download", file.path(dir, "fetch.log"))))
   s
 }
 #' Download `url` into `part`, continuing where an earlier attempt stopped. A connection below 1 kB/s for `stall` seconds is dropped
@@ -325,7 +335,7 @@ LDREF_BIAS <- c(ldsc = "the heritabilities, the genetic correlation and the inte
 .ldref_anc <- function(rec) {
   a <- toupper(rec$facts$ancestry %||% ""); code <- if (a %in% names(LDREF_PEOPLE)) a else NA_character_
   pop <- rec$source$population %||% if (nzchar(a)) rec$facts$ancestry else NULL
-  lab <- if (!is.na(code)) code else if (length(pop) && !is.na(pop[1]) && nzchar(pop[1])) as.character(pop[1]) else "not reported"
+  lab <- if (!is.na(code)) code else if (length(pop) && !is.na(pop[1]) && !(tolower(trimws(pop[1])) %in% c("", "na", "n/a", "nan", "null", "none", "not stated", "not reported", "unknown", "-", "?"))) as.character(pop[1]) else "not reported"   # Round 119 (I-238): "NA" text too
   list(trait = rec$trait, code = code, label = lab, unknown = is.na(code) && (grepl("^mix", lab, ignore.case = TRUE) || identical(lab, "not reported") || identical(toupper(lab), "NR")))
 }
 #' Which LD references are on this computer: per ancestry, the panel and the LD scores (official European ones or computed).

@@ -740,7 +740,7 @@ PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
 
 ADAPTER_RAPS_V11 <- NULL
 ADAPTER_RAPS_V11 <- mrgui_adapter(
-  id = "raps", adapter_version = "1.1.0", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "raps", adapter_version = "1.1.1", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(mr.raps = PIN_MRRAPS), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -754,22 +754,29 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
   run = function(input, params, ctx) {
     d <- .usable(input$data)
     RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(as.integer(ctx$seed))
-    fit <- suppressWarnings(mr.raps::mr.raps(data.frame(beta.exposure = d$beta_x, beta.outcome = d$beta_y, se.exposure = d$se_x, se.outcome = d$se_y),
-             diagnostics = FALSE, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = params$loss, shrinkage = FALSE))
+    # Round 119 (I-203): rootSolve, used by mr.raps for its starting points, prints from compiled code when one start meets a singular
+    # matrix ("diagonal element is zero" and "[1] 2"); that start is skipped and the estimate comes from the others. The text is caught here.
+    so <- utils::capture.output(fit <- suppressWarnings(mr.raps::mr.raps(data.frame(beta.exposure = d$beta_x, beta.outcome = d$beta_y, se.exposure = d$se_x, se.outcome = d$se_y),
+             diagnostics = FALSE, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = params$loss, shrinkage = FALSE)), type = "output")
     z <- stats::qnorm(1 - (1 - params$ci_level) / 2)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
            fit$beta.hat, fit$beta.se, fit$beta.hat - z * fit$beta.se, fit$beta.hat + z * fit$beta.se, "wald",
            2 * stats::pnorm(-abs(fit$beta.hat / fit$beta.se)), nrow(d), params$ci_level),
-         diagnostics = diagnostic_row("raps_overdispersion", fit$tau2.hat, NA_real_, NA_real_, sprintf("estimated variance of the pleiotropic effects (SE %s)", format(signif(fit$tau2.se, 4)))))
+         diagnostics = rbind(diagnostic_row("raps_overdispersion", fit$tau2.hat, NA_real_, NA_real_, sprintf("estimated variance of the pleiotropic effects (SE %s)", format(signif(fit$tau2.se, 4)))),
+           # Round 119 (I-203): the solver's printed note is kept as a diagnostic, so the app run records it as the script does
+           if (any(grepl("diagonal element is zero", so, fixed = TRUE))) diagnostic_row("raps_solver_start_skipped", 1, NA_real_, NA_real_, "one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points")))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_RAPS_V11, spec, params, seed, "mr.raps", c(
     "# ---- 5. Analysis: MR-RAPS, robust adjusted profile score (mr.raps) -------------",
-    "fit <- suppressWarnings(mr.raps::mr.raps(",
+    "# mr.raps tries several starting points with rootSolve, which prints from compiled code when one meets a singular matrix;",
+    "# that start is skipped, so its text is caught and replaced by one note",
+    "solver_text <- utils::capture.output(fit <- suppressWarnings(mr.raps::mr.raps(",
     "  data.frame(beta.exposure = dat$beta_x, beta.outcome = dat$beta_y, se.exposure = dat$se_x, se.outcome = dat$se_y),",
     "  diagnostics = FALSE,",
     "  over.dispersion = identical(raps_dispersion, \"balanced\"),   # TRUE allows for balanced pleiotropy (package default)",
     "  loss.function = loss,                                   # robust loss: huber (default), tukey or l2",
-    "  shrinkage = FALSE))                                     # the published RAPS estimator, as TwoSampleMR::mr_raps",
+    "  shrinkage = FALSE)), type = \"output\")                # the published RAPS estimator, as TwoSampleMR::mr_raps",
+    "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) message(\"Note: one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points.\")",
     "z <- stats::qnorm(1 - (1 - ci_level) / 2)   # normal interval, as in the paper",
     "estimates <- data.frame(estimand = \"causal_effect\",",
     paste0("  ", .est_cols(spec)),
@@ -777,7 +784,9 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     "  ci_level = ci_level, ci_method = \"wald\", p = 2 * stats::pnorm(-abs(fit$beta.hat / fit$beta.se)), n_ivs_used = nrow(dat),",
     "  stringsAsFactors = FALSE)",
     "diagnostics <- data.frame(name = \"raps_overdispersion\", value = fit$tau2.hat, df = NA_real_, p = NA_real_,",
-    "  note = sprintf(\"estimated variance of the pleiotropic effects (SE %s)\", format(signif(fit$tau2.se, 4))), stringsAsFactors = FALSE)"),
+    "  note = sprintf(\"estimated variance of the pleiotropic effects (SE %s)\", format(signif(fit$tau2.se, 4))), stringsAsFactors = FALSE)",
+    "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_solver_start_skipped\", value = 1, df = NA_real_, p = NA_real_,",
+    "  note = \"one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points\", stringsAsFactors = FALSE))"),
     "fixed seed: mr.raps draws random starting values, so the same seed gives the same numbers"),
   column_requirements = .colreq_basic)
 

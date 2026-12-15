@@ -96,7 +96,7 @@ ogw_token_state <- function() {
 
 # ---- certificate file ------------------------------------------------------------------------------------------------------------------
 # The bundled R is built on a different computer, and its libcurl remembers that computer's certificate path
-# (for example /Users/runner/work/_temp/build_runtime/ssl/cacert.pem). On the user's machine that file does not exist and every
+# (for example the build machine's work/_temp/build_runtime/ssl/cacert.pem). On the user's machine that file does not exist and every
 # https request fails with "Problem with the SSL CA cert". So we choose a certificate file that really exists here, in this order:
 # the user's own setting, the file inside the bundled runtime, the operating system's file, and finally a copy shipped with the
 # app (engine/certs/cacert.pem). If a request still fails with a certificate error, the next file in the list is tried.
@@ -304,7 +304,7 @@ ogw_search <- function(cat, query, population = "", min_n = 0, mr_only = TRUE, k
 ogw_search_payload <- function(res) {
   r <- res$rows
   list(total = res$total, rows = unname(lapply(seq_len(nrow(r)), function(i) {
-    x <- as.list(r[i, , drop = FALSE]); x$kind <- ogw_kind(x$ncase); x$pop <- ogw_pop_code(x$population); x[!vapply(x, function(v) length(v) == 1L && is.na(v), TRUE)] })))
+    x <- as.list(r[i, , drop = FALSE]); x$kind <- ogw_kind(x$ncase); x$pop <- ogw_pop_code(x$population); x[!vapply(x, function(v) length(v) == 1L && (is.na(v) || (is.character(v) && !nzchar(.cmp_known(v)))), TRUE)] })))   # Round 119 (I-238): "NA" text too
 }
 
 # ---- Round 119 (I-132): smarter, free dataset search (MR-MAS TraitMatcher idea, without its paid language model) ----
@@ -440,11 +440,25 @@ exposure_list_text <- function(recs) { if (is.null(recs) || !length(recs)) retur
 OGW_CMP_RULES <- c("1. No sign of sample overlap with the dataset already chosen for the other side of this study or with the datasets already in your Data library (same OpenGWAS dataset, both UK Biobank, same consortium, or same first author and year).",
                    "2. The same ancestry as most datasets in your Data library (skipped when the library is empty).",
                    "3. Genome-wide coverage: at least 1,000,000 variants (fewer suggests a targeted array, for example Metabochip or Immunochip).",
-                   "4. The larger effective sample size (cases and controls: 4 / (1 / cases + 1 / controls); otherwise N).",
+                   "4. The larger effective sample size (cases and controls: 4 / (1 / cases + 1 / controls); a continuous trait: N). When the catalogue does not state both the cases and the controls of a case-control trait, or does not say which kind of trait it is, the effective N is unknown and ranks after every known value.",
                    "5. The more recent study.")
 .cmp_lab <- function(r) { s <- r$source %||% list(); f <- r$facts %||% list()
   if (identical(s$type, "opengwas")) paste0(s$trait %||% r$trait, " (", s$id, ")") else paste0(f$source_trait %||% s$trait %||% r$trait %||% "dataset", " (", basename(r$original$file %||% r$trait %||% ""), ")") }
-.cmp_neff <- function(nc, nco, n) ifelse(is.finite(nc) & nc > 0 & is.finite(nco) & nco > 0, 4 / (1 / nc + 1 / nco), ifelse(is.finite(n), n, NA_real_))
+# Round 119 (I-221): N stands in for the effective N only for a continuous trait (a unit is stated and it is not an odds ratio). For a
+# case-control trait with cases or controls missing, or a trait of unknown kind, N overstates the power, so the effective N is unknown.
+# Round 119 (I-237): the catalogue's category (Continuous, Binary, Disease) decides first; many continuous GWAS Catalog sets state no unit
+# Round 119 (I-221 kept): a stated unit that is not an odds scale (SD, kg) marks a continuous trait even when the category is "Disease"
+# (OpenGWAS files scored traits there); "Continuous" or "Binary" as the category decide first
+.cmp_continuous <- function(unit, category = NA) { k <- .cmp_known(category)
+  if (grepl("continuous", k)) return(TRUE); if (grepl("binary|case", k)) return(FALSE)
+  u <- .cmp_known(unit); if (nzchar(u)) return(!grepl("odds|log ?or\\b|binary|case", u))
+  FALSE }
+.cmp_neff <- function(nc, nco, n, unit = NA, category = NA) ifelse(is.finite(nc) & nc > 0 & is.finite(nco) & nco > 0, 4 / (1 / nc + 1 / nco), ifelse(is.finite(n) & .cmp_continuous(unit, category), n, NA_real_))
+#' Round 119 (I-237): a catalogue field for the screen: NA when it is a placeholder ("NA", "Not reported", ...), so no "NA" is shown.
+.cmp_na <- function(v) if (nzchar(.cmp_known(v))) as.character(unlist(v))[1] else NA
+# Round 119 (I-220): a missing catalogue entry (NA, the text "NA", empty, "not stated", "unknown") never counts as the same consortium or author
+.cmp_known <- function(v) { v <- tolower(trimws(as.character(unlist(v))[1])); if (!length(v) || is.na(v) || v %in% c("", "na", "n/a", "nan", "null", "none", "not stated", "not reported", "unknown", "-", "?")) "" else v }
+.cmp_auth <- function(author, year) { a <- .cmp_known(author); y <- .cmp_known(year); if (nzchar(a) && nzchar(y)) paste(a, y) else "" }
 #' Several catalogue datasets side by side (N, cases and controls, ancestry, sex, build, year, variants, consortium, unit) with the signs of
 #' sample overlap with the Data library and a suggestion from fixed rules, each reason shown. Nothing is chosen for the user.
 ogw_compare <- function(cat, ids, lib = list(), other = character(), other_role = "outcome") {
@@ -453,31 +467,36 @@ ogw_compare <- function(cat, ids, lib = list(), other = character(), other_role 
   lib <- Filter(function(r) !isFALSE(r$usable_in_runs), lib)
   lx <- lapply(lib, function(r) { s <- r$source %||% list(); f <- r$facts %||% list()
     list(trait = r$trait %||% "", lab = .cmp_lab(r), id = if (identical(s$type, "opengwas")) s$id else NA_character_, ukb = isTRUE(f$ukb) || identical(f$ukb, "yes") || grepl("^ukb-", s$id %||% ""),
-         cons = tolower(trimws(s$consortium %||% "")), auth = tolower(trimws(paste(s$author %||% "", s$year %||% ""))), anc = as.character(f$ancestry %||% ogw_pop_code(s$population %||% "")) ) })
+         cons = .cmp_known(s$consortium %||% ""), auth = .cmp_auth(s$author %||% "", s$year %||% ""), anc = as.character(f$ancestry %||% ogw_pop_code(s$population %||% "")) ) })
   ancs <- vapply(lx, function(z) z$anc %||% "", ""); ancs <- ancs[nzchar(ancs) & ancs %in% names(OGW_POPS)]
   lib_anc <- if (length(ancs)) names(sort(table(ancs), decreasing = TRUE))[1] else NA_character_
-  rows <- lapply(seq_len(nrow(d)), function(i) { x <- d[i, , drop = FALSE]; ukb <- .ogw_is_ukb(as.list(x)); cons <- tolower(trimws(x$consortium %||% "")); au <- tolower(trimws(paste(x$author %||% "", x$year %||% "")))
-    risk <- unlist(lapply(lx, function(z) c(if (z$trait %in% other && (identical(z$id, x$id) || (ukb && z$ukb) || (nzchar(cons) && !is.na(x$consortium) && identical(cons, z$cons)) || (!is.na(x$author) && nzchar(z$auth) && identical(au, z$auth))))
+  rows <- lapply(seq_len(nrow(d)), function(i) { x <- d[i, , drop = FALSE]; ukb <- .ogw_is_ukb(as.list(x)); cons <- .cmp_known(x$consortium %||% ""); au <- .cmp_auth(x$author %||% "", x$year %||% "")
+    risk <- unlist(lapply(lx, function(z) c(if (z$trait %in% other && (identical(z$id, x$id) || (ukb && z$ukb) || (nzchar(cons) && identical(cons, z$cons)) || (nzchar(au) && identical(au, z$auth))))
         paste0("Overlaps the ", other_role, " already chosen for this study (sample overlap biases two-sample MR):", " ", z$lab), if (identical(z$id, x$id)) paste("Already in your library:", z$lab),
       if (ukb && z$ukb && !identical(z$id, x$id)) paste("Both include UK Biobank:", z$lab),
-      if (nzchar(cons) && !is.na(x$consortium) && identical(cons, z$cons) && !identical(z$id, x$id)) paste("Same consortium:", z$lab),
-      if (!is.na(x$author) && nzchar(z$auth) && identical(au, z$auth) && !identical(z$id, x$id)) paste("Same first author and year:", z$lab))))
+      if (nzchar(cons) && identical(cons, z$cons) && !identical(z$id, x$id)) paste("Same consortium:", z$lab),
+      if (nzchar(au) && identical(au, z$auth) && !identical(z$id, x$id)) paste("Same first author and year:", z$lab))))
     anc <- ogw_pop_code(x$population)
-    list(id = x$id, trait = x$trait, n = x$sample_size, ncase = x$ncase, ncontrol = x$ncontrol, neff = round(.cmp_neff(x$ncase, x$ncontrol, x$sample_size)),
-         ancestry = anc, population = x$population, sex = x$sex, build = x$build, year = x$year, nsnp = x$nsnp, consortium = x$consortium, author = x$author, unit = x$unit, mr = x$mr,
-         ukb = ukb, risks = as.list(unique(risk)), anc_match = if (is.na(lib_anc)) NA else identical(anc, lib_anc), genome_wide = if (is.finite(x$nsnp)) x$nsnp >= 1e6 else NA) })
+    list(id = x$id, trait = x$trait, n = x$sample_size, ncase = x$ncase, ncontrol = x$ncontrol, neff = round(.cmp_neff(x$ncase, x$ncontrol, x$sample_size, x$unit, if ("category" %in% names(x)) x$category else NA)),
+         ancestry = anc, population = .cmp_na(x$population), sex = .cmp_na(x$sex), build = .cmp_na(x$build), year = x$year, nsnp = x$nsnp, consortium = if (nzchar(cons)) x$consortium else NA, author = if (nzchar(.cmp_known(x$author))) x$author else NA, unit = .cmp_na(x$unit), continuous = .cmp_continuous(x$unit, if ("category" %in% names(x)) x$category else NA), mr = x$mr,
+         ukb = ukb, risks = as.list(unique(risk)), anc_match = if (is.na(lib_anc) || !nzchar(.cmp_known(anc))) NA else identical(anc, lib_anc), genome_wide = if (is.finite(x$nsnp)) x$nsnp >= 1e6 else NA) })
   k1 <- vapply(rows, function(r) length(r$risks), 0L); k2 <- vapply(rows, function(r) if (isTRUE(r$anc_match)) 0L else if (is.na(r$anc_match)) 0L else 1L, 0L)
   k3 <- vapply(rows, function(r) if (isTRUE(r$genome_wide)) 0L else if (is.na(r$genome_wide)) 1L else 2L, 0L)
-  k4 <- -vapply(rows, function(r) as.numeric(r$neff %||% NA), 0); k4[!is.finite(k4)] <- 0; k5 <- -vapply(rows, function(r) as.numeric(r$year %||% NA), 0); k5[!is.finite(k5)] <- 0
+  k4 <- -vapply(rows, function(r) as.numeric(r$neff %||% NA), 0); k4[!is.finite(k4)] <- Inf   # Round 119 (I-221): unknown after every known value
+  k5 <- -vapply(rows, function(r) as.numeric(r$year %||% NA), 0); k5[!is.finite(k5)] <- 0
   o <- order(k1, k2, k3, k4, k5); for (j in seq_along(o)) rows[[o[j]]]$rank <- j
   b <- o[1]; s <- o[2]; why <- character()
   if (k1[b] == 0 && length(lx)) why <- c(why, if (k1[s] > 0) "it shows no sign of sample overlap with your library, unlike the next one" else "it shows no sign of sample overlap with your library")
   if (k1[b] > 0) why <- c(why, "every dataset shows a sign of sample overlap with your library, so this one has the fewest; check whether the samples really overlap")
   if (!is.na(lib_anc) && k2[b] == 0) why <- c(why, paste0("its ancestry (", rows[[b]]$ancestry, ") matches most of your library"))
   if (k3[b] == 0) why <- c(why, sprintf("it covers the genome (%s variants)", format(rows[[b]]$nsnp, big.mark = ",", scientific = FALSE)))
-  if (is.finite(rows[[b]]$neff %||% NA)) why <- c(why, sprintf("its effective sample size is %s%s", format(rows[[b]]$neff, big.mark = ",", scientific = FALSE), if (k4[b] < k4[s]) paste0(", against ", format(-k4[s], big.mark = ",", scientific = FALSE), " for the next one") else ""))
+  if (is.finite(rows[[b]]$neff %||% NA)) why <- c(why, sprintf("its effective sample size is %s%s", format(rows[[b]]$neff, big.mark = ",", scientific = FALSE), if (k4[b] < k4[s] && is.finite(k4[s])) paste0(", against ", format(-k4[s], big.mark = ",", scientific = FALSE), " for the next one") else if (k4[b] < k4[s]) ", while the next one's effective sample size is unknown" else ""))
   tie <- all(c(k1[b], k2[b], k3[b], k4[b], k5[b]) == c(k1[s], k2[s], k3[s], k4[s], k5[s]))
-  list(rows = rows, lib_n = length(lx), lib_ancestry = lib_anc, rules = as.list(OGW_CMP_RULES),
+  # Round 119 (I-222): an overlap sign that every dataset shares (for example the outcome already chosen) is shown once above the table,
+  # and each cell keeps only its own signs; the ranking above still counts every sign
+  shared <- Reduce(intersect, lapply(rows, function(r) unlist(r$risks))); if (is.null(shared)) shared <- character()
+  for (j in seq_along(rows)) rows[[j]]$risks_own <- as.list(setdiff(unlist(rows[[j]]$risks), shared))
+  list(rows = rows, lib_n = length(lx), lib_ancestry = lib_anc, rules = as.list(OGW_CMP_RULES), shared_risks = as.list(shared),
        suggestion = list(id = rows[[b]]$id, trait = rows[[b]]$trait, tie = tie, reasons = as.list(why),
                          text = if (tie) "The fixed rules cannot separate the top datasets; choose by the paper (phenotype definition, covariates, quality control)." else paste0("Suggested by the fixed rules: ", rows[[b]]$trait, " (", rows[[b]]$id, "), because ", paste(why, collapse = "; "), ". You choose: the suggestion picks nothing.")))
 }
@@ -573,7 +592,7 @@ OGW_PREV_KEEP <- 6L
   if (!is.finite(kb) || kb < 10 || kb > 100000) stop("The clumping window must be between 10 and 100,000 kb.", call. = FALSE)
   meta <- ogw_meta(id, jwt, backend)
   pop <- pop %||% ogw_pop_code(meta$population)
-  if (is.null(pop) || is.na(pop) || !pop %in% names(OGW_POPS)) stop("The ancestry of this dataset (\"", meta$population %||% "not reported", "\") has no clumping reference panel. Choose the reference population yourself.", call. = FALSE)
+  if (is.null(pop) || is.na(pop) || !pop %in% names(OGW_POPS)) stop("The ancestry of this dataset (\"", if (.is_placeholder(meta$population %||% "")) "not reported" else meta$population, "\") has no clumping reference panel. Choose the reference population yourself.", call. = FALSE)
   if (where == "local") {   # check before asking the server, so nothing is downloaded that cannot be clumped
     if (is.na(plink_bin())) stop("PLINK was not found in this installation, so the variants cannot be clumped on this computer. Clump on the OpenGWAS server, or run diagnostics in Settings.", call. = FALSE)
     if (!isTRUE(ld_panel_status()$installed[[pop]])) stop(sprintf("The %s (%s) LD reference panel is not installed, so the variants cannot be clumped on this computer. Download it in Settings > Data and access, or clump on the OpenGWAS server.", LD_POP_NAMES[[pop]], pop), call. = FALSE)
@@ -789,7 +808,7 @@ ogw_newer <- function(old, new, used) {
   added <- new[!(new$id %in% old$id), , drop = FALSE]; if (!nrow(added)) return(empty)
   ak <- paste(.newer_norm(added$trait), .newer_norm(added$population), sep = "|")
   rows <- lapply(seq_len(nrow(used)), function(i) { u <- new[new$id == used$id[i], , drop = FALSE]; if (!nrow(u)) u <- old[old$id == used$id[i], , drop = FALSE]; if (!nrow(u)) return(NULL); u <- u[1, ]
-    if (is.na(u$trait) || is.na(u$population)) return(NULL)
+    if (is.na(u$trait) || .is_placeholder(u$population) || grepl("^mixed$", trimws(tolower(u$population)))) return(NULL)   # Round 119 (I-238): an unstated population matches nothing
     c0 <- added[ak == paste(.newer_norm(u$trait), .newer_norm(u$population), sep = "|") & added$id != u$id, , drop = FALSE]; if (!nrow(c0)) return(NULL)
     bigger <- is.finite(c0$sample_size) & is.finite(u$sample_size) & c0$sample_size > u$sample_size; later <- is.finite(c0$year) & is.finite(u$year) & c0$year > u$year
     c0 <- c0[bigger | later, , drop = FALSE]; if (!nrow(c0)) return(NULL); b <- bigger[bigger | later]; l <- later[bigger | later]
@@ -819,6 +838,7 @@ newer_study <- function(study, old_lib, new_lib, root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list()); libs <- paste0("lib:", vapply(recs, function(r) as.character(r$trait %||% ""), ""))
   if (!(new_lib %in% libs)) stop("Download the newer dataset into the Data library first; then set up the comparison study.", call. = FALSE)
   con <- DBI::dbConnect(RSQLite::SQLite(), file.path(root, study, ".engine", "project.sqlite"), flags = RSQLite::SQLITE_RO)
+  on.exit(if (DBI::dbIsValid(con)) DBI::dbDisconnect(con), add = TRUE)   # Round 119 (I-200): closed also when a step below fails; an open handle can lock the original study on Windows
   plan <- tryCatch(ui_state_get(con, "plan"), error = function(e) NULL) %||% list(); des <- tryCatch(ui_state_get(con, "design"), error = function(e) NULL) %||% tryCatch(ui_state_get(con, "pairs"), error = function(e) NULL) %||% list(); DBI::dbDisconnect(con)
   sw <- function(x) { if (is.null(x)) return(x); v <- unlist(x); if (is.character(v) && length(v)) { v[v == old_lib] <- new_lib; if (is.list(x)) as.list(v) else v } else x }
   nn <- sub("^lib:", "", new_lib); on <- sub("^lib:", "", old_lib)

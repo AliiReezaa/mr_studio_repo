@@ -5,18 +5,8 @@ library(shiny)
 options(shiny.maxRequestSize = 2 * 1024^3)   # imports up to 2 GB; the uploaded copy is only a temporary file
 
 read_ui_file <- function(engine_dir, f) paste(readLines(file.path(engine_dir, "ui", f), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-#' Round 119 (I-144): the interface translations, one JSON dictionary per language in ui/i18n (English text as the key), inlined
-#' into the page as window.MR_I18N. A missing or broken file leaves that language out, so the interface stays in English.
-ui_i18n_js <- function(engine_dir) {
-  d <- list()
-  for (l in setdiff(SETTINGS_LANGS, "en")) { f <- file.path(engine_dir, "ui", "i18n", paste0(l, ".json"))
-    x <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL); if (is.list(x) && length(x)) d[[l]] <- x }
-  j <- if (length(d)) as.character(jsonlite::toJSON(d, auto_unbox = TRUE)) else "{}"
-  paste0("window.MR_I18N = ", gsub("</", "<\\/", j, fixed = TRUE), ";")
-}
-
 mr_ui_for <- function(engine_dir) {
-  css <- read_ui_file(engine_dir, "studio.css"); js <- read_ui_file(engine_dir, "studio.js"); i18n <- ui_i18n_js(engine_dir)
+  css <- read_ui_file(engine_dir, "studio.css"); js <- read_ui_file(engine_dir, "studio.js")
   # Round 119 (I-165): Inter and JetBrains Mono ship with the app (ui/fonts, SIL OFL 1.1), served by the gate (gate.R): no outside request
   options(mrstudio.fonts_dir = normalizePath(file.path(engine_dir, "ui", "fonts"), winslash = "/", mustWork = FALSE)); fonts <- tryCatch(read_ui_file(engine_dir, "fonts/fonts.css"), error = function(e) "")
   function(req) tags$html(lang = "en",
@@ -27,7 +17,7 @@ mr_ui_for <- function(engine_dir) {
       div(id = "root"),
       div(style = "position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden", fileInput("impfile", "Choose a GWAS file", accept = NULL), fileInput("mvcovfile", "Choose an individual-level file", accept = NULL), fileInput("verifyfile", "Upload a capsule", accept = ".zip")),
       div(style = "position:fixed;right:10px;bottom:6px;font-size:10px;color:#8a97a6;opacity:0;pointer-events:none", "MR GUI engine prototype. Engine: ", textOutput("hello", inline = TRUE)),   # Round 91: kept for the engine checks, no longer drawn over the content
-      tags$script(HTML(i18n)), tags$script(HTML(js))))
+      tags$script(HTML(js))))
 }
 
 # The Customise panel is generated from the adapters' own parameter schemas (FR-62), so a label or hint is written once.
@@ -209,7 +199,7 @@ BG_ACTIONS$compare_list <- function(h, a, ev) {   # Round 119 (I-152): the runs 
           ev("runs_list", ok = !inherits(r, "error"), runs = if (!inherits(r, "error")) r, msg = if (inherits(r, "error")) conditionMessage(r) else "")
         }
 BG_ACTIONS$compare_run <- function(h, a, ev) {   # Round 119 (I-152): read-only comparison of two runs, written to 06_comparisons
-          req(h); r <- tryCatch({ ok_run <- function(x) { l <- compare_runs_list(h); m <- Filter(function(y) identical(y$study, x$study) && identical(y$folder, x$folder), l); if (!length(m)) stop("This run is not in the list of runs; choose it again.", call. = FALSE); m[[1]] }   # only runs the list offered
+          req(h); r <- tryCatch({ ok_run <- function(x) { l <- compare_runs_list(h); m <- Filter(function(y) identical(y$study, x$study) && identical(y$folder, x$folder) && identical(y$archive %||% "", x$archive %||% ""), l); if (!length(m)) stop("This run is not in the list of runs; choose it again.", call. = FALSE); m[[1]] }   # only runs the list offered
             cmp <- compare_runs(h, ok_run(a$a), ok_run(a$b)); w <- compare_write(h, cmp); list(cmp = cmp, w = w) }, error = function(e) e)
           if (inherits(r, "error")) return(ev("runs_compared", key = a$key %||% "", ok = FALSE, msg = conditionMessage(r)))
           rows <- function(d) unname(lapply(seq_len(nrow(d)), function(i) as.list(d[i, , drop = FALSE])))
@@ -301,7 +291,12 @@ BG_ACTIONS$validate <- function(h, a, ev) {
   pairs <- lapply(a$pairs %||% list(), function(p) list(ex = unlist(p$ex), out = unlist(p$out), med = p$med))
   r <- tryCatch(study_validate(h, pairs), error = function(e) e)
   if (inherits(r, "error")) { ev("validation", rows = list(), msg = conditionMessage(r)); return() }
-  ev("validation", rows = lapply(seq_len(nrow(r)), function(i) as.list(r[i, , drop = FALSE])), msg = "")
+  ev("validation", rows = lapply(seq_len(nrow(r)), function(i) as.list(r[i, , drop = FALSE])), msg = "", scale = attr(r, "scale") %||% list())
+}
+BG_ACTIONS$scale_convert <- function(h, a, ev) {   # Round 119 (I-291, option 3): converts (or undoes) one dataset, only on the analyst's press
+  tr <- sub("^lib:", "", as.character(a$id %||% "")); undo <- isTRUE(a$undo)
+  r <- tryCatch(if (undo) library_scale_undo(tr) else library_scale_convert(tr, confirmed = isTRUE(a$confirmed)), error = function(e) e)
+  ev("scale_done", id = a$id, undo = undo, ok = !inherits(r, "error"), msg = if (inherits(r, "error")) conditionMessage(r) else "", items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$mv_corr <- function(h, a, ev) {
   r <- tryCatch(mv_corr_compute(h, a$a, a$b, accept = a$accept), error = function(e) e)   # Round 116 (I-41)
@@ -343,6 +338,7 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       if (length(bad)) r$left_out <- c(r$left_out, stats::setNames(vapply(bad, function(m) { f <- .fail_info(file.path(h$dir, "03_pairs", r$pair_folder), m); sprintf("did not finish: %s. %s", f$reason, f$remedy) }, ""), bad))   # Round 113: the reason and what to do
       tryCatch(save_instrument_selection(h$dir, r$pair_folder, inp$selection), error = function(e) NULL)
       tryCatch(save_eaf_check(h$dir, r$pair_folder, inp$eaf_rows), error = function(e) NULL)   # Round 33
+      tryCatch(pair_scale_record(h$dir, r$pair_folder, c(unlist(a$ex), unlist(a$out))), error = function(e) NULL)   # Round 119 (I-291, option 3)
       tryCatch(writeLines(setdiff(unlist(a$methods), METHOD_OPTIONS), file.path(h$dir, "03_pairs", r$pair_folder, "methods_chosen.txt")), error = function(e) NULL)   # Round 118 (I-100): what the analyst chose, for the counts
       pl <- ui_state_get(h$con, "pairs") %||% list()
       pl <- Filter(function(p) !(identical(p$ex, a$ex) && identical(p$out, a$out)), pl)
@@ -560,7 +556,7 @@ mr_server <- function(engine_dir) {
           root <- studies_root(); b <- if (dir.exists(root)) folder_size_bytes(root) else 0
           ev("settings_info", info = list(size = fmt_bytes(b))); ogw_ev()
         },
-        diagnostics = ev("diagnostics", items = run_diagnostics(net = !isTRUE(settings_read()$offline))),
+        diagnostics = ev("diagnostics", items = run_diagnostics(net = !isTRUE(settings_read()$offline), deep = TRUE)),
         study_create = {
           nm <- clean_study_name(a$name)
           if (!nzchar(nm)) { ev("name_error", msg = "Give the study a name."); return() }
@@ -578,7 +574,9 @@ mr_server <- function(engine_dir) {
         },
         sample_check = { req(rv$h); ev("sample_check", r = tryCatch(sample_check(rv$h), error = function(e) list(state = "not_run", msg = conditionMessage(e)))) },
         annot_save = { req(rv$h); r <- tryCatch(annot_set(rv$h, a$what, a$key %||% "", a$value), error = function(e) e)   # Round 119 (I-136, I-148, I-150, I-153): notes for the report
-          ev("annot", notes = annot_screen(rv$h), err = if (inherits(r, "error")) conditionMessage(r) else NULL, what = a$what, key = a$key %||% "") },
+          # Round 119 (I-263): a pair's notes come back with the message of each field that failed (nothing saved) or the warnings of the save
+          ev("annot", notes = annot_screen(rv$h), err = if (inherits(r, "error")) conditionMessage(r) else NULL, fields = if (inherits(r, "annot_fields")) r$fields else NULL,
+             warn = if (!inherits(r, "error")) as.list(attr(r, "warn") %||% character()) else NULL, what = a$what, key = a$key %||% "") },
         annot_refresh = { req(rv$h); ev("annot", notes = annot_screen(rv$h), what = "refresh") },
         protocol_write = { req(rv$h); r <- tryCatch(protocol_write(rv$h, a$pairs), error = function(e) e)   # Round 119 (I-148)
           ev("annot", notes = annot_screen(rv$h), err = if (inherits(r, "error")) conditionMessage(r) else NULL, what = "protocol") },
@@ -594,6 +592,7 @@ mr_server <- function(engine_dir) {
         mv_overlap_status = { req(rv$h); ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h))) },
         mv_corr = bg_go("mv_corr", a),
         validate = bg_go("validate", a),   # Round 116 (I-23)
+        scale_convert = bg_go("scale_convert", a),   # Round 119 (I-291, option 3)
         plan_update = { req(rv$h); study_plan_save(rv$h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg))) },
         journal_presets = ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list())),   # Round 119 (I-154)
         journal_presets_save = { er <- tryCatch({ journal_presets_save(a$presets %||% list()); NULL }, error = function(e) conditionMessage(e)); ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list()), error = er) },
@@ -613,7 +612,7 @@ mr_server <- function(engine_dir) {
         },
         facts = {
           pt <- .ui_pthr(a$pthr); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
-            .say(sprintf("Pair %d of %d, %s \u2192 %s: reading both datasets, keeping the variants below P %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), format(pt)), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
+            .say(sprintf("Pair %d of %d, %s \u2192 %s: reading both datasets, %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), pthr_words(pt, p[[1]])), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
             mi <- if (length(p) > 2 && !is.null(p[[3]])) mediation_pair_input(p[[3]], pt) else NULL   # Round 57: mediation steps
             if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
           rv$facts <- Filter(function(x) is.null(x$error), f)
@@ -718,6 +717,8 @@ mr_server <- function(engine_dir) {
         run_harm = bg_go("run_harm", a),   # Round 109
         genes_lookup = bg_go("genes_lookup", a),   # Round 119 (I-140)
         prior_check = bg_go("prior_check", a),   # Round 119 (I-138)
+        job_retry = { req(rv$h); x <- tryCatch(bg_retry(rv$h$dir, a$job), error = function(e) e)   # Round 119 (I-225): Retry of a job that did not start or ended
+          if (inherits(x, "error")) ev("error", msg = conditionMessage(x)) else bg_go(x$t, x$a) },
         reviewer_check = bg_go("reviewer_check", a),   # Round 119 (I-139)
         grid_options = bg_go("grid_options", a), grid_run = bg_go("grid_run", a),   # Round 119 (I-147)
         compare_list = bg_go("compare_list", a), compare_run = bg_go("compare_run", a),   # Round 119 (I-152)
@@ -799,7 +800,7 @@ mr_server <- function(engine_dir) {
             if (!inherits(g, "error")) url <- paste0("/lab/guide/", if (nzchar(st)) paste0("step_", st, ".html") else basename(g$html))
             ev("guide_url", url = url); r <- TRUE
           } else r <- tryCatch({ .with_user_env(utils::browseURL(url)); TRUE }, error = function(e) e)
-          ev("guide_opened", ok = !inherits(r, "error"))
+          ev("guide_opened", ok = !inherits(r, "error"), url = url)
           if (inherits(r, "error")) ev("error", msg = paste("The browser could not be opened.", if (inherits(g, "error")) paste("The guide is at", GUIDE_URL) else paste("The guide is at", g$html, "and online at", GUIDE_URL))) },
         open_rstudio = { req(rv$h); if (lab_mode()) lab_dl(verify_script_path(rv$h$dir, a$folder)$script) else { r <- open_in_rstudio(rv$h$dir, a$folder); ev("rstudio", opened = isTRUE(r$opened), script = r$script, pair = r$pair) } },
         open_script = { req(rv$h); sp <- verify_script_path(rv$h$dir, a$folder)$script; if (lab_mode()) lab_dl(sp) else open_in_text_editor(sp) },

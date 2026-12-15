@@ -71,10 +71,10 @@ cause_pair_prepare <- function(h, pair, root = studies_root(), accept = NULL) {
   if (exists("mem_check")) { mc <- mem_check(CAUSE_MEMORY_GB(rows), "CAUSE", share = CAUSE_SAFE_SHARE); if (!mc$ok) stop(mc$msg, call. = FALSE) }
   rel <- file.path("02_datasets", "cause"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE); files <- character(2)
   for (k in 1:2) { tr <- ds[[k]]$recipe$trait; f <- file.path(rel, paste0(.ldsc_slug(tr), ".tsv.gz")); files[k] <- f
-    if (!file.exists(file.path(h$dir, f))) { m <- cause_prepare(ds[[k]]$data)
+    if (!prep_current(h$dir, f, ds[[k]]$recipe)) { m <- cause_prepare(ds[[k]]$data)
       if (nrow(m) < 200000L) stop(sprintf("\"%s\" has %s usable variants; CAUSE needs genome-wide summary statistics.", tr, format(nrow(m), big.mark = ",")))
       data.table::fwrite(m, file.path(h$dir, f), sep = "\t")
-      jf <- sub("\\.tsv\\.gz$", "_preparation.json", f); atomic_write_text(file.path(h$dir, jf), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
+      jf <- sub("\\.tsv\\.gz$", "_preparation.json", f); atomic_write_text(file.path(h$dir, jf), jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = ds[[k]]$recipe$original$sha256, dataset_key = ds_key(ds[[k]]$recipe)), attr(m, "ledger")), auto_unbox = TRUE, pretty = TRUE))
       manifest_register(h$dir, c(f, jf), role = "cause_input") } }
   rd <- file.path("04_across_pairs", "cause"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(rd, paste0(pair$folder, ".R"))
   writeLines(cause_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(lr$bfile, winslash = "/", mustWork = FALSE),
@@ -86,6 +86,9 @@ cause_pair_prepare <- function(h, pair, root = studies_root(), accept = NULL) {
 .cause_status_file <- function(dir, folder) file.path(dir, "04_across_pairs", "cause", paste0(folder, "_status.json"))
 cause_job_read <- function(h, pair) { f <- .cause_status_file(h$dir, pair$folder); if (!file.exists(f)) return(NULL); j <- tryCatch(jsonlite::fromJSON(f), error = function(e) NULL)
   if (!is.null(j) && identical(j$state, "running") && !is.null(j$pid) && !.pid_alive(j$pid)) j <- list(state = "stopped", msg = "The run stopped (the app or the computer was closed). Run it again.", time = j$time)
+  # Round 119 (I-239): a run whose R process never started (no process id long after it was started, or a log saying R could not start)
+  lg <- file.path(dirname(f), paste0(pair$folder, "_job.log"))
+  if (!is.null(j) && job_never_started(j$state, j$pid, j$time, lg)) j <- list(state = "error", msg = job_never_started_msg("The run", lg), time = j$time)
   j }
 cause_pair_start <- function(h, pair, root = studies_root(), accept = NULL) {
   j <- cause_job_read(h, pair); if (!is.null(j) && identical(j$state, "running")) stop("CAUSE is already running for this pair.")

@@ -14,6 +14,14 @@ writes the build prefix into them as plain text; `R CMD INSTALL`, `Rscript` and 
 start R through that launcher, so it must find its own folder wherever the runtime lives
 (including a folder whose name contains a space, such as /Applications/MR Studio.app).
 
+etc/Renviron and etc/Makeconf are rewritten too (relative to R_HOME), so no text file of R itself names
+the build folder.
+
+Run it again, with OLD_PREFIX and NEW_PREFIX both the runtime folder, after the last change to the runtime
+(Round 119, I-224): build 80 installed the Fortran compiler after the first run, the solver replaced r-base,
+and the reinstalled launcher named the build folder again, so every background job of the installed app
+failed ("ldpaths: No such file or directory").
+
 Usage: relocate_macos.py OLD_PREFIX NEW_PREFIX
   OLD_PREFIX  the folder the runtime was built in (as it appears in otool -L)
   NEW_PREFIX  the folder the runtime lives in now
@@ -97,15 +105,50 @@ def relocate_text_files(old, new):
             body = body.replace("SED=${MRGUI_PREFIX}/bin/sed", "SED=sed")
             text = lines[0] + "\n" + LAUNCHER_HEAD + body
             open(launcher, "w", encoding="utf-8").write(text)
+        elif old in text:
+            # Round 119 (I-235): the header is already there but a later reinstall (or the prefix passed first) left `old` in the
+            # body; rewrite it too, so running this twice in any order gives the same relocatable launcher
+            i = text.index(LAUNCHER_HEAD) + len(LAUNCHER_HEAD) if LAUNCHER_HEAD in text else 0
+            body = text[i:].replace(old, "${MRGUI_PREFIX}").replace("SED=${MRGUI_PREFIX}/bin/sed", "SED=sed")
+            open(launcher, "w", encoding="utf-8").write(text[:i] + body)
         if old in open(launcher, encoding="utf-8").read():
             problems.append(launcher)
-    ldpaths = os.path.join(r_home, "etc", "ldpaths")
-    if os.path.isfile(ldpaths):
-        text = open(ldpaths, encoding="utf-8").read()
-        text = text.replace(old, "${R_HOME}/../..")
-        open(ldpaths, "w", encoding="utf-8").write(text)
+    # etc/ldpaths is a shell script and etc/Renviron is read by R, and both expand ${R_HOME}; Makeconf is read by make, which
+    # expands $(R_HOME) (Round 119, I-224: Renviron and Makeconf added)
+    for name, home in (("ldpaths", "${R_HOME}"), ("Renviron", "${R_HOME}"), ("Makeconf", "$(R_HOME)")):
+        path = os.path.join(r_home, "etc", name)
+        if not os.path.isfile(path):
+            continue
+        text = open(path, encoding="utf-8").read()
+        if name == "Renviron":
+            # Round 119 (I-235): R does not expand ${R_HOME} inside a quoted default such as R_BZIPCMD=${R_BZIPCMD-'<prefix>/bin/bzip2'},
+            # so a rewritten path would stay literal. A default naming a build folder becomes the plain tool name, found on PATH.
+            # (also a default an earlier version of this script had rewritten to '${R_HOME}/...', which stayed literal)
+            text = re.sub(r"'((?:/|\$\{R_HOME\})[^']*)'", lambda m: "'" + os.path.basename(m.group(1)) + "'" if (old in m.group(1) or "/Users/runner/" in m.group(1) or "conda-bld" in m.group(1) or m.group(1).startswith("${R_HOME}")) else m.group(0), text)
+        text = text.replace(old + "/lib/R", home).replace(old, home + "/../..")
+        open(path, "w", encoding="utf-8").write(text)
         if old in text:
-            problems.append(ldpaths)
+            problems.append(path)
+    # Round 119 (I-234): bin/R at the top of the runtime is a second copy of the launcher; its own location is one folder higher, so
+    # it cannot share the relative header. It becomes a wrapper that runs lib/R/bin/R.
+    top = os.path.join(new, "bin", "R")
+    if os.path.isfile(top) and not os.path.islink(top):
+        with open(top, "rb") as fh:
+            head = fh.read(4096)
+        if head.startswith(b"#!") and (old.encode() in head or b"MRGUI_PREFIX" in head or b"Shell wrapper for R" in head):
+            with open(top, "w", encoding="utf-8") as fh:
+                fh.write('#!/bin/sh\n# MR Studio: runs R\'s own launcher, which finds its folder wherever the runtime lives.\n'
+                         'exec "$(cd "$(dirname "$0")/.." && pwd -P)/lib/R/bin/R" "$@"\n')
+    # fontconfig's first cache folder was the build folder (it cannot be written there); the per-user cache folders stay
+    fc = os.path.join(new, "etc", "fonts", "fonts.conf")
+    if os.path.isfile(fc):
+        text = open(fc, encoding="utf-8").read()
+        # any absolute cache folder outside the runtime is the build machine's (the build folder may differ from `old`)
+        kept = "\n".join(line for line in text.split("\n") if not (re.search(r"<cachedir>\s*/", line) and new not in line))
+        if kept != text:
+            open(fc, "w", encoding="utf-8").write(kept)
+        if old in kept:
+            problems.append(fc)
     return problems
 
 

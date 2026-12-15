@@ -297,7 +297,9 @@ import_missing <- function(mp, facts) {
   tmp <- tempfile("bim-"); dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE))
   ex <- if (!is.null(snps)) { writeLines(unique(snps[!is.na(snps)]), file.path(tmp, "x.txt")); c("--extract", shQuote(file.path(tmp, "x.txt"))) }
         else { utils::write.table(ranges, file.path(tmp, "r.txt"), sep = "\t", quote = FALSE, row.names = FALSE, col.names = FALSE); c("--extract", "range", shQuote(file.path(tmp, "r.txt"))) }
-  suppressWarnings(system2(plink_bin(), c("--bfile", shQuote(file.path(ld_panel_dir(), pop)), ex, "--make-just-bim", "--threads", "1", "--out", shQuote(file.path(tmp, "o"))), stdout = FALSE, stderr = FALSE))
+  # Round 119 (I-239): a PLINK that failed gave an empty panel (no variant found), silently; it now counts as no panel, like a missing one
+  st <- suppressWarnings(system2(plink_bin(), c("--bfile", shQuote(file.path(ld_panel_dir(), pop)), ex, "--make-just-bim", "--threads", "1", "--out", shQuote(file.path(tmp, "o"))), stdout = FALSE, stderr = FALSE))
+  if (!identical(as.integer(st), 0L) && !file.exists(file.path(tmp, "o.bim")) && !any(grepl("No variants remaining|0 variants", tryCatch(readLines(file.path(tmp, "o.log"), warn = FALSE), error = function(e) "")))) return(NULL)
   f <- file.path(tmp, "o.bim"); if (!file.exists(f)) return(data.frame(chr = character(), snp = character(), pos = numeric(), a1 = character(), a2 = character()))
   b <- utils::read.table(f, colClasses = c("character", "character", "NULL", "numeric", "character", "character"), col.names = c("chr", "snp", "cm", "pos", "a1", "a2"))
   b$chr <- .chr_norm(b$chr); b
@@ -461,6 +463,24 @@ dataset_validate <- function(d, facts = list(), label = "") {
   for (x in vc$review) add("REVIEW", "B11", "Effect, SE and P agreement", x, "Check the columns; a few disagreements can come from rounding.")
   if (!is.null(se)) { bad <- sum(!is.finite(se) | se <= 0); if (bad) add(if (bad > 0.01 * length(se)) "BLOCK" else "REVIEW", "B7", "Standard errors", sprintf("%s standard errors are missing, zero or negative.", fm(bad)), "Those variants cannot be used.") }
   if (!is.null(b) && binary) { big <- sum(abs(b) > 5, na.rm = TRUE); if (big) add("REVIEW", "B8", "Very large log odds ratios", sprintf("%s variants have |log OR| above 5 (odds ratio above 148).", fm(big)), "Check that the effects are log odds ratios.") }
+  # Round 119 (I-291): a binary GWAS whose effects are on the 0/1 scale (a linear model such as BOLT-LMM in UK Biobank), not log odds.
+  # SE x sqrt(2 f (1 - f) N) is about 1 / sqrt(k (1 - k)) for log odds ratios and sqrt(k (1 - k)) on the 0/1 scale (k: share of cases),
+  # so it is above 1 for log odds ratios and below 1 on the 0/1 scale whatever k is
+  kc <- suppressWarnings(as.numeric(facts$ncase %||% NA)[1]); kn <- suppressWarnings(as.numeric(facts$ncontrol %||% NA)[1]); has_k <- isTRUE(kc > 0 && kn > 0)
+  if (!is.null(se) && !is.null(f) && binary && is.null(facts$scale_conv) && (has_k || !is.null(n))) {
+    nn <- if (is.null(n)) rep(kc + kn, length(se)) else ifelse(is.finite(n) & n > 0, n, if (has_k) kc + kn else NA_real_)
+    ok <- is.finite(se) & se > 0 & is.finite(f) & f > 0.01 & f < 0.99 & is.finite(nn) & nn > 0
+    if (sum(ok) >= 5) { s <- stats::median(se[ok] * sqrt(2 * f[ok] * (1 - f[ok]) * nn[ok]))
+      # Round 119 (I-291, option 3): the scale is told apart without the counts (at least 2 for log odds ratios, at most 0.5 on the 0/1
+      # scale); converting needs k, so without the counts the row says why the conversion is not offered
+      if (s < 1 && has_k) { k <- kc / (kc + kn)
+        add("REVIEW", "B10", "Effects on the 0/1 scale", sprintf("With %s cases and %s controls, log odds ratios would give SE x sqrt(2 f (1 - f) N) near %s; this dataset gives %s, as effects on the 0/1 (linear) scale do, for example from BOLT-LMM in UK Biobank. Read as log odds ratios, its odds ratios are far too close to 1.", fm(kc), fm(kn), format(signif(1 / sqrt(k * (1 - k)), 2)), format(signif(s, 2))),
+          sprintf("Convert it to log odds ratios with Convert to log odds ratios (log OR = beta / (k (1 - k)), SE = se / (k (1 - k)), k = %s; Lloyd-Jones et al. 2018, PMID 29429966), or use a GWAS that reports log odds ratios. Report the scale.", format(signif(k, 3)))) }
+      else if (s < 1) add("REVIEW", "B10", "Effects on the 0/1 scale", sprintf("This dataset gives SE x sqrt(2 f (1 - f) N) = %s; log odds ratios give at least 2 and effects on the 0/1 (linear) scale at most 0.5 (for example from BOLT-LMM in UK Biobank). Read as log odds ratios, its odds ratios are far too close to 1.", format(signif(s, 2))),
+          "The numbers of cases and controls are not recorded, so k (the share of cases) is unknown and the effects cannot be converted here. Import it again with both counts, or use a GWAS that reports log odds ratios.") } }
+  if (!is.null(facts$scale_conv)) { cv <- facts$scale_conv
+    add("INFO", "B10", "Converted to log odds ratios", sprintf("The effects and standard errors were on the 0/1 (linear) scale and were converted on %s: log OR = beta / (k (1 - k)), SE = se / (k (1 - k)), with k = %s (%s cases, %s controls; Lloyd-Jones et al. 2018, PMID 29429966). The conversion is an approximation, best when k is small and the effects are modest.", cv$date %||% "", format(signif(as.numeric(cv$k), 3)), fm(as.numeric(cv$ncase)), fm(as.numeric(cv$ncontrol))),
+      "Undo conversion restores the original values; pairs run since then are marked until they are run again.") }
   if (is.null(f) || all(!is.finite(f))) add("INFO", "B9", "Allele frequencies", "The dataset has no effect allele frequencies.", "Palindromic variants cannot be aligned by frequency, and R2 and power use the panel or are not available.")
   else { mf <- sum(!is.finite(f)); if (mf) add("INFO", "B9", "Allele frequencies", sprintf("%s variants have no allele frequency.", fm(mf))) }
   if (!is.null(n)) { bad <- sum(is.finite(n) & n <= 0); if (bad) add("BLOCK", "B10", "Sample size", sprintf("%s variants have a sample size of 0 or less.", fm(bad)), "Map the right column or give the total sample size.")
@@ -692,6 +712,68 @@ recipe_read <- function(rf) {
   if (grepl("<U+", txt, fixed = TRUE)) {   # as JSON escapes (\u00f6), so even a quote or a backslash stays valid JSON; beyond U+FFFF as the character
     fx <- fix_uesc(gsub("<U\\+([0-9A-Fa-f]{4})>", "\\\\u\\1", txt)); if (!identical(fx, txt)) { txt <- fx; try(atomic_write_text(rf, txt), silent = TRUE) } }
   jsonlite::fromJSON(txt, simplifyVector = FALSE)
+}
+
+# ---- Round 119 (I-291): binary effects on the 0/1 (linear) scale, converted to log odds ratios only when the analyst asks ----------
+# A linear (mixed) model on a 0/1 trait (BOLT-LMM in UK Biobank) gives effects on the 0/1 scale. They are converted per dataset, on the
+# analyst's press: log OR = beta / (k (1 - k)) and SE = se / (k (1 - k)), k the share of cases (Lloyd-Jones et al. 2018). The original
+# tables are kept next to the converted ones ("<table>_scale01") so the conversion can be undone; the recipe records what was done.
+SCALE_REF <- "Lloyd-Jones LR, Robinson MR, Yang J, Visscher PM. Transformation of summary statistics from linear mixed model association on all-or-none traits to odds ratio. Genetics 2018;208:1397-1408. PMID 29429966"
+SCALE_TABLES <- c("standardised", "candidates", "instrument_selection", "instrument_selection_ties")
+scale_to_logodds <- function(beta, se, k) { a <- k * (1 - k); list(beta = beta / a, se = se / a) }
+#' The case and control counts of a dataset (its import answers, else the OpenGWAS source), NULL when either is unknown.
+scale_counts <- function(rec) {
+  num <- function(x) suppressWarnings(as.numeric(x %||% NA)[1])
+  kc <- num(rec$facts$ncase %||% rec$source$ncase); kn <- num(rec$facts$ncontrol %||% rec$source$ncontrol)
+  if (!isTRUE(kc > 0 && kn > 0)) return(NULL)
+  src <- if (!is.null(rec$facts$ncase) && !is.null(rec$facts$ncontrol)) "entered when the dataset was imported" else "the OpenGWAS record of the dataset"   # Round 119 (I-291 tick)
+  pm <- as.character(rec$facts$pmid %||% rec$source$pmid %||% "")[1]; if (is.na(pm) || !grepl("^[0-9]{1,9}$", pm)) pm <- ""
+  list(ncase = kc, ncontrol = kn, k = kc / (kc + kn), src = src, pmid = pm)
+}
+#' What a cache keyed by a dataset must change with: its checksum, and its conversion when it has one.
+ds_key <- function(rec) { s <- rec$original$sha256 %||% ""; cv <- rec$scale_conversion; if (is.null(cv)) s else paste0(s, ";logodds ", cv$date %||% "") }
+#' A prepared complete-GWAS file of a study is used again only while it was made from the dataset as it is now (before, a dataset
+#' converted to log odds ratios would have kept its file prepared from the 0/1-scale values). Files of earlier builds record only the
+#' checksum, which is the key of a dataset never converted.
+prep_current <- function(study_dir, f, rec) {
+  if (!file.exists(file.path(study_dir, f))) return(FALSE)
+  jf <- file.path(study_dir, sub("\\.(tsv|sumstats)\\.gz$", "_preparation.json", f)); j <- if (file.exists(jf)) tryCatch(jsonlite::fromJSON(jf), error = function(e) NULL) else NULL
+  if (is.null(j)) return(is.null(rec$scale_conversion))
+  identical(as.character(j$dataset_key %||% j$dataset_sha256 %||% ""), ds_key(rec))
+}
+.scale_recipe_write <- function(dir, rec) atomic_write_text(file.path(dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA))
+#' Round 119 (I-291 tick): the conversion runs only after the analyst ticked "I checked these counts against the original study"
+#' (confirmed = TRUE); the date of that confirmation is recorded with the conversion and reported.
+library_scale_convert <- function(trait, root = studies_root(), confirmed = FALSE) {
+  dir <- file.path(library_dir(root), basename(trait)); rec <- library_recipe(trait, root)
+  if (!is.null(rec$scale_conversion)) stop("\"", trait, "\" is already converted to log odds ratios (", rec$scale_conversion$date, ").", call. = FALSE)
+  if (!identical(rec$facts$kind, "binary")) stop("\"", trait, "\" is not a binary trait, so its effects are not converted to log odds ratios.", call. = FALSE)
+  kk <- scale_counts(rec)
+  if (is.null(kk)) stop("The numbers of cases and controls of \"", trait, "\" are not recorded, so k (the share of cases) is unknown and the effects cannot be converted. Import it again with both counts, or use a GWAS that reports log odds ratios.", call. = FALSE)
+  if (!isTRUE(confirmed)) stop("Tick \"I checked these counts against the original study\" for \"", trait, "\" before converting: k comes from these counts.", call. = FALSE)
+  tabs <- Filter(function(t) lib_table_exists(dir, t), SCALE_TABLES); done <- character()
+  for (t in tabs) { d <- lib_table_read(dir, t); if (!all(c("beta", "se") %in% names(d))) next
+    lib_table_write(d, dir, paste0(t, "_scale01")); cv <- scale_to_logodds(d$beta, d$se, kk$k); d$beta <- cv$beta; d$se <- cv$se
+    lib_table_write(d, dir, paste0(t, "_logodds")); done <- c(done, t) }
+  if (!length(done)) stop("\"", trait, "\" has no table with effects and standard errors to convert.", call. = FALSE)
+  rec$scale_conversion <- list(from = "0/1 (linear) scale", to = "log odds ratio", k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol,
+    formula = "log OR = beta / (k (1 - k)); SE = se / (k (1 - k)); k = cases / (cases + controls)", reference = SCALE_REF,
+    date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), tables = as.list(done), counts_source = kk$src, counts_confirmed = format(Sys.Date()))
+  rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "converted", date = rec$scale_conversion$date, k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol, counts_confirmed = rec$scale_conversion$counts_confirmed)))
+  .scale_recipe_write(dir, rec)
+  for (t in done) if (!file.rename(lib_table_path(dir, paste0(t, "_logodds")), lib_table_path(dir, t))) stop("Could not save the converted ", t, " table of \"", trait, "\".", call. = FALSE)
+  invisible(rec$scale_conversion)
+}
+library_scale_undo <- function(trait, root = studies_root()) {
+  dir <- file.path(library_dir(root), basename(trait)); rec <- library_recipe(trait, root); cv <- rec$scale_conversion
+  if (is.null(cv)) stop("\"", trait, "\" is not converted, so there is nothing to undo.", call. = FALSE)
+  tabs <- unlist(cv$tables); miss <- tabs[!file.exists(lib_table_path(dir, paste0(tabs, "_scale01")))]
+  if (length(miss)) stop("The original values of \"", trait, "\" (", paste(miss, collapse = ", "), ") are missing, so the conversion cannot be undone. Download or import the dataset again.", call. = FALSE)
+  for (t in tabs) if (!file.copy(lib_table_path(dir, paste0(t, "_scale01")), lib_table_path(dir, t), overwrite = TRUE)) stop("Could not restore the ", t, " table of \"", trait, "\".", call. = FALSE)
+  rec$scale_conversion <- NULL; now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
+  rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "undone", date = now, converted = cv$date)))
+  .scale_recipe_write(dir, rec); unlink(lib_table_path(dir, paste0(tabs, "_scale01")))
+  invisible(now)
 }
 
 #' Round 118 (I-65): the unit of the effect sizes, asked at import (SD, a stated unit, log odds, not stated) and kept in facts$unit

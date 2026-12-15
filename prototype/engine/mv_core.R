@@ -27,7 +27,7 @@ demo_mv_input <- function(exp_ids, out_id) {
   if ("eaf" %in% names(D) && any(is.finite(D$eaf))) D2$eaf <- D$eaf
   if ("p" %in% names(D)) D2$pval <- D$p
   if ("n" %in% names(D)) D2$samplesize <- D$n
-  suppressMessages(TwoSampleMR::format_data(D2, type = type, snp_col = "SNP", beta_col = "beta", se_col = "se", effect_allele_col = "effect_allele", other_allele_col = "other_allele",
+  .no_eaf_warning(TwoSampleMR::format_data(D2, type = type, snp_col = "SNP", beta_col = "beta", se_col = "se", effect_allele_col = "effect_allele", other_allele_col = "other_allele",
     eaf_col = "eaf", pval_col = "pval", samplesize_col = "samplesize"))
 }
 
@@ -293,7 +293,8 @@ mv_with_cov <- function(h, ex, input) {
 #' The library name of the multivariable set for these exposures and outcome (NULL when none is prepared yet).
 # Round 116 (I-37): a set is matched by content, so the same exposure data under another library name, or the exposures in another
 # order, reuse it. attr "perm" gives, for each requested exposure, its column in the stored set.
-.mv_key <- function(e, root) { h <- tryCatch(library_recipe(e, root)$original$sha256 %||% "", error = function(z) "?"); if (nzchar(h)) h else paste0("name:", e) }
+.mv_key <- function(e, root) { h <- tryCatch(ds_key(library_recipe(e, root)), error = function(z) "?")   # Round 119 (I-291): a converted dataset makes a new joint set
+  if (nzchar(h)) h else paste0("name:", e) }
 ogw_mv_find <- function(exp_ids, out_id, root = studies_root()) {
   ex <- sub("^lib:", "", unlist(exp_ids)); ou <- sub("^lib:", "", out_id)
   want <- unname(vapply(ex, .mv_key, "", root = root)); osha <- .mv_key(ou, root)
@@ -340,6 +341,7 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
     np[k] <- if (is.data.frame(raw) && all(c("target_snp.outcome", "SNP") %in% names(raw))) sum(!is.na(raw$target_snp.outcome) & nzchar(raw$target_snp.outcome) & raw$target_snp.outcome != raw$SNP) else 0L
     H <- al(.ogw_std(raw)); m <- if (is.null(H)) rep(NA_integer_, nrow(d)) else match(d$variant_id, H$SNP); found[k] <- sum(!is.na(m))
     d[[sprintf("beta_x_%d", k)]] <- if (is.null(H)) NA_real_ else H$beta.outcome[m]; d[[sprintf("se_x_%d", k)]] <- if (is.null(H)) NA_real_ else H$se.outcome[m]
+    cvx <- ds[[k]]$recipe$scale_conversion; if (!is.null(cvx)) { cv <- scale_to_logodds(d[[sprintf("beta_x_%d", k)]], d[[sprintf("se_x_%d", k)]], as.numeric(cvx$k)); d[[sprintf("beta_x_%d", k)]] <- cv$beta; d[[sprintf("se_x_%d", k)]] <- cv$se }   # Round 119 (I-291): as the library copy was converted
     nn <- if (!is.null(H) && "samplesize.outcome" %in% names(H)) H$samplesize.outcome[m] else rep(NA_real_, nrow(d))
     d[[sprintf("n_x_%d", k)]] <- ifelse(is.finite(nn), nn, suppressWarnings(as.numeric(ds[[k]]$recipe$facts$n %||% NA)))
   }
@@ -348,6 +350,7 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
   H <- al(.ogw_std(.ogw_do(backend$outcome(U$key, oid, !identical(op$proxies, FALSE), as.numeric(op$rsq %||% 0.8), as.numeric(op$maf_threshold %||% 0.3), jwt))))
   m <- if (is.null(H)) rep(NA_integer_, nrow(d)) else match(d$variant_id, H$SNP)
   d$beta_y <- if (is.null(H)) NA_real_ else H$beta.outcome[m]; d$se_y <- if (is.null(H)) NA_real_ else H$se.outcome[m]
+  cvy <- od$recipe$scale_conversion; if (!is.null(cvy)) { cv <- scale_to_logodds(d$beta_y, d$se_y, as.numeric(cvy$k)); d$beta_y <- cv$beta; d$se_y <- cv$se }   # Round 119 (I-291)
   d$n_y <- if (!is.null(H) && "samplesize.outcome" %in% names(H)) H$samplesize.outcome[m] else NA_real_
   d$mr_keep <- stats::complete.cases(d[, c(sprintf("beta_x_%d", seq_len(K)), sprintf("se_x_%d", seq_len(K)), "beta_y", "se_y")])
   led$found <- found; led$found_outcome <- sum(!is.na(m)); led$final <- sum(d$mr_keep); led$exposure_proxies <- prx_on; led$proxy_rsq <- prx_rsq; led$found_by_proxy <- np

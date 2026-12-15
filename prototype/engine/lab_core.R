@@ -75,7 +75,7 @@ lab_route <- function(req) {
     return(send(x$file, .lab_type(x$name), x$name))
   }
   if (grepl("^/lab/guide/[A-Za-z0-9_.-]+$", path)) {
-    f <- file.path(settings_dir(), "guide", basename(path))
+    f <- file.path(guide_dir(), basename(path))   # Round 119 (I-219)
     if (!file.exists(f) || grepl("^[.]", basename(path))) return(nf)
     return(send(f, .lab_type(f)))
   }

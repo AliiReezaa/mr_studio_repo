@@ -17,6 +17,29 @@
 
 BG_ACTIONS <- list()          # name -> function(h, a, ev); filled in app.R next to the screen messages they answer
 BG_POLL_S <- 0.5
+# Round 119 (I-272): the smallest job, for Run diagnostics: it proves that a job starts through the same launcher, loads the engine and reports
+BG_ACTIONS$diag_ping <- function(h, a, ev) ev("pong", pid = Sys.getpid())
+#' Run diagnostics (I-272): start diag_ping exactly as every background job starts (bg_start, rscript_background, the bundle's R) and wait for
+#' its status to reach done. Build 80 found Rscript but every job died at start (I-224); finding the file proved nothing.
+diag_job_check <- function(timeout = 30, engine = getOption("mrgui.engine_dir", "")) {
+  if (!nzchar(engine) || !file.exists(file.path(engine, "bg_core.R"))) return(list(ok = FALSE, detail = "the engine folder is not known to this process, so no job could be started"))
+  d <- tempfile("mrstudio-diag-"); dir.create(d, recursive = TRUE); t0 <- Sys.time()
+  job <- tryCatch(bg_start(d, "diag_ping", list(), engine = engine, attach = FALSE), error = function(e) e)
+  if (inherits(job, "condition")) return(list(ok = FALSE, detail = paste("the job could not be started:", conditionMessage(job))))
+  log <- file.path(job, "job.log"); st <- ""
+  repeat {
+    st <- .bg_status(job)$state %||% ""; el <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+    if (st %in% c("done", "error") || el > timeout) break
+    if (any(grepl(JOB_FATAL, job_log_tail(log, 20L)))) { st <- "error"; break }
+    if (el > 5 && is.null(.bg_status(job)$pid) && length(job_log_tail(log, 1L))) { st <- "error"; break }   # no R process, and the launcher wrote why
+    Sys.sleep(0.25)
+  }
+  el <- as.numeric(difftime(Sys.time(), t0, units = "secs")); ok <- identical(st, "done") && any(grepl('"t":\\[?"pong', readLines(file.path(job, "events.jsonl"), warn = FALSE)))
+  tl <- job_log_tail(log, 6L)
+  if (ok) { unlink(d, recursive = TRUE); return(list(ok = TRUE, detail = sprintf("a test job started, loaded the engine and finished in %.1f s", el))) }
+  list(ok = FALSE, detail = paste0(if (identical(st, "error")) "the test job failed" else if (identical(st, "done")) "the test job ended without its result" else sprintf("the test job did not finish within %d s", as.integer(timeout)),
+    "; background tasks (Run, downloads, checks) will not work. ", if (length(tl)) paste("Its log:", paste(tl, collapse = " | ")) else "Its log is empty.", " Folder: ", job))
+}
 
 .bg_jobs_dir <- function(study_dir) file.path(study_dir, ".engine", "jobs")
 .bg_alive <- function(pid) {
@@ -25,15 +48,52 @@ BG_POLL_S <- 0.5
   if (.Platform$OS.type == "windows") any(grepl(paste0(" ", pid, " "), suppressWarnings(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid))), stdout = TRUE, stderr = FALSE))))
   else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L)
 }
+# Round 119 (I-225): a job whose R process never started (build 80: a broken launcher) wrote no pid and no event, and its status stayed
+# "running" for ever, so the screen waited for ever ("Checking..."). A job without a pid after BG_START_S seconds, or whose log shows that
+# R could not start, has failed; so has one whose process ended without a result. Its status is then written as error, with the log tail.
+BG_START_S <- 120
+.bg_log_tail <- function(job, n = 8L) { f <- file.path(job, "job.log"); if (!file.exists(f)) return(character())
+  x <- tryCatch(readLines(f, warn = FALSE), error = function(e) character()); utils::tail(x[nzchar(trimws(x))], n) }
+.bg_dead <- function(job, s = .bg_status(job), now = Sys.time()) {
+  if (!identical(s$state, "running")) return(FALSE)
+  if (!is.null(s$pid)) return(!.bg_alive(s$pid))
+  age <- as.numeric(difftime(now, as.POSIXct(s$started %||% "", format = "%Y-%m-%d %H:%M:%S"), units = "secs"))
+  if (!(length(age) == 1L && is.finite(age) && age >= 0)) return(FALSE)   # a clock set back: wait for the pid
+  # Round 119 (I-236): only messages that mean R could not start, and only after a short grace time; "ignoring environment value of
+  # R_HOME" is a warning printed by a launcher that then starts normally, so it no longer counts (JOB_FATAL is in resource_core.R)
+  age > BG_START_S || (age > BG_GRACE_S && any(grepl(JOB_FATAL, .bg_log_tail(job, 20L))))
+}
+BG_GRACE_S <- 10
+#' Round 119 (I-236): write the error status of a dead job only if the job itself has not written a result meanwhile (it is a second writer
+#' of status.json: a job that wrote done and ended between the two reads was recorded as failed). TRUE when it was written.
+.bg_mark_dead <- function(job, s) {
+  s2 <- .bg_status(job); if (!identical(s2$state, "running") || !identical(s2$pid, s$pid)) return(FALSE)
+  .bg_write_status(job, state = "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), reason = .bg_fail_msg(job, s)); TRUE }
+.bg_fail_msg <- function(job, s = .bg_status(job)) {
+  sprintf("The background task (%s) stopped before it finished: its R process %s. What was saved is kept. %s",
+          gsub("_", " ", s$t %||% "analysis"), if (is.null(s$pid)) "did not start" else "ended without a result",
+          if (identical(s$t, "run_pair")) "Run the study again to finish it." else if (.bg_can_retry(job, s)) "Use Retry to start it again." else "Start it again from its own button.") }
+#' Round 119 (I-236): Retry is offered only for a job of a study (bg_retry accepts no other); a check of another person's package
+#' (verify_run) keeps its job folder in the settings, so it is started again from its own button.
+.bg_can_retry <- function(job, s = .bg_status(job)) !identical(s$t, "run_pair") && nzchar(tryCatch(as.character(readRDS(file.path(job, "args.rds"))$study %||% ""), error = function(e) ""))
+#' Round 119 (I-225): start a failed job of the open study again with the same action and arguments. Only a job folder of that study.
+bg_retry <- function(study_dir, job) {
+  d <- normalizePath(.bg_jobs_dir(study_dir), winslash = "/", mustWork = FALSE); job <- normalizePath(as.character(job %||% ""), winslash = "/", mustWork = FALSE)
+  if (!nzchar(job) || !identical(dirname(job), d) || !file.exists(file.path(job, "args.rds"))) stop("That task cannot be started again from here; start it from its own button.", call. = FALSE)
+  x <- readRDS(file.path(job, "args.rds")); if (identical(x$t, "run_pair")) stop("Run the study again to finish it.", call. = FALSE)
+  list(t = x$t, a = x$a)
+}
 .bg_status <- function(job) { f <- file.path(job, "status.json"); if (!file.exists(f)) return(list()); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) }
-.bg_write_status <- function(job, ...) { s <- .bg_status(job); s[names(list(...))] <- list(...); f <- file.path(job, "status.json"); tmp <- paste0(f, ".tmp")
+.bg_write_status <- function(job, ...) { s <- .bg_status(job); s[names(list(...))] <- list(...); f <- file.path(job, "status.json"); tmp <- paste0(f, ".", Sys.getpid(), ".tmp")   # Round 119 (I-236): one temp name per writer
   writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null"), tmp); file.rename(tmp, f); invisible(s) }
 
 #' The jobs of a study that are still running (their process is alive).
 bg_running <- function(study_dir) {
   d <- .bg_jobs_dir(study_dir); if (!dir.exists(d)) return(character())
   j <- list.dirs(d, recursive = FALSE)
-  j[vapply(j, function(x) { s <- .bg_status(x); identical(s$state, "running") && .bg_alive(s$pid) }, TRUE)]
+  j[vapply(j, function(x) { s <- .bg_status(x); if (!identical(s$state, "running")) return(FALSE)
+    if (.bg_dead(x, s)) return(!.bg_mark_dead(x, s) && identical(.bg_status(x)$state, "running"))   # Round 119 (I-225, I-236)
+    TRUE }, TRUE)]
 }
 
 #' Round 107: the pair-run jobs of a study still running but not started by this window (for example from before MR Studio was closed):
@@ -65,6 +125,8 @@ bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine
 
 #' The job itself, in the background process: loads the engine as main.R does, runs the action, writes its messages.
 bg_job_run <- function(engine, job) {
+  # Round 119 (I-236): a job already marked failed (it took too long to start) does not run after all: the screen offered Retry instead
+  if (!identical(.bg_status(job)$state, "running")) return(invisible(FALSE))
   .bg_write_status(job, pid = Sys.getpid())
   # Round 90: a UTF-8 locale before the engine is read, so its texts (arrows, Greek letters) reach the screen as written; a process started
   # without one (no LANG) sent "LDL <e2><86><92> CHD" (Windows R uses UTF-8 already)
@@ -96,7 +158,13 @@ bg_poll <- function(job, from = 0) {
   lines <- character(); at <- from
   if (n > from) { con <- file(f, "rb"); on.exit(close(con)); seek(con, from); raw <- readBin(con, "raw", n - from)
     cut <- max(c(0L, which(raw == as.raw(10L)))); if (cut > 0) { lines <- strsplit(rawToChar(raw[seq_len(cut)]), "\n", fixed = TRUE)[[1]]; Encoding(lines) <- "UTF-8"; at <- from + cut } }   # Round 90: the job writes UTF-8; marked so, whatever this process's locale
-  s <- .bg_status(job); gone <- identical(s$state, "running") && !is.null(s$pid) && !.bg_alive(s$pid)
-  if (gone) lines <- c(lines, as.character(jsonlite::toJSON(list(t = "error", msg = "The analysis stopped unexpectedly (its process ended). What was saved is kept; run it again to finish it."), auto_unbox = TRUE)))
+  s <- .bg_status(job); gone <- .bg_dead(job, s) && .bg_mark_dead(job, s)   # Round 119 (I-225, I-236): also a job whose process never started
+  if (!gone && !identical(s$state, .bg_status(job)$state)) return(bg_poll(job, from))   # the job wrote its result meanwhile: read it all
+  if (gone) { msg <- .bg_fail_msg(job, s)
+    if (file.exists(f) && file.size(f) > at) { con2 <- file(f, "rb"); raw <- readBin(con2, "raw", file.size(f)); close(con2); raw <- raw[-seq_len(at)]   # lines written before it ended
+      cut <- max(c(0L, which(raw == as.raw(10L)))); if (cut > 0) { more <- strsplit(rawToChar(raw[seq_len(cut)]), "\n", fixed = TRUE)[[1]]; Encoding(more) <- "UTF-8"; lines <- c(lines, more); at <- at + cut } }
+    lines <- c(lines, as.character(jsonlite::toJSON(list(t = "error", msg = msg, job = normalizePath(job, winslash = "/", mustWork = FALSE), job_t = s$t %||% "", log = .bg_log_tail(job),
+                                                          retry = .bg_can_retry(job, s)), auto_unbox = TRUE)),
+               if (nzchar(s$t %||% "")) as.character(jsonlite::toJSON(list(t = "live_end", act = s$t), auto_unbox = TRUE))) }
   list(lines = lines[nzchar(lines)], at = at, done = s$state %in% c("done", "error") || gone, ok = identical(s$state, "done"))
 }

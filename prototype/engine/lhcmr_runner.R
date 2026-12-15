@@ -19,6 +19,9 @@ LHCMR_RUNNER_SRC <- r"--(lhcmr_schedule <- function(X, FUN, stage = 1L, ck = "un
   f <- file.path(ck, sprintf("stage%d_%03d.rds", stage, seq_len(n))); key <- vapply(X, function(x) digest::digest(x), "")
   have <- function(i) file.exists(f[i]) && identical(tryCatch(readRDS(f[i])$key, error = function(e) ""), key[i])
   fork <- .Platform$OS.type != "windows"
+  # Round 119 (I-239): a unit whose fit fails (or whose worker crashes) saved nothing and was started again in the next batch, for ever,
+  # while the status said "running"; after 3 failed tries the run stops with the worker's error
+  tries <- integer(n); why <- character(n)
   repeat {
     todo <- which(!vapply(seq_len(n), have, TRUE)); if (!length(todo)) break
     mi <- mem(); fits <- if (is.finite(mi$available_gb)) floor(safe_share * mi$available_gb / per_worker_gb) else 1L
@@ -28,18 +31,21 @@ LHCMR_RUNNER_SRC <- r"--(lhcmr_schedule <- function(X, FUN, stage = 1L, ck = "un
     st("running", sprintf("LHC-MR %s: %d of %d done, %d worker%s.", lab, n - length(todo), n, k, if (k == 1L) "" else "s"))
     batch <- utils::head(todo, k)
     if (!fork) { for (i in batch) saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); next }
-    left <- lapply(batch, function(i) parallel::mcparallel({ saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); TRUE }, silent = TRUE))
+    jobs <- lapply(batch, function(i) parallel::mcparallel({ saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); TRUE }, silent = TRUE)); left <- jobs; low <- FALSE
     while (length(left)) {
       done <- parallel::mccollect(left, wait = FALSE, timeout = poll)
+      for (p in names(done)) if (inherits(done[[p]], "try-error")) { b <- batch[vapply(jobs, function(j) identical(as.character(j$pid), p), TRUE)]; if (length(b)) why[b] <- trimws(as.character(done[[p]])) }
       if (length(done)) left <- Filter(function(j) !(as.character(j$pid) %in% names(done)), left)
       if (!length(left)) break
       mi <- mem()
       if (is.finite(mi$available_gb) && mi$available_gb < max(1, floor_share * mi$total_gb)) {   # memory low: stop this batch, fewer workers next
         for (j in left) tools::pskill(j$pid); invisible(suppressWarnings(parallel::mccollect(left, wait = TRUE)))
-        state$k <- max(0L, k %/% 2L); state$cool <- 3L
+        state$k <- max(0L, k %/% 2L); state$cool <- 3L; low <- TRUE
         st("running", sprintf("Free memory fell to %.1f GB: continuing with %d worker%s.", mi$available_gb, state$k, if (state$k == 1L) "" else "s")); break
       }
     }
+    if (!low) for (i in batch) if (!have(i)) { tries[i] <- tries[i] + 1L
+      if (tries[i] >= 3L) stop(sprintf("LHC-MR %s: fit %d of %d failed 3 times%s", lab, i, n, if (nzchar(why[i])) paste0(" (", why[i], ")") else " (its worker ended without a result)"), call. = FALSE) }
   }
   lapply(seq_len(n), function(i) readRDS(f[i])$value)
 }
