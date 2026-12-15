@@ -6072,6 +6072,27 @@ local({
       all(vapply(c('"validate"', '"run_pair"', "sample_check(h)", "verify_pair(", '"build_package"', "\\\\.png$", "\\\\.pdf$", "Fontconfig", "plink_bin()"), function(k) grepl(k, e2e, fixed = TRUE), TRUE)))
 })
 local({
+  # Round 119 (I-301, build-81): relocation turned Makeconf's first line R_HOME=<prefix>/lib/R into R_HOME=$(R_HOME), which make
+  # refuses as a recursive variable, so mixtools would not compile on macOS arm64; the line must go (R CMD exports R_HOME).
+  # The Windows build-path check flagged two helper scripts that the app never runs (OpenSSL c_rehash.pl, a gdb helper).
+  py <- Sys.which("python3"); repo <- normalizePath(file.path(args_dir, "..", ".."))
+  ok <- if (!nzchar(py)) TRUE else {
+    td <- tempfile("reloc301-"); new <- file.path(td, "runtime"); for (d in c("lib/R/bin", "lib/R/etc")) dir.create(file.path(new, d), recursive = TRUE)
+    writeLines(c("#!/bin/sh", "# Shell wrapper for R executable.", paste0("R_HOME_DIR=", new, "/lib/R")), file.path(new, "lib/R/bin/R"))
+    writeLines(c(paste0("R_HOME=", new, "/lib/R"), "LIBR = -L\"$(R_HOME)/lib\" -lR"), file.path(new, "lib/R/etc/Makeconf"))
+    rl <- file.path(repo, "prototype", "ci", "relocate_macos.py")
+    s1 <- system2(py, c(shQuote(rl), shQuote(new), shQuote(new)), stdout = TRUE, stderr = TRUE); s2 <- system2(py, c(shQuote(rl), shQuote(new), shQuote(new)), stdout = TRUE, stderr = TRUE)
+    mk <- readLines(file.path(new, "lib/R/etc/Makeconf"))
+    app <- file.path(td, "app"); for (d in c("runtime/Library/bin", "runtime/Library/lib")) dir.create(file.path(app, d), recursive = TRUE)
+    writeLines("my $d = 'D:\\a\\x';", file.path(app, "runtime/Library/bin/c_rehash.pl")); writeLines("p = 'D:/a/y'", file.path(app, "runtime/Library/lib/-gdb.py"))
+    g <- system2(py, c(shQuote(file.path(repo, "prototype", "ci", "check_build_paths.py")), shQuote(app)), stdout = TRUE, stderr = TRUE)
+    is.null(attr(s1, "status")) && is.null(attr(s2, "status")) && !any(grepl("^R_HOME[ \t]*=", mk)) && identical(mk, "LIBR = -L\"$(R_HOME)/lib\" -lR") &&
+      is.null(attr(g, "status")) && any(grepl("0 text files name a build folder", g, fixed = TRUE)) }
+  expect("Round 119 I-301: relocation drops Makeconf's own R_HOME line (no recursive R_HOME for make), and the build-path check allows the unused c_rehash.pl and gdb helper scripts", isTRUE(ok))
+})
+expect("Round 119 I-303: a saved instrument screen whose notes (or variants, regions) arrive as one string, not a list, still shows on Check (no R.notes.map crash, no endless Loading)", grepl("['notes', 'variants', 'regions'].forEach((q) => { if (r[q] != null && !Array.isArray(r[q])) r[q] = [r[q]]; })", js119, fixed = TRUE) && grepl("[].concat(L.notes || []).map(esc)", js119, fixed = TRUE))
+expect("Round 119 I-307: a Word file with an optional block left out (NULL) is still written, so the palindromic-variant comparison no longer stops the package with EXPR must be a length 1 vector", { f307 <- tempfile(fileext = ".docx"); isTRUE(tryCatch({ docx_write(f307, list(list(type = "title", text = "a"), NULL, list(type = "p", text = "b"))); file.exists(f307) }, error = function(e) FALSE)) })
+local({
   # Round 119 (I-236), watcher review of I-225: a launcher warning does not kill a starting job; a job that wrote done is never overwritten
   # with error; a job marked failed does not run after all; Retry only for a job of a study
   mk <- function(age, log = character(), state = "running", pid = NULL, study = "x") { j <- file.path(tempfile("j236-"), "jobs", "validate_1"); dir.create(j, recursive = TRUE)

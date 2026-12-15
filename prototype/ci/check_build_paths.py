@@ -30,7 +30,7 @@ ALLOW = [
     "*/library/XML/scripts/*", "*/library/data.table/cc", "*/etc/fonts/conf.d/README", "*/tdbc*/*", "*/itcl*/*", "*/share/terminfo/*",
     "*/lib/R/etc/Makeconf", "*/Lib/R/etc/*/Makeconf", "*/lib/R/etc/*/Makeconf",
     # command-line tools of the bundled libraries, never run by the app
-    "*/bin/hwloc-*", "*/bin/c_rehash", "*/bin/cairo-trace", "*/bin/compile_et", "*/bin/xml2-config", "*/bin/xmlcatalog",
+    "*/bin/hwloc-*", "*/bin/c_rehash", "*/bin/c_rehash.pl", "*-gdb.py", "*/bin/cairo-trace", "*/bin/compile_et", "*/bin/xml2-config", "*/bin/xmlcatalog",
     # the engine's own tests and comments quote build-folder paths on purpose
     "*/engine/test_*.R",
 ]

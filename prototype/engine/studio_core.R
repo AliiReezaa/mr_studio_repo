@@ -967,8 +967,8 @@ sample_check <- function(h) {
 }
 #' Round 106: the system's own folder picker for the studies folder (macOS choose folder, Windows choose.dir). Returns the chosen
 #' path, or "" when the user cancels; stops with a message where no picker is available (then the path is typed as before).
-pick_folder <- function(start = "") {
-  prompt <- "Choose the folder for your MR Studio studies"
+pick_folder <- function(start = "", purpose = "") {
+  prompt <- if (identical(purpose, "verify")) "Choose the MR Studio package folder to check (or the folder a capsule was unpacked to)" else "Choose the folder for your MR Studio studies"
   if (.Platform$OS.type == "windows") { p <- utils::choose.dir(default = if (nzchar(start) && dir.exists(start)) normalizePath(start, winslash = "\\") else "", caption = prompt)
     return(if (is.na(p)) "" else normalizePath(p, winslash = "/", mustWork = FALSE)) }
   if (identical(Sys.info()[["sysname"]], "Darwin")) {

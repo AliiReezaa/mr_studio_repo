@@ -49,7 +49,7 @@ verify_versions <- function(src) {
   pk <- if (nzchar(src$pkgs %||% "") && file.exists(src$pkgs)) tryCatch(utils::read.csv(src$pkgs, stringsAsFactors = FALSE), error = function(e) NULL) else NULL
   ses <- if (nzchar(src$session %||% "") && file.exists(src$session)) readLines(src$session, warn = FALSE) else character(); rv <- grep("^R version", ses, value = TRUE)[1]
   r <- data.frame(item = "R", used = if (is.na(rv)) "not recorded" else sub("^R version ([0-9.]+).*$", "\\1", rv), present = paste(R.version$major, R.version$minor, sep = "."), stringsAsFactors = FALSE)
-  if (!is.null(pk) && nrow(pk) && all(c("package", "version") %in% names(pk))) r <- rbind(r, data.frame(item = pk$package, used = paste0(pk$version, ifelse(nzchar(pk$commit %||% ""), paste0(" (", substr(pk$commit, 1, 7), ")"), "")),
+  if (!is.null(pk) && nrow(pk) && all(c("package", "version") %in% names(pk))) r <- rbind(r, data.frame(item = pk$package, used = paste0(pk$version, ifelse(!is.na(pk$commit %||% "") & nzchar(pk$commit %||% "") & (pk$commit %||% "") != "NA", paste0(" (", substr(pk$commit, 1, 7), ")"), "")),
     present = vapply(pk$package, function(p) { v <- suppressWarnings(tryCatch(utils::packageDescription(p)$Version, error = function(e) NULL)); if (is.null(v) || (length(v) == 1L && is.na(v))) "not installed" else as.character(v) }, ""), stringsAsFactors = FALSE))
   r$same <- vapply(seq_len(nrow(r)), function(i) if (identical(r$used[i], "not recorded")) NA else identical(sub(" .*$", "", r$used[i]), r$present[i]), TRUE); rownames(r) <- NULL; r }
 #' The verdict in words.

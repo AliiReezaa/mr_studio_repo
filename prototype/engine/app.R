@@ -790,7 +790,7 @@ mr_server <- function(engine_dir) {
         run_end = { keep_awake_stop()
           if (!lab_mode() && isTRUE(settings_read()$notify)) { d <- as.integer(a$done %||% 0); n <- as.integer(a$total %||% 0)
             notify_done("MR Studio", sprintf("%s finished: %d of %d pair%s saved.", if (nzchar(a$study %||% "")) a$study else "The analysis", d, n, if (n == 1) "" else "s")) } },
-        folder_pick = { r <- tryCatch(if (lab_mode()) stop("On the lab server there is no folder picker; upload a capsule .zip instead.") else .with_user_env(pick_folder(a$start %||% "")), error = function(e) e)   # Round 106: the system's folder picker
+        folder_pick = { r <- tryCatch(if (lab_mode()) stop("On the lab server there is no folder picker; upload a capsule .zip instead.") else .with_user_env(pick_folder(a$start %||% "", a$purpose %||% "")), error = function(e) e)   # Round 106: the system's folder picker
           if (inherits(r, "error")) ev("folder_picked", ok = FALSE, purpose = a$purpose %||% "", msg = paste(conditionMessage(r), "You can type the path instead.")) else ev("folder_picked", ok = TRUE, purpose = a$purpose %||% "", path = r) },
         open_guide = {   # Round 72: the user guide and tutorial, in the default browser (a fixed address, never one from the page)
           st <- as.character(a$step %||% "")[1]; st <- if (length(st) && !is.na(st) && st %in% names(GUIDE_STEP_ANCHORS)) st else ""   # Round 119 (I-142): the offline copy, at the step's section; only known step names

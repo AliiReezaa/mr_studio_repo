@@ -126,6 +126,10 @@ def relocate_text_files(old, new):
             # (also a default an earlier version of this script had rewritten to '${R_HOME}/...', which stayed literal)
             text = re.sub(r"'((?:/|\$\{R_HOME\})[^']*)'", lambda m: "'" + os.path.basename(m.group(1)) + "'" if (old in m.group(1) or "/Users/runner/" in m.group(1) or "conda-bld" in m.group(1) or m.group(1).startswith("${R_HOME}")) else m.group(0), text)
         text = text.replace(old + "/lib/R", home).replace(old, home + "/../..")
+        if name == "Makeconf":
+            # Makeconf's first line defines R_HOME itself; rewritten it reads R_HOME=$(R_HOME), which make refuses as a
+            # recursive variable (build-81, macOS arm64: mixtools would not compile). R CMD always exports R_HOME, so the line goes.
+            text = re.sub(r"(?m)^R_HOME[ \t]*=[ \t]*\$\(R_HOME\)[ \t]*\n?", "", text)
         open(path, "w", encoding="utf-8").write(text)
         if old in text:
             problems.append(path)
