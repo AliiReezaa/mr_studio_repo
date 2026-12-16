@@ -271,7 +271,7 @@ BG_ACTIONS$bidir_cml <- function(h, a, ev) { t <- "bidir_cml"   # Round 63: bidi
           .say("Bidirectional MR-cML: estimating both directions together for each pair of traits", "Fitting both directions jointly allows for the reverse effect when estimating each one.")
           res <- bidir_cml_run(h, ui_state_get(h$con, "pairs") %||% list())
           ev("bidir_cml", rows = unlist(lapply(names(res), function(k) { r <- res[[k]]; if (!is.data.frame(r)) return(list())
-            lapply(seq_len(nrow(r)), function(i) c(list(forward = k), as.list(r[i, , drop = FALSE]))) }), recursive = FALSE), errors = Filter(Negate(is.data.frame), res))
+            lapply(seq_len(nrow(r)), function(i) c(list(forward = k, scale_stale = as.list(attr(r, "scale_stale") %||% character())), as.list(r[i, , drop = FALSE]))) }), recursive = FALSE), errors = Filter(Negate(is.data.frame), res))   # Round 119 (I-296): scale_stale
         }
 
 BG_ACTIONS$build_package <- function(h, a, ev) { t <- "build_package"
@@ -593,6 +593,8 @@ mr_server <- function(engine_dir) {
         mv_corr = bg_go("mv_corr", a),
         validate = bg_go("validate", a),   # Round 116 (I-23)
         scale_convert = bg_go("scale_convert", a),   # Round 119 (I-291, option 3)
+        scale_counts = { r <- tryCatch(library_scale_counts_set(sub("^lib:", "", as.character(a$id %||% "")), a$ncase, a$ncontrol, a$source), error = function(e) e)   # Round 119 (I-294)
+          ev("scale_counts_done", id = a$id, ok = !inherits(r, "error"), msg = if (inherits(r, "error")) conditionMessage(r) else "") },
         plan_update = { req(rv$h); study_plan_save(rv$h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg))) },
         journal_presets = ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list())),   # Round 119 (I-154)
         journal_presets_save = { er <- tryCatch({ journal_presets_save(a$presets %||% list()); NULL }, error = function(e) conditionMessage(e)); ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list()), error = er) },

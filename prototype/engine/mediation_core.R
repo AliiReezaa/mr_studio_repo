@@ -124,8 +124,13 @@ mediation_run <- function(h, pairs, ci_level = 0.95, uni_method = "ivw_mre") {
   if (any(vapply(mm, is.null, TRUE))) return(NULL)
   jt <- role("joint"); x_id <- strsplit(.mv_ids(h, mm[[1]]$direct), "|", fixed = TRUE)[[1]][1]
   sc <- tryCatch(.est_df(pair_payload(h$dir, tot[[1]]$folder))$scale[1], error = function(e) "beta")
+  # Round 119 (I-296): every step must have run on the same scale of each dataset; a conversion to log odds ratios between runs would
+  # combine two scales, so the analysis stops and says which pairs to run again. Results from a scale changed since are marked.
+  fo <- unique(c(vapply(c(tot, med), `[[`, "", "folder"))); st <- pairs_scale_state(h$dir, fo)
+  if (length(st$mixed)) stop(sprintf("The pairs of this mediation ran on different scales of %s: it was converted to log odds ratios (or the conversion was undone) between their runs. Run all the pairs of the mediation again, then combine them.", paste(st$mixed, collapse = " and ")), call. = FALSE)
   spec <- list(x_id = x_id, y_id = ds_run_side("", f0$y)$id, x_label = ds_label(tot[[1]]$ex, tot[[1]]$exName), y_label = ds_label(tot[[1]]$out, tot[[1]]$outName), scale = sc %||% "beta", ci_level = ci_level, uni_method = uni_method,
-               total = tot[[1]]$folder, mediators = mm, joint = if (length(jt) && length(ms) > 1) jt[[1]]$folder else NULL)
+               total = tot[[1]]$folder, mediators = mm, joint = if (length(jt) && length(ms) > 1) jt[[1]]$folder else NULL, scale_stale = st$stale,
+               bin_med = Filter(nzchar, vapply(mm, function(m) { r <- tryCatch(library_recipe(sub("^lib:", "", ds_lib_id(m$id) %||% "")), error = function(e) NULL); if (identical(r$facts$kind, "binary")) m$label else "" }, "")))   # Round 119 (I-296)
   rel <- file.path("04_across_pairs", "mediation"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
   sf <- file.path(h$dir, rel, "mediation.R"); writeLines(mediation_script(spec), sf)
   old <- setwd(h$dir); on.exit(setwd(old), add = TRUE)
@@ -176,6 +181,9 @@ mediation_results_text <- function(res, spec) {
   tt <- res[res$quantity == "total", ][1, ]
   if (tt$ci_lower <= 0 && tt$ci_upper >= 0) out <- c(out, "The total effect's confidence interval includes no effect, so a proportion mediated is not estimable.")
   if (log_or) out <- c(out, "For this binary outcome the total and direct effects are the main results; the indirect effects and proportions mediated are approximate, because odds ratios are not collapsible across paths [Burgess 2017a].")   # Round 116 (I-22)
+  # Round 119 (I-296): a binary mediator (also one converted from the 0/1 scale) and results whose dataset scale changed after the steps ran
+  bm <- unlist(spec$bin_med); if (length(bm)) out <- c(out, sprintf("%s %s binary: the effect of the exposure on %s is on the log odds scale, so the product of coefficients is approximate, and the difference in coefficients is preferred [Burgess 2017a].", paste(bm, collapse = " and "), if (length(bm) == 1L) "is" else "are", if (length(bm) == 1L) "it" else "each"))
+  sl <- unlist(spec$scale_stale); if (length(sl)) out <- c(out, sprintf("The scale of %s changed after the pairs of this mediation ran (a conversion to log odds ratios or its undoing), so these results use the earlier values; run the pairs again before publishing.", paste(sl, collapse = " and ")))
   out
 }
 

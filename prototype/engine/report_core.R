@@ -218,7 +218,8 @@ refs_ris <- function(ids) paste(vapply(ids, function(i) { r <- REFS[[i]]; paste(
   if (lw > mi[2]) { mi[2] <- min(lw, graphics::par("din")[1] * 0.5); graphics::par(mai = mi) }
   k <- nrow(est); ax <- .forest_axis(est); rt <- ax$ratio; itr <- if (rt) exp else identity
   xl <- itr(ax$lim); xl <- if (rt) xl * c(0.97, 1.03) else xl + c(-1, 1) * diff(xl) * 0.04
-  graphics::plot(NA, xlim = xl, ylim = c(k + 0.6, 0.4), yaxt = "n", xlab = est$unit[1], ylab = "", bty = "n", log = if (rt) "x" else "")
+  xlb <- .xlab_fit(est$unit[1])   # Round 119 (I-315): a long axis title is wrapped to the plot width, not cut at the image edge
+  graphics::plot(NA, xlim = xl, ylim = c(k + 0.6, 0.4), yaxt = "n", xlab = xlb, ylab = "", bty = "n", log = if (rt) "x" else "")
   graphics::abline(v = if (rt) 1 else 0, lty = 2, col = "grey55"); graphics::axis(2, at = seq_len(k), labels = est$label, tick = FALSE)
   y <- seq_len(k); x0 <- pmax(est$ci_lower, itr(ax$lim[1])); x1 <- pmin(est$ci_upper, itr(ax$lim[2])); ok <- is.finite(x0) & is.finite(x1); cut <- ax$cut_lo | ax$cut_hi
   if (any(ok & !cut)) graphics::segments(x0[ok & !cut], y[ok & !cut], x1[ok & !cut], y[ok & !cut], lwd = 1.6, col = est$col[ok & !cut])
@@ -265,7 +266,8 @@ LOO_PLOT_MAX <- 60L; LOO_PLOT_SHOWN <- 30L
   if (need > 8.6) graphics::par(mar = c(3.4, need, 0.8, 1.2))
   nul <- if (ratio) 1 else 0; xl <- range(c(lo, hi, nul), na.rm = TRUE); cols <- c(rep("grey25", k - 1L), "#2b3fc7")
   xl <- if (ratio) xl * c(0.97, 1.03) else xl + c(-1, 1) * diff(xl) * 0.06
-  graphics::plot(NA, xlim = xl, ylim = c(k + 0.6, 0.4), yaxt = "n", xlab = unit, ylab = "", bty = "n", log = if (ratio) "x" else "")
+  xlb <- .xlab_fit(unit)   # Round 119 (I-315)
+  graphics::plot(NA, xlim = xl, ylim = c(k + 0.6, 0.4), yaxt = "n", xlab = xlb, ylab = "", bty = "n", log = if (ratio) "x" else "")
   graphics::abline(v = nul, lty = 2, col = "grey55"); graphics::abline(v = full$b, lty = 3, col = "#2b3fc7")
   graphics::axis(2, at = seq_len(k), labels = lab, tick = FALSE, cex.axis = 0.85)
   graphics::segments(lo, seq_len(k), hi, seq_len(k), lwd = 1.2, col = cols); graphics::points(b, seq_len(k), pch = c(rep(16, k - 1L), 18), cex = c(rep(0.8, k - 1L), 1.4), col = cols)
@@ -514,12 +516,25 @@ scale_used <- function(ctxs) { out <- list()
     for (id in names(sc)) { d <- as.character(sc[[id]] %||% "")[1]; if (is.na(d) || !nzchar(d) || !is.null(out[[id]])) next
       rec <- tryCatch(library_recipe(sub("^lib:", "", id)), error = function(e) NULL); if (is.null(rec)) next
       cv <- if (identical(rec$scale_conversion$date, d)) rec$scale_conversion else Find(function(x) identical(x$action, "converted") && identical(x$date, d), rec$scale_history %||% list())
-      if (!is.null(cv)) out[[id]] <- list(name = rec$trait, k = as.numeric(cv$k), ncase = cv$ncase, ncontrol = cv$ncontrol, date = d, confirmed = cv$counts_confirmed %||% "") } }
+      if (!is.null(cv)) out[[id]] <- list(name = rec$trait, k = as.numeric(cv$k), ncase = cv$ncase, ncontrol = cv$ncontrol, date = d, confirmed = cv$counts_confirmed %||% "", src = cv$counts_source %||% "") } }
   out }
+#' Round 119 (I-296): the multivariable pairs get the conversion sentence and its limitation for the datasets only they used (the
+#' univariable text covers the others), and the caution for each binary exposure of the model.
+mv_scale_text <- function(txt, mvx, uni = list()) {
+  un <- names(tryCatch(scale_used(uni), error = function(e) list()))
+  mo <- lapply(mvx, function(cx) { sc <- cx$pay$ds_scale; if (length(sc)) cx$pay$ds_scale <- sc[setdiff(names(sc), un)]; cx })
+  m <- tryCatch(scale_methods_text(mo), error = function(e) NULL); l <- tryCatch(scale_limitations(mo), error = function(e) NULL)
+  isbin <- function(id) is.character(id) && length(id) == 1L && startsWith(id, "lib:") && identical(tryCatch(library_recipe(sub("^lib:", "", id))$facts$kind, error = function(e) NULL), "binary")
+  bx <- unique(unlist(lapply(mvx, function(cx) { ids <- as.list(unlist(cx$p$ex)); nm <- unlist(cx$p$exNames); if (length(nm) != length(ids)) nm <- unlist(ids)
+    nm[vapply(ids, isbin, TRUE)] })))
+  b <- if (length(bx)) sprintf("In the multivariable analysis %s %s binary: %s direct effect is per unit increase in the log odds of the exposure and reflects the liability to the trait rather than having it, so it should be read with care [Burgess 2018a].",
+    paste(bx, collapse = " and "), if (length(bx) == 1L) "is" else "are", if (length(bx) == 1L) "its" else "each") else NULL
+  txt$methods <- c(txt$methods, m); txt$limitations <- c(txt$limitations, l, b); txt
+}
 scale_methods_text <- function(ctxs) { u <- scale_used(ctxs); if (!length(u)) return(NULL)
   fm <- function(x) format(as.numeric(x), big.mark = ",")
   s <- paste(vapply(u, function(x) sprintf("The effects of %s were reported on the 0/1 (linear) scale of a linear model and were converted to log odds ratios before the analysis, as log OR = beta / (k (1 - k)) and SE = se / (k (1 - k)), where k = %s is the share of cases%s [Lloyd-Jones 2018].",
-    x$name, format(signif(x$k, 3)), if (!is.null(x$ncase) && !is.null(x$ncontrol)) sprintf(" (%s cases and %s controls)", fm(x$ncase), fm(x$ncontrol)) else ""), ""), collapse = " ")
+    x$name, format(signif(x$k, 3)), if (!is.null(x$ncase) && !is.null(x$ncontrol)) sprintf(" (%s cases and %s controls%s)", fm(x$ncase), fm(x$ncontrol), if (nzchar(x$src %||% "")) paste0("; counts ", x$src) else "") else ""), ""), collapse = " ")   # Round 119 (I-294): where the counts came from
   cf <- vapply(u, function(x) if (nzchar(x$confirmed %||% "")) sprintf("The case and control counts of %s were checked against the original study and confirmed by the user on %s.", x$name, x$confirmed) else "", "")   # Round 119 (I-291 tick)
   paste(c(s, cf[nzchar(cf)], "The conversion changes the scale of the effects only: their P values, directions and significance are unchanged."), collapse = " ") }
 scale_limitations <- function(ctxs) { u <- scale_used(ctxs); if (!length(u)) return(NULL)
@@ -557,6 +572,7 @@ report_text <- function(ctxs, study_name) {
   txt <- if (length(uni)) .report_text_uni(uni, study_name) else list(methods = sub("run in MR Studio,", sprintf("run in MR Studio %s,", .mrs_ver()), MV_INTRO_TEXT, fixed = TRUE), results = character(), limitations = "The three core MR assumptions (relevance, independence from confounders, and no effect of the variants on the outcome except through the exposures) cannot be proven from summary data.",
     availability = character(), legends = character(), supp = list(), supp_out = list())
   if (length(mvx)) txt <- mv_add_text(txt, mvx)
+  if (length(mvx)) txt <- mv_scale_text(txt, mvx, uni)   # Round 119 (I-296)
   for (cx in uni) for (hs in cx$harm_sens %||% list()) { iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), hs$pay$estimates %||% list())   # Round 109: harmonisation action as a sensitivity analysis
     if (identical(hs$kind, "palcut")) next   # Round 119 (I-127F): described in the palindromic paragraph
     txt$methods <- c(txt$methods, sprintf("As a sensitivity analysis, %s -> %s was harmonised again with TwoSampleMR action %d (%s; primary analysis action %s): %s flipped, %s palindromic dropped, %s instruments kept%s.", cx$p$exName, cx$p$outName, as.integer(hs$action), HARM_ACTIONS[[as.character(hs$action)]], cx$ledger$harmonise_action %||% "2", hs$counts$flipped %||% "?", hs$counts$dropped_palindromic %||% "?", hs$counts$kept %||% "?",
@@ -1289,7 +1305,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
     strobe <- list(filled = n[["FILLED"]], partly = n[["PARTLY"]], author = n[["AUTHOR"]])
   }
   sc <- tryCatch(scale_used(ctxs), error = function(e) list())   # Round 119 (I-291, option 3): what was converted, as the pairs ran it
-  if (length(sc)) { f <- file.path(pk, "scale_conversions.csv"); utils::write.csv(do.call(rbind, lapply(sc, function(x) data.frame(dataset = x$name, from = "0/1 (linear) scale", to = "log odds ratio", k = x$k, cases = x$ncase %||% NA, controls = x$ncontrol %||% NA, counts_confirmed_by_user = x$confirmed %||% "",
+  if (length(sc)) { f <- file.path(pk, "scale_conversions.csv"); utils::write.csv(do.call(rbind, lapply(sc, function(x) data.frame(dataset = x$name, from = "0/1 (linear) scale", to = "log odds ratio", k = x$k, cases = x$ncase %||% NA, controls = x$ncontrol %||% NA, counts_confirmed_by_user = x$confirmed %||% "", counts_source = x$src %||% "",
     formula = "log OR = beta / (k (1 - k)); SE = se / (k (1 - k))", reference = SCALE_REF, converted_on = x$date, stringsAsFactors = FALSE))), f, row.names = FALSE); add(f) }
   vline <- if (is.data.frame(vsum)) { f <- file.path(pk, "validation_summary.csv"); utils::write.csv(vsum, f, row.names = FALSE); add(f)
     sprintf("Data validation (validation_summary.csv): %d to fix before the run, %d for review (in the limitations), %d notes.", sum(vsum$level == "BLOCK"), sum(vsum$level == "REVIEW"), sum(vsum$level == "INFO")) } else NULL
@@ -2024,10 +2040,15 @@ figure_software_text <- function(keys) {
 #' app's own dependencies, with the installed version and the GitHub commit when the package was installed from GitHub.
 r_package_list <- function(ctxs) {
   used <- unique(unlist(lapply(ctxs, function(x) x$methods))); ad <- tryCatch(param_adapters(), error = function(e) list())
-  pk <- unique(c(unlist(lapply(intersect(used, names(ad)), function(m) names(ad[[m]]$packages %||% list()))), "TwoSampleMR", "MendelianRandomization", "ggplot2", "jsonlite", "digest", "simex", "RadialMR", "MRPRESSO", "robustbase"))
+  mp <- unique(unlist(lapply(intersect(used, names(ad)), function(m) names(ad[[m]]$packages %||% list()))))
+  pk <- unique(c(mp, "TwoSampleMR", "MendelianRandomization", "ggplot2", "jsonlite", "digest", "simex", "RadialMR", "MRPRESSO", "robustbase"))
   # Round 119 (full speed check): radix order is the same in every locale, so the list (and its checksum) does not depend on the computer's language
-  pk <- sort(pk[vapply(pk, function(p) nzchar(system.file(package = p)), TRUE)], method = "radix")
-  d <- lapply(pk, function(p) { ds <- tryCatch(utils::packageDescription(p), error = function(e) list())
+  # Round 119 (I-314): a package a chosen method needs stays listed when it is not installed where the package is built (it was dropped,
+  # so a capsule of an MVMR-GRAPPLE pair did not name GRAPPLE); the fixed packages are still listed only when installed
+  inst <- vapply(pk, function(p) nzchar(system.file(package = p)), TRUE)
+  pk <- sort(pk[inst | pk %in% mp], method = "radix")
+  d <- lapply(pk, function(p) { if (!nzchar(system.file(package = p))) return(data.frame(package = p, version = "not installed when this package was built", source = "unknown", repository = "", commit = "", stringsAsFactors = FALSE))
+    ds <- tryCatch(utils::packageDescription(p), error = function(e) list())
     data.frame(package = p, version = as.character(ds$Version %||% ""), source = if (!is.null(ds$RemoteType)) as.character(ds$RemoteType) else as.character(ds$Repository %||% "unknown"),
                repository = if (!is.null(ds$RemoteUsername)) paste0(ds$RemoteUsername, "/", ds$RemoteRepo %||% p) else "", commit = as.character(ds$RemoteSha %||% ""), stringsAsFactors = FALSE) })
   do.call(rbind, d)
@@ -2254,11 +2275,20 @@ mt_text <- function(d, bh = TRUE) {
          if (bh) sprintf(" %d of %d had a false discovery rate q below 0.05%s.", nq, m, if (nq) sprintf(" (%s)", lab(which(d$q_bh < 0.05))) else "") else ""),
        strobe = sprintf("%d tests (primary IVW estimates). Bonferroni threshold P < %s%s; corrected P values in the supplement workbook (sheet Multiple testing).", m, format(signif(thr, 3)), if (bh) "; Benjamini-Hochberg q values also given" else ""))
 }
+#' Round 119 (I-315): an x-axis title wider than the plot is wrapped at spaces into lines that fit, and the bottom margin gets a line for
+#' each extra line, and the title line moves down as many lines (R stacks the earlier lines above the title line; set before the plot is drawn). The MVMR forest title "odds ratio of ... per unit of each exposure, as labelled (log
+#' scale)" ran past the right edge of the image.
+.xlab_fit <- function(s) { s <- as.character(s %||% "")[1]; if (is.na(s) || !nzchar(s)) return(s)
+  w <- graphics::par("pin")[1] * 0.98; ws <- strsplit(s, " ", fixed = TRUE)[[1]]; out <- character(); cur <- ""
+  for (x in ws) { cand <- if (nzchar(cur)) paste(cur, x) else x; if (nzchar(cur) && graphics::strwidth(cand, units = "inches") > w) { out <- c(out, cur); cur <- x } else cur <- cand }
+  out <- c(out, cur); if (length(out) > 1L) { m <- graphics::par("mar"); m[1] <- m[1] + length(out) - 1; g <- graphics::par("mgp"); g[1] <- g[1] + length(out) - 1; graphics::par(mar = m, mgp = g) }
+  paste(out, collapse = "\n") }
 draw_volcano <- function(d) {
-  y <- -log10(pmax(d$p, 1e-300)); thr <- -log10(0.05 / nrow(d)); op <- graphics::par(mar = c(4, 4, 1, 1)); on.exit(graphics::par(op))
+  y <- -log10(pmax(d$p, 1e-300)); thr <- -log10(0.05 / nrow(d)); op <- graphics::par(mar = c(4, 4.6, 1, 1)); on.exit(graphics::par(op))   # Round 119 (I-315): room for the y title
   sig <- d$p < 0.05 / nrow(d); graphics::plot(d$estimate, y, pch = 16, col = ifelse(sig, "#b8590b", "#2b3fc7"), xlab = "Estimate (IVW, outcome scale)", ylab = expression(-log[10](P)), ylim = c(0, max(c(y, thr)) * 1.1))
   graphics::abline(h = thr, lty = 2, col = "grey40"); graphics::abline(h = -log10(0.05), lty = 3, col = "grey60"); graphics::abline(v = 0, lty = 3, col = "grey60")
-  if (any(sig)) graphics::text(d$estimate[sig], y[sig], labels = sprintf("%s -> %s", d$exposure[sig], d$outcome[sig]), pos = 3, cex = 0.6)
+  # Round 119 (I-315): a label is written toward the middle of the plot (left of a point in the right half), so it is not cut at the border
+  if (any(sig)) { mid <- mean(graphics::par("usr")[1:2]); graphics::text(d$estimate[sig], y[sig], labels = sprintf("%s -> %s", d$exposure[sig], d$outcome[sig]), pos = ifelse(d$estimate[sig] > mid, 2, 4), cex = 0.6, xpd = NA) }
 }
 
 #' I-148: the analysis plan, written before any result is seen (first run of the study, or on request), with its SHA256.

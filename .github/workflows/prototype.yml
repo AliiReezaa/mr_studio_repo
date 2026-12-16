@@ -314,7 +314,12 @@ jobs:
             # Round 70: CAUSE is compiled (Rcpp, RcppParallel); where the runner cannot build it, the app reports that cause is not installed.
             if (utils::packageVersion("loo") != "2.8.0") stop("CAUSE needs loo 2.8.0 (runtime.yml), found ", utils::packageVersion("loo"))
             tryCatch(install.packages(Sys.getenv("PK_CAUSE"), repos = NULL, type = "source", INSTALL_opts = c("--no-docs", "--no-multiarch")), error = function(e) message("optional: ", conditionMessage(e)))
-            cat(sprintf("%-12s %s\n", "cause", if (requireNamespace("cause", quietly = TRUE)) as.character(utils::packageVersion("cause")) else "NOT INSTALLED (optional)"))'
+            cat(sprintf("%-12s %s\n", "cause", if (requireNamespace("cause", quietly = TRUE)) as.character(utils::packageVersion("cause")) else "NOT INSTALLED (optional)"))
+            # Round 119 (I-302): these optional packages built on all three systems in build-83. A failed compile only warns, so build-81 shipped
+            # without cause, MRCD, BiDirectCausal, haploR, GRAPPLE and PPMR on macOS Intel. Now the build stops and names what is missing.
+            opt <- c("RJSONIO", "bitops", "RUnit", "DT", "haploR", "GRAPPLE", "PPMR", "MVMR", "RMVMR", "MRCD", "BiDirectCausal", "cause")
+            miss <- opt[!vapply(opt, function(p) requireNamespace(p, quietly = TRUE), TRUE)]
+            if (length(miss)) stop("I-302: optional packages that built on every system before are missing now: ", paste(miss, collapse = ", "), ". See their compile output above.")'
           {
             for d in twosamplemr mrmix mrpresso radialmr genomicsem mrcml mrcd bidirectcausal lhcmr mrlap mrapss cause; do echo "$d $(git -C "_pinned/$d" rev-parse HEAD)"; done
           } > "package-lock-${{ matrix.id }}.txt"

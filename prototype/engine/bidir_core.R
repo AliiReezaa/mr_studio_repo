@@ -48,6 +48,11 @@ bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = 
     if (!length(r)) { out[[p$folder]] <- structure(list(error = sprintf("No reverse pair was found for %s on %s, so MR-cML in both directions was not run for it.", p$exName %||% p$ex, p$outName %||% p$out)), class = "bidir_cml_error"); next }
     rel <- file.path("04_across_pairs", "bidirectional_cml"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
     sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .seed_of(paste("bidircml", p$folder)), p$pthr %||% pthr)
+    # Round 119 (I-296): both directions must have run on the same scale of each dataset; the scales go into the script, so a saved
+    # result is not reused once a dataset was converted to log odds ratios (or the conversion undone) and the pairs ran again
+    st <- pairs_scale_state(h$dir, c(p$folder, r[[1]]$folder))
+    if (length(st$mixed)) { out[[p$folder]] <- structure(list(error = sprintf("The two directions of %s and %s ran on different scales of %s: it was converted to log odds ratios (or the conversion was undone) between their runs. Run both pairs again.", p$exName %||% p$ex, p$outName %||% p$out, paste(st$mixed, collapse = " and "))), class = "bidir_cml_error"); next }
+    if (nzchar(st$key)) code <- c(paste0("# Dataset scales the two pairs ran on: ", st$key), code)
     rf <- file.path(h$dir, rel, paste0(p$folder, "_results.csv"))
     # Round 95: the package reuses the saved result when the script is unchanged (the joint fit takes minutes on real data)
     if (reuse && file.exists(rf) && file.exists(sf) && identical(readLines(sf, warn = FALSE), unlist(strsplit(paste(code, collapse = "\n"), "\n", fixed = TRUE)))) {
@@ -57,7 +62,7 @@ bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = 
       utils::read.csv(file.path(rel, paste0(p$folder, "_results.csv")), stringsAsFactors = FALSE) }, error = function(e) e, finally = setwd(old))
     if (inherits(res, "error")) { out[[p$folder]] <- structure(list(error = conditionMessage(res)), class = "bidir_cml_error"); next }
     manifest_register(h$dir, file.path(rel, paste0(p$folder, c(".R", "_results.csv"))), role = "bidirectional_cml")
-    attr(res, "labels") <- c(x = p$exName, y = p$outName); out[[p$folder]] <- res
+    attr(res, "labels") <- c(x = p$exName, y = p$outName); if (length(st$stale)) attr(res, "scale_stale") <- st$stale; out[[p$folder]] <- res
   }
   out
 }

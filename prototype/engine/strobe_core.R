@@ -61,7 +61,8 @@ names(STROBE_ITEMS) <- c("section", "item", "asks")
 #' Round 119 (I-291, option 3): item 6a names a conversion from the 0/1 scale, as the pairs ran it.
 scale_strobe_text <- function(ctxs) { u <- tryCatch(scale_used(ctxs), error = function(e) list()); if (!length(u)) return("")
   sprintf("The effects of %s were converted from the 0/1 (linear) scale to log odds ratios before the analysis (log OR = beta / (k (1 - k)), SE = se / (k (1 - k)), k the share of cases; Lloyd-Jones et al. 2018, PMID 29429966), an approximation best when k is small and the effects are modest. ",
-    paste(vapply(u, function(x) sprintf("%s (k = %s)", x$name, format(signif(x$k, 3))), ""), collapse = " and ")) }
+    paste(vapply(u, function(x) sprintf("%s (k = %s%s%s)", x$name, format(signif(x$k, 3)), if (nzchar(x$src %||% "")) paste0("; counts ", x$src) else "",
+      if (nzchar(x$confirmed %||% "")) paste0("; counts confirmed against the original study on ", x$confirmed) else ""), ""), collapse = " and ")) }   # Round 119 (I-294, I-295): source and confirmation date
 strobe_rows <- function(ctxs, txt, plan = list(), items = character()) {
   used <- unique(unlist(lapply(ctxs, `[[`, "methods"))); np <- length(ctxs); sim <- any(vapply(ctxs, `[[`, TRUE, "simulated"))
   pn <- function(cx) sprintf("%s -> %s", cx$p$exName, cx$p$outName)

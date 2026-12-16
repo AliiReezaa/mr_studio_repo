@@ -2072,7 +2072,7 @@ local({
       "global.send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } sent.push(t); };",
       "global.handle = (m) => { if (m.t === 'pair_done') { S.run.done++; S.payloads[m.folder] = 1; } if (m.t === 'run_queue_done') { S.run.state = 'done'; send('mediation'); } render(); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
-      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('route') + grab('geneMap') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('route') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running', done: 0, total: 2 }; S.ldsc = { P01: { rows: ['A'] } };",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} }); const freshB = S.name === 'B' && !S.run && !Object.keys(S.ldsc).length;",
       "drawn = 0; route({ t: 'pair_done', _study: 'A', folder: 'P01' }); route({ t: 'run_queue_done', _study: 'A' }); const quietB = S.name === 'B' && !S.payloads.P01 && sent.length === 0;",
@@ -2279,7 +2279,7 @@ local({
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
       "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0;",
       "global.S = { lives: {}, _pin: {}, _top: {} };",
-      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running' }; liveOpen('run'); liveAdd('Method 5 of 7: MR-PRESSO', '', 'run_all');",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} });",
       "S._quiet = false; inStudy('A', () => liveAdd('MR-PRESSO is still running (45 s so far)', '', 'run_all'));",
@@ -3198,7 +3198,7 @@ const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j
 const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0; global.scrNorm = (x) => x;   // Round 119: applyStudy also maps the saved genes and screens
-eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('applyStudy'));
+eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy'));
 applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
 const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
 eval(arr('DETECTORS') + grab('detInfo'));
@@ -5033,11 +5033,17 @@ local({
   unlink(rt, recursive = TRUE)
 })
 local({
-  t1 <- system.time(a <- run_diagnostics(fast = TRUE))[["elapsed"]]; b <- run_diagnostics()
+  # Round 119 (I-311): the claim is checked directly (no checked package is loaded by the fast check), and its time is the CPU time of
+  # this process: wall-clock time also counted the other build steps running on the same machine (build-83, arm64 CI). A failure says why.
+  pk311 <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR", "TwoSampleMR"); ns0 <- loadedNamespaces()
+  tm <- system.time(a <- run_diagnostics(fast = TRUE)); t1 <- tm[["user.self"]] + tm[["sys.self"]]; ns1 <- loadedNamespaces(); b <- run_diagnostics()
+  newns <- intersect(setdiff(ns1, ns0), pk311)
   strip <- function(x) lapply(x, function(z) if (z$name == "Studies folder is writable") z["name"] else z)
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
-  expect("Round 119 speed: start-up diagnostics read package versions without loading the packages; same result as the full check, used only at start",
-    identical(strip(a), strip(b)) && t1 < 1 && grepl("diag = run_diagnostics(root, fast = TRUE), ld =", ap, fixed = TRUE) &&
+  same <- identical(strip(a), strip(b)); if (!same || t1 >= 1 || length(newns)) message(sprintf("I-311 detail: same result %s; CPU time %.2f s (elapsed %.2f s); loaded by the fast check: %s",
+    same, t1, tm[["elapsed"]], if (length(newns)) paste(newns, collapse = ", ") else "none"))
+  expect("Round 119 speed: start-up diagnostics read package versions without loading the packages (none of them is loaded by it); same result as the full check, under 1 s of CPU time, used only at start",
+    same && t1 < 1 && !length(newns) && grepl("diag = run_diagnostics(root, fast = TRUE), ld =", ap, fixed = TRUE) &&
     grepl("diagnostics = ev(\"diagnostics\", items = run_diagnostics(net = !isTRUE(settings_read()$offline), deep = TRUE)),", ap, fixed = TRUE))
 })
 local({
@@ -6527,7 +6533,7 @@ expect("Round 119 I-291 option 3: the 0/1 scale is found without the counts too;
     off <- scale_offers(c("lib:Bin01 A", "lib:Bin01 B"), list(`lib:Bin01 A` = library_recipe("Bin01 A"), `lib:Bin01 B` = library_recipe("Bin01 B")), rows, function(i) if (identical(i, "lib:Bin01 A")) "A" else "B")
     e <- err_of(library_scale_convert("Bin01 B"))
     any(hA) && grepl("Convert to log odds ratios", rA$action[hA], fixed = TRUE) && grepl("PMID 29429966", rA$action[hA], fixed = TRUE) &&
-      any(hB) && grepl("cases and controls are not recorded", rB$action[hB], fixed = TRUE) &&
+      any(hB) && grepl("Enter both counts with their source under Scale of binary effects", rB$action[hB], fixed = TRUE) &&
       length(off) == 2L && isTRUE(off[[1]]$can) && identical(off[[1]]$state, "flagged") && identical(off[[2]]$can, FALSE) && grepl("not recorded", off[[2]]$why, fixed = TRUE) &&
       grepl("not recorded", e, fixed = TRUE) && !file.exists(lib_table_path(s291$dirB, "standardised_scale01")) })
 expect("Round 119 I-291 option 3: Convert writes log OR = beta / (k (1 - k)) into the library copy, keeps the original values, records the provenance, changes the cache key, and the check then says it is converted",
@@ -6613,8 +6619,8 @@ expect("Round 119 I-291 tick: Convert refuses until the counts are confirmed and
     dd <- lib_table_read(s291$dirA, "standardised"); z0 <- s291$d$beta / s291$d$se; z1 <- dd$beta / dd$se
     m <- scale_methods_text(list(list(pay = list(ds_scale = list(`lib:Bin01 A` = cv$date)))))
     library_scale_undo("Bin01 A"); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
-    grepl("I checked these counts against the original study", e, fixed = TRUE) && un && kk$src %in% c("entered when the dataset was imported", "the OpenGWAS record of the dataset") &&
-      identical(k1$src, "entered when the dataset was imported") && identical(k1$pmid, "30054458") && identical(k2$src, "the OpenGWAS record of the dataset") && identical(k2$pmid, "") &&
+    grepl("I checked these counts against the original study", e, fixed = TRUE) && un && kk$src %in% c("entered when the dataset was imported", "from OpenGWAS", "from the file") &&
+      identical(k1$src, "entered when the dataset was imported") && identical(k1$pmid, "30054458") && identical(k2$src, "from OpenGWAS") && identical(k2$pmid, "") &&
       identical(cv$counts_confirmed, format(Sys.Date())) && identical(cv$counts_source, kk$src) && identical(rec$scale_history[[length(rec$scale_history)]]$counts_confirmed, format(Sys.Date())) &&
       isTRUE(all.equal(z1, z0)) && identical(sign(dd$beta), sign(s291$d$beta)) && identical(dd$p, s291$d$p) &&
       grepl(sprintf("The case and control counts of %s were checked against the original study and confirmed by the user on %s.", rec$trait, format(Sys.Date())), m, fixed = TRUE) &&
@@ -6631,4 +6637,127 @@ expect("Round 119 I-291 tick: the Check step shows the counts, k, their source a
       grepl("P values, directions and significance do not change", o[2], fixed = TRUE) &&
       grepl("if (a === 'scale_conv' && !(S.scaleTick || {})[v]) break;", js119, fixed = TRUE) && grepl("confirmed: a === 'scale_conv'", js119, fixed = TRUE) &&
       grepl("library_scale_convert(tr, confirmed = isTRUE(a$confirmed))", app119, fixed = TRUE) })
+expect("Round 119 I-302: the build stops when an optional package that built on every system is missing (a failed compile only warns; build-81 shipped without cause, MRCD, BiDirectCausal, haploR, GRAPPLE and PPMR on macOS Intel)",
+  { wf <- paste(readLines(file.path(args_dir, "..", "..", ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n")
+    i1 <- regexpr('opt <- c("RJSONIO", "bitops", "RUnit", "DT", "haploR", "GRAPPLE", "PPMR", "MVMR", "RMVMR", "MRCD", "BiDirectCausal", "cause")', wf, fixed = TRUE)
+    i0 <- regexpr('tryCatch(install.packages(Sys.getenv("PK_CAUSE")', wf, fixed = TRUE); i2 <- regexpr("- name: Size breakdown and safe trimming of the runtime", wf, fixed = TRUE)
+    i1 > i0 && i0 > 0 && i1 < i2 && grepl('if (length(miss)) stop("I-302: optional packages that built on every system before are missing now: "', wf, fixed = TRUE) })
+expect("Round 119 I-312: the power box shows its example as 'for example 1.2' (the grey '1.2' looked like an entered value), and Calculate with an empty effect box says what to enter instead of sending nothing",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    grepl("P.effect, bin ? 'for example 1.2' : 'for example 0.1')", js, fixed = TRUE) && !grepl("P.effect, bin ? '1.2' : '0.1')", js, fixed = TRUE) &&
+      regexpr("if (!P.effect) { P.msg = x.scale === 'log_or' ? 'Enter the odds ratio per SD of the exposure to detect first, for example 1.2.'", js, fixed = TRUE) > 0 &&
+      regexpr("if (!P.effect) {", js, fixed = TRUE) < regexpr("send('power', { ex: x.ex_id", js, fixed = TRUE) })
+expect("Round 119 I-310: Results shows the pairs in the order of their folders and the capsule (the study 'A test1' showed P02 BMI as Pair 1); pairs not run yet keep their order after them",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    fn <- regmatches(js, regexpr("function pairsByFolder\\(L\\) \\{[\\s\\S]*?\\n", js, perl = TRUE)); fn2 <- regmatches(js, regexpr("  return L\\.map\\(\\(p, i\\) => \\[p, i\\]\\)[^\\n]*", js, perl = TRUE))
+    f <- tempfile(fileext = ".js"); writeLines(c(fn, fn2,
+      "const a = pairsByFolder([{ folder: 'P02_BMI__to__CHD' }, { folder: 'P01_LDL__to__CHD' }, { folder: null, x: 1 }, { folder: 'P10_A__to__B' }, { x: 2 }, { folder: 'P03_C__to__D' }]);",
+      "console.log(JSON.stringify(a.map((p) => p.folder || ('new' + p.x))));"), f)
+    o <- jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE), collapse = ""))
+    identical(o, c("P01_LDL__to__CHD", "P02_BMI__to__CHD", "P03_C__to__D", "P10_A__to__B", "new1", "new2")) &&
+      grepl("S.pairs = pairsByFolder(S.pairs);", js, fixed = TRUE) })
+expect("Round 119 I-294: the counts behind k come first from OpenGWAS, then from the file's per-variant columns (their medians), then from import, then from the analyst with a source; each names its source",
+  { og <- list(type = "opengwas", ncase = 1000, ncontrol = 9000); fc <- list(ncase = 2000, ncontrol = 8000); mc <- list(ncase = 30, ncontrol = 70, source = "Smith 2020, Table 1")
+    a <- scale_counts(list(source = og, file_counts = fc, facts = list(ncase = 5, ncontrol = 5), manual_counts = mc)); b <- scale_counts(list(file_counts = fc, manual_counts = mc))
+    cc <- scale_counts(list(manual_counts = mc)); d <- scale_counts(list(facts = list(), manual_counts = list(ncase = 30, ncontrol = 70)))
+    dd <- data.frame(beta = 1:6, ncase = c(100, 110, 120, 100, NA, 0), ncontrol = c(900, 890, 880, 900, 5, 5), n = 1000); s <- file_counts_summary(dd)
+    g <- import_suggest(c("SNP", "N_CASES", "N_CONTROLS", "BETA"), list(list(SNP = "rs1", N_CASES = "10", N_CONTROLS = "90", BETA = "0.1"))); g2 <- import_suggest(c("SNP", "NCASE_X"), list(list(SNP = "rs1", NCASE_X = "1")))
+    ic <- paste(readLines(file.path(args_dir, "import_core.R"), warn = FALSE), collapse = "\n")
+    identical(a$src, "from OpenGWAS") && isTRUE(all.equal(a$k, 0.1)) && identical(b$src, "from the file") && isTRUE(all.equal(b$k, 0.2)) &&
+      identical(cc$src, "entered by you: Smith 2020, Table 1") && isTRUE(all.equal(cc$k, 0.3)) && identical(d$src, "entered by you: ") && identical(names(a$all), c("opengwas", "file", "import", "manual")) &&
+      s$variants == 4L && s$ncase == 105 && s$ncontrol == 895 && s$n_median == 1000 && is.null(file_counts_summary(data.frame(ncase = 1))) &&
+      identical(g$ncase$column, "N_CASES") && identical(g$ncontrol$column, "N_CONTROLS") && is.null(g2$ncase) &&
+      grepl("fcn <- file_counts_summary(d); d$ncase <- NULL; d$ncontrol <- NULL", ic, fixed = TRUE) && grepl("if (!is.null(fcn)) rec$file_counts <- fcn", ic, fixed = TRUE) })
+expect("Round 119 I-294: counts entered by the analyst need two positive whole numbers and a source; they are saved with the dataset and then used for k, the Methods and STROBE item 6a",
+  { ld <- file.path(library_dir(), "Man294 A"); dir.create(ld, recursive = TRUE, showWarnings = FALSE)
+    writeLines(jsonlite::toJSON(list(trait = "Man294 A", facts = list(kind = "binary", role = "outcome")), auto_unbox = TRUE), file.path(ld, "recipe.json"))
+    e1 <- err_of(library_scale_counts_set("Man294 A", "0", "1.5", "")); e2 <- err_of(library_scale_counts_set("Man294 A", "40", "60", "  "))
+    library_scale_counts_set("Man294 A", "40", "60", "Smith 2020, Table 1"); r <- library_recipe("Man294 A"); kk <- scale_counts(r)
+    u <- list(list(name = "Man294 A", k = 0.4, ncase = 40, ncontrol = 60, date = "2026-12-16 10:00:00", confirmed = "2026-12-16", src = kk$src))
+    m <- local({ scale_used <- function(ctxs) u; environment(scale_methods_text) <- environment(); scale_methods_text(list()) })
+    st <- local({ scale_used <- function(ctxs) u; f <- scale_strobe_text; environment(f) <- environment(); f(list()) })
+    grepl("The number of cases must be a positive whole number.", e1, fixed = TRUE) && grepl("The number of controls must be a positive whole number.", e1, fixed = TRUE) &&
+      grepl("Give the source of the counts", e1, fixed = TRUE) && grepl("Give the source of the counts", e2, fixed = TRUE) && !grepl("whole number", e2, fixed = TRUE) &&
+      r$manual_counts$ncase == 40 && identical(r$manual_counts$source, "Smith 2020, Table 1") && identical(kk$src, "entered by you: Smith 2020, Table 1") && isTRUE(all.equal(kk$k, 0.4)) &&
+      grepl("(40 cases and 60 controls; counts entered by you: Smith 2020, Table 1)", m, fixed = TRUE) &&
+      grepl("Man294 A (k = 0.4; counts entered by you: Smith 2020, Table 1; counts confirmed against the original study on 2026-12-16)", st, fixed = TRUE) })
+expect("Round 119 I-295: warnings next to the counts, never a block: N off the recorded sample size, OpenGWAS and file counts disagreeing, a per-variant N that is the effective N, more cases than controls, k outside 0.001 to 0.5, k varying between variants",
+  { w1 <- scale_warnings(list(source = list(type = "opengwas", ncase = 1000, ncontrol = 9000, sample_size = 12000), file_counts = list(ncase = 1200, ncontrol = 9000)), scale_counts(list(source = list(type = "opengwas", ncase = 1000, ncontrol = 9000, sample_size = 12000), file_counts = list(ncase = 1200, ncontrol = 9000))))
+    r2 <- list(file_counts = list(ncase = 1000, ncontrol = 9000, k_p5 = 0.05, k_p95 = 0.15, n_median = 3600)); w2 <- scale_warnings(r2, scale_counts(r2))
+    r3 <- list(facts = list(ncase = 600, ncontrol = 400, n = 1000)); w3 <- scale_warnings(r3, scale_counts(r3))
+    r4 <- list(facts = list(ncase = 5, ncontrol = 9995, n = 10000)); w4 <- scale_warnings(r4, scale_counts(r4))
+    r5 <- list(facts = list(ncase = 100, ncontrol = 900, n = 1000)); w5 <- scale_warnings(r5, scale_counts(r5))
+    any(grepl("differ from the recorded sample size (12,000) by 17%", w1, fixed = TRUE)) && any(grepl("The OpenGWAS counts (1,000 cases, 9,000 controls) and the file's counts (1,200 cases, 9,000 controls) differ by more than 5%", w1, fixed = TRUE)) &&
+      any(grepl("looks like the effective sample size 4 / (1/cases + 1/controls) = 3,600", w2, fixed = TRUE)) && any(grepl("k from 0.05 to 0.15", w2, fixed = TRUE)) &&
+      any(grepl("more cases than controls", w3, fixed = TRUE)) && any(grepl("is above 0.5", w3, fixed = TRUE)) && any(grepl("is below 0.001", w4, fixed = TRUE)) &&
+      !length(w5) && !length(scale_warnings(list(), NULL)) })
+expect("Round 119 I-294, I-295: the Check step asks for the counts with their source when none is recorded (Use these counts stays off until both counts are whole numbers and a source is given, and shows k first), and lists the warnings under the counts",
+  { fn <- regmatches(js119, regexpr("function fmtK\\(k\\) \\{[\\s\\S]*?\\nfunction valRows", js119, perl = TRUE)); fn <- sub("\\nfunction valRows$", "", fn)
+    f <- tempfile(fileext = ".js"); writeLines(c("const esc = (s) => String(s); const BTN2 = 'b';",
+      "let S = { valid: { scale: [{ id: 'lib:A', name: 'A', state: 'flagged', can: false, why: 'Not recorded.' }, { id: 'lib:B', name: 'B', state: 'flagged', can: true, k: 0.6, ncase: 600, ncontrol: 400, src: 'from the file', warn: ['There are more cases than controls.'] }] } };", fn,
+      "const a = scaleHtml(); S.scaleMan = { 'lib:A': { ncase: '40', ncontrol: '60' } }; const b = scaleHtml(); S.scaleMan['lib:A'].src = 'Smith 2020'; const c = scaleHtml(); S.scaleMan['lib:A'].ncase = '4.5'; const d = scaleHtml();",
+      "console.log(JSON.stringify([a, b, c, d]));"), f)
+    o <- jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE), collapse = ""))
+    off <- 'data-a="scale_counts" data-v="lib:A" style="b;opacity:.5;cursor:not-allowed" disabled>Use these counts'
+    grepl(off, o[1], fixed = TRUE) && grepl("Enter both counts as positive whole numbers.", o[1], fixed = TRUE) && grepl(off, o[2], fixed = TRUE) && grepl("k = 0.400. Give the source of the counts to save them.", o[2], fixed = TRUE) &&
+      grepl('data-a="scale_counts" data-v="lib:A" style="b">Use these counts', o[3], fixed = TRUE) && grepl(">k = 0.400</div>", o[3], fixed = TRUE) && grepl(off, o[4], fixed = TRUE) &&
+      grepl("<li>There are more cases than controls.</li>", o[1], fixed = TRUE) && grepl("(source: from the file)", o[1], fixed = TRUE) &&
+      grepl("case 'scale_counts': { if (!v || S.scaleBusy) break; const V = scaleManualVals(v); if (!V.ok) break;", js119, fixed = TRUE) &&
+      grepl("scale_counts = { r <- tryCatch(library_scale_counts_set(", paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) })
+expect("Round 119 I-296: an analysis across pairs (mediation, bidirectional MR-cML) knows which datasets its pairs ran on at different scales (mixed) and which changed after all of them ran (stale); the key records the scales",
+  { sd <- file.path(tempdir(), "s296"); for (f in c("P01_a", "P02_b", "P03_c")) dir.create(file.path(sd, "03_pairs", f, "01_data"), recursive = TRUE, showWarnings = FALSE)
+    wr <- function(f, v) writeLines(jsonlite::toJSON(v, auto_unbox = TRUE), file.path(sd, "03_pairs", f, "01_data", "dataset_scale.json"))
+    for (nm in c("Sc296 Y", "Sc296 Z")) { ld <- file.path(library_dir(), nm); dir.create(ld, recursive = TRUE, showWarnings = FALSE)
+      writeLines(jsonlite::toJSON(list(trait = nm, facts = list(kind = "binary"), scale_conversion = if (nm == "Sc296 Y") list(date = "2026-12-16 09:00:00", k = 0.2)), auto_unbox = TRUE, null = "null"), file.path(ld, "recipe.json")) }
+    wr("P01_a", list(`lib:Sc296 Y` = "2026-12-16 09:00:00", `lib:Sc296 Z` = "")); wr("P02_b", list(`lib:Sc296 Y` = "", `lib:Sc296 Z` = "")); wr("P03_c", list(`lib:Sc296 Y` = "2026-12-16 09:00:00", `lib:Sc296 Z` = "2026-12-01 08:00:00"))
+    a <- pairs_scale_state(sd, c("P01_a", "P02_b")); b <- pairs_scale_state(sd, c("P01_a", "P03_c")); cc <- pairs_scale_state(sd, c("P01_a"))
+    identical(a$mixed, "Sc296 Y") && !length(a$stale) && identical(b$mixed, "Sc296 Z") && !length(cc$mixed) && !length(cc$stale) &&
+      identical(pairs_scale_state(sd, "P03_c")$stale, "Sc296 Z") && grepl("lib:Sc296 Y=2026-12-16 09:00:00/", a$key, fixed = TRUE) })
+expect("Round 119 I-296: mediation stops on mixed scales and says which dataset, and its text names a binary mediator (product of coefficients approximate) and a scale changed since; bidirectional MR-cML refuses mixed scales and puts the scales into its script, so a saved result is not reused after a conversion",
+  { mc <- paste(readLines(file.path(args_dir, "mediation_core.R"), warn = FALSE), collapse = "\n"); bc <- paste(readLines(file.path(args_dir, "bidir_core.R"), warn = FALSE), collapse = "\n")
+    res <- data.frame(mediator = c("(none)", "M"), method = c("univariable", "MVMR"), quantity = c("total", "direct"), estimate = c(0.2, 0.1), ci_lower = c(0.1, 0.0), ci_upper = c(0.3, 0.2))
+    tx <- mediation_results_text(res, list(scale = "log_or", x_label = "X", y_label = "Y", bin_med = list("M"), scale_stale = list("Y data")))
+    tx0 <- mediation_results_text(res, list(scale = "log_or", x_label = "X", y_label = "Y"))
+    any(grepl("M is binary: the effect of the exposure on it is on the log odds scale, so the product of coefficients is approximate", tx, fixed = TRUE)) &&
+      any(grepl("The scale of Y data changed after the pairs of this mediation ran", tx, fixed = TRUE)) && any(grepl("odds ratios are not collapsible across paths", tx0, fixed = TRUE)) && !any(grepl("is binary:", tx0, fixed = TRUE)) &&
+      grepl("if (length(st$mixed)) stop(sprintf(\"The pairs of this mediation ran on different scales of %s", mc, fixed = TRUE) &&
+      regexpr("st <- pairs_scale_state(h$dir, fo)", mc, fixed = TRUE) < regexpr("sf <- file.path(h$dir, rel, \"mediation.R\")", mc, fixed = TRUE) &&
+      grepl("ran on different scales of %s: it was converted to log odds ratios (or the conversion was undone) between their runs. Run both pairs again.", bc, fixed = TRUE) &&
+      regexpr("if (nzchar(st$key)) code <- c(paste0(\"# Dataset scales the two pairs ran on: \", st$key), code)", bc, fixed = TRUE) < regexpr("if (reuse && file.exists(rf)", bc, fixed = TRUE) })
+expect("Round 119 I-296: a conversion used only by multivariable pairs gets the Methods sentence and limitation, without repeating one the univariable text gives, and each binary exposure of the model gets the caution",
+  { ld <- file.path(library_dir(), "Sc296 X"); dir.create(ld, recursive = TRUE, showWarnings = FALSE)
+    writeLines(jsonlite::toJSON(list(trait = "Sc296 X", facts = list(kind = "binary")), auto_unbox = TRUE), file.path(ld, "recipe.json"))
+    yv <- library_recipe("Sc296 Y"); yv$scale_conversion$ncase <- 200; yv$scale_conversion$ncontrol <- 800; yv$scale_conversion$counts_source <- "from OpenGWAS"; .scale_recipe_write(file.path(library_dir(), "Sc296 Y"), yv)
+    mv <- list(list(mv = TRUE, p = list(ex = list("lib:Sc296 X", "ieu-a-2"), exNames = list("Binary X", "BMI")), pay = list(ds_scale = list(`lib:Sc296 Y` = "2026-12-16 09:00:00"))))
+    t1 <- mv_scale_text(list(methods = character(), limitations = character()), mv, list())
+    t2 <- mv_scale_text(list(methods = character(), limitations = character()), mv, list(list(pay = list(ds_scale = list(`lib:Sc296 Y` = "2026-12-16 09:00:00")))))
+    rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+    any(grepl("The effects of Sc296 Y were reported on the 0/1 (linear) scale", t1$methods, fixed = TRUE)) && any(grepl("(200 cases and 800 controls; counts from OpenGWAS)", t1$methods, fixed = TRUE)) &&
+      any(grepl("The conversion of Sc296 Y from the 0/1 scale", t1$limitations, fixed = TRUE)) && any(grepl("In the multivariable analysis Binary X is binary: its direct effect is per unit increase in the log odds", t1$limitations, fixed = TRUE)) &&
+      !length(t2$methods) && sum(grepl("The conversion of", t2$limitations, fixed = TRUE)) == 0L && any(grepl("Binary X is binary", t2$limitations, fixed = TRUE)) &&
+      grepl("  if (length(mvx)) txt <- mv_scale_text(txt, mvx, uni)", rc, fixed = TRUE) })
+expect("Round 119 I-296: the screens say it for every type: SCALE CHANGED and the other data notes on multivariable Results, on the mediation and bidirectional MR-cML cards, and on Publish; a mediation that could not be combined says why; every role reads the dataset through one reader, so a converted dataset is used converted as exposure, outcome, mediator, reverse direction and MVMR exposure",
+  { ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); ic <- paste(readLines(file.path(args_dir, "import_core.R"), warn = FALSE), collapse = "\n")
+    mvf <- regmatches(js119, regexpr("function vResultsMV\\(pair, pay\\) \\{[\\s\\S]*?\\n\\}", js119, perl = TRUE))
+    rd <- unlist(lapply(list.files(args_dir, pattern = "_core\\.R$", full.names = TRUE), function(f) grep("lib_table_read\\([^)]*\"standardised(_scale01)?\"\\)", readLines(f, warn = FALSE), value = TRUE)))
+    grepl("dataNote(pay, pair) + '<section", mvf, fixed = TRUE) && grepl("const scl = (sp.scale_stale || []).length ?", js119, fixed = TRUE) && grepl("SCALE CHANGED</span> The scale of ' + esc([].concat(rows[0].scale_stale)", js119, fixed = TRUE) &&
+      grepl("const sc = S.pairs.filter((p) => p.folder && scaleStale(S.payloads[p.folder], p).length);", js119, fixed = TRUE) &&
+      grepl("mediation: (msg) => { S.medErr = msg || 'The mediation could not be combined.'; }", js119, fixed = TRUE) && grepl("scale_stale = as.list(attr(r, \"scale_stale\") %||% character())", ap, fixed = TRUE) &&
+      length(rd) == 1L && grepl("list(recipe = rec, data = lib_table_read(dir, \"standardised\"), dir = dir)", rd, fixed = TRUE) &&
+      grepl("SCALE_TABLES <- c(\"standardised\", \"candidates\", \"instrument_selection\", \"instrument_selection_ties\")", ic, fixed = TRUE) })
+expect("Round 119 I-314: R_PACKAGES.csv names every package a chosen method needs, also one not installed where the package is built (marked so, and the capsule check then reports a version difference); an MVMR-GRAPPLE capsule left out GRAPPLE",
+  { pl <- r_package_list(list(list(methods = c("mvivw", "mvgrapple")))); g <- pl[pl$package == "GRAPPLE", , drop = FALSE]
+    inst <- nzchar(system.file(package = "GRAPPLE"))
+    f <- tempfile(fileext = ".csv"); utils::write.csv(data.frame(package = "GRAPPLE", version = "not installed when this package was built", source = "unknown", repository = "", commit = ""), f, row.names = FALSE)
+    vv <- verify_versions(list(pkgs = f, session = ""))
+    nrow(g) == 1L && (if (inst) identical(g$version, as.character(utils::packageDescription("GRAPPLE")$Version)) else identical(g$version, "not installed when this package was built")) &&
+      identical(pl$package, sort(pl$package, method = "radix")) && isFALSE(vv$same[vv$item == "GRAPPLE"]) })
+expect("Round 119 I-315: an x-axis title wider than the plot is wrapped to the plot width with a bottom margin line and a lower title line per extra line (the MVMR forest title ran past the image edge), and a volcano label points toward the middle with clipping off",
+  { f <- tempfile(fileext = ".png"); grDevices::png(f, width = 600, height = 400); graphics::par(mar = c(3.4, 8.6, 1.4, 1.2), mgp = c(1.9, 0.6, 0))
+    m0 <- graphics::par("mar")[1]; long <- "odds ratio of Coronary heart disease per unit of each exposure, as labelled (log scale)"; s <- .xlab_fit(long)
+    ln <- strsplit(s, "\n", fixed = TRUE)[[1]]; fits <- all(vapply(ln, function(x) graphics::strwidth(x, units = "inches") <= graphics::par("pin")[1], TRUE))
+    m1 <- graphics::par("mar")[1]; g1 <- graphics::par("mgp")[1]; short <- .xlab_fit("beta"); m2 <- graphics::par("mar")[1]; grDevices::dev.off()
+    rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+    length(ln) >= 2L && fits && identical(paste(ln, collapse = " "), long) && m1 == m0 + length(ln) - 1 && g1 == 1.9 + length(ln) - 1 && identical(short, "beta") && m2 == m1 &&
+      sum(gregexpr("xlb <- .xlab_fit(", rc, fixed = TRUE)[[1]] > 0) == 2L && grepl("pos = ifelse(d$estimate[sig] > mid, 2, 4), cex = 0.6, xpd = NA)", rc, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

@@ -1384,6 +1384,18 @@ pair_scale_record <- function(study, folder, ids, root = studies_root()) {
   tryCatch(manifest_register(study, rel, role = "dataset_scale"), error = function(e) NULL)
   invisible(v)
 }
+#' Round 119 (I-296): for an analysis across pairs (mediation, bidirectional MR-cML), the Data library datasets the pairs ran on at
+#' different scales (mixed: a conversion to log odds ratios, or its undoing, fell between their runs) and those whose scale changed after
+#' all of them ran (stale). Names of the datasets; pairs saved before the record existed ran on the values as reported.
+pairs_scale_state <- function(study, folders, root = studies_root()) {
+  recs <- lapply(folders, function(f) pair_scale_read(study, f) %||% list()); ids <- unique(unlist(lapply(recs, names)))
+  nm <- function(i) tryCatch(library_recipe(sub("^lib:", "", i), root)$trait %||% sub("^lib:", "", i), error = function(e) sub("^lib:", "", i))
+  mixed <- character(); stale <- character()
+  for (i in ids) { v <- unique(vapply(recs, function(r) if (i %in% names(r)) as.character(r[[i]] %||% "") else NA_character_, "")); v <- v[!is.na(v)]
+    now <- tryCatch(library_recipe(sub("^lib:", "", i), root)$scale_conversion$date %||% "", error = function(e) NA_character_)
+    if (length(v) > 1L) mixed <- c(mixed, nm(i)) else if (length(v) == 1L && !is.na(now) && !identical(v, now)) stale <- c(stale, nm(i)) }
+  list(mixed = mixed, stale = stale, key = paste(vapply(sort(ids), function(i) paste0(i, "=", paste(unique(vapply(recs, function(r) as.character(r[[i]] %||% ""), "")), collapse = "/")), ""), collapse = "; "))
+}
 pair_scale_read <- function(study, folder) { f <- file.path(study, "03_pairs", folder, "01_data", "dataset_scale.json"); if (!file.exists(f)) return(NULL); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL) }
 pair_payload <- function(study, pair_folder) {
   pd <- file.path(study, "03_pairs", pair_folder); sig <- .pay_sig(pd); hit <- .PAY_CACHE[[pd]]
@@ -2007,7 +2019,8 @@ scale_offers <- function(lib, rec, rows, nm) {
     else if (nm(i) %in% b10) { kk <- scale_counts(rc)
       out[[length(out) + 1L]] <- list(id = i, name = nm(i), state = "flagged", can = !is.null(kk), k = if (is.null(kk)) NULL else kk$k,
         ncase = kk$ncase, ncontrol = kk$ncontrol, src = kk$src %||% "", pmid = kk$pmid %||% "",   # Round 119 (I-291 tick)
-        why = if (is.null(kk)) "The numbers of cases and controls are not recorded, so k (the share of cases) is unknown." else "") } }
+        src_key = kk$src_key %||% "", warn = as.list(scale_warnings(rc, kk)), manual = rc$manual_counts,   # Round 119 (I-294, I-295)
+        why = if (is.null(kk)) "The numbers of cases and controls are not recorded in OpenGWAS or in the file. Enter them with their source to convert." else "") } }
   out
 }
 

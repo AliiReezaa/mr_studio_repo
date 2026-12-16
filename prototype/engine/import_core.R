@@ -3,7 +3,8 @@
 
 IMPORT_ROLES <- c(snp = "Variant ID (rsID)", chr = "Chromosome", pos = "Position", ea = "Effect allele", oa = "Other allele", eaf = "Effect allele frequency",
                   beta = "Effect size", se = "Standard error", p = "P value", n = "Sample size", z = "Z score",
-                  ci_lower = "Lower confidence limit", ci_upper = "Upper confidence limit", test = "Test (PLINK 2, REGENIE)", oa_alt = "Second other-allele column (PLINK 2 REF and ALT)")
+                  ci_lower = "Lower confidence limit", ci_upper = "Upper confidence limit", test = "Test (PLINK 2, REGENIE)", oa_alt = "Second other-allele column (PLINK 2 REF and ALT)",
+                  ncase = "Number of cases (per variant)", ncontrol = "Number of controls (per variant)")   # Round 119 (I-294)
 IMPORT_REQUIRED <- c("snp", "ea", "oa", "beta", "se")   # Round 77: the effect or the SE may be derived (see import_missing)
 
 .norm_col <- function(x) gsub("[^a-z0-9]", "", tolower(x))
@@ -25,7 +26,9 @@ IMPORT_SYNONYMS <- list(
   # Round 79: a confidence interval instead of an SE (papers, GWAS Catalog), and the PLINK 2 / REGENIE test column
   ci_lower = c("cilower", "lci", "lowerci", "lower95", "l95", "lower95ci", "ci95lower", "cilow", "lowerlimit", "orlower95", "orlci", "lowerbound", "orl95", "betalower", "betal95", "lcl"),
   ci_upper = c("ciupper", "uci", "upperci", "upper95", "u95", "upper95ci", "ci95upper", "cihigh", "upperlimit", "orupper95", "oruci", "upperbound", "oru95", "betaupper", "betau95", "ucl"),
-  test = c("test"))
+  test = c("test"),
+  # Round 119 (I-294): per-variant case and control counts (matched by exact heading only), summarised into the recipe for the 0/1-scale conversion
+  ncase = c("ncase", "ncases", "numcases", "ncas", "casesn", "ncasesall"), ncontrol = c("ncontrol", "ncontrols", "numcontrols", "nco", "ncont", "ncontrl", "controlsn", "ncontrolsall"))
 
 #' Layers 1 and 2 of FR-78: normalised synonyms (high) and fuzzy matches (medium, with a score). Layer 3 looks at the values (low).
 import_suggest <- function(cols, rows) {
@@ -34,7 +37,7 @@ import_suggest <- function(cols, rows) {
   pick <- function(role, col, conf, why) { if (!(col %in% used)) { out[[role]] <<- list(column = col, confidence = conf, why = why); used <<- c(used, col) } }
   # Round 77: when several headings match, the earliest synonym wins (a plain P before a -log10 P, an EAF before a MAF)
   for (role in names(IMPORT_SYNONYMS)) { h <- which(nc %in% IMPORT_SYNONYMS[[role]]); h <- h[!(cols[h] %in% used)]; if (length(h)) pick(role, cols[h[order(match(nc[h], IMPORT_SYNONYMS[[role]]))[1]]], "high", "Matches a known heading") }
-  for (role in setdiff(names(IMPORT_SYNONYMS), names(out))) {
+  for (role in setdiff(names(IMPORT_SYNONYMS), c(names(out), "ncase", "ncontrol"))) {   # Round 119 (I-294): the count columns only by their exact heading
     free <- setdiff(seq_along(cols), match(used, cols)); if (!length(free)) break
     syn <- IMPORT_SYNONYMS[[role]]; best <- NULL; bs <- 1
     for (i in free) { d <- min(utils::adist(nc[i], syn) / pmax(nchar(nc[i]), nchar(syn))); if (d < bs) { bs <- d; best <- i } }
@@ -346,7 +349,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
   if ("test" %in% names(d)) { tt <- toupper(trimws(d$test)); add <- tt %in% c("ADD", "ADDITIVE")
     if (any(add) && !all(add)) { ch <- c(ch, sprintf("%s rows of other tests (%s) left out; the additive test (ADD) is kept.", fm(sum(!add)), paste(utils::head(unique(tt[!add]), 4), collapse = ", "))); d <- d[add, , drop = FALSE] }
     d$test <- NULL }
-  for (r in intersect(c("eaf", "beta", "se", "p", "n", "pos", "z", "ci_lower", "ci_upper"), names(d))) {
+  for (r in intersect(c("eaf", "beta", "se", "p", "n", "pos", "z", "ci_lower", "ci_upper", "ncase", "ncontrol"), names(d))) {
     raw <- trimws(d[[r]]); tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 x 10-8)
     bad <- sum(is.na(v) & !tok); if (bad) warn <- c(warn, sprintf("%s values in \"%s\" are not numbers and will be dropped.", fm(bad), IMPORT_ROLES[[r]]))
     v[!is.finite(v)] <- NA_real_; d[[r]] <- v
@@ -477,7 +480,7 @@ dataset_validate <- function(d, facts = list(), label = "") {
         add("REVIEW", "B10", "Effects on the 0/1 scale", sprintf("With %s cases and %s controls, log odds ratios would give SE x sqrt(2 f (1 - f) N) near %s; this dataset gives %s, as effects on the 0/1 (linear) scale do, for example from BOLT-LMM in UK Biobank. Read as log odds ratios, its odds ratios are far too close to 1.", fm(kc), fm(kn), format(signif(1 / sqrt(k * (1 - k)), 2)), format(signif(s, 2))),
           sprintf("Convert it to log odds ratios with Convert to log odds ratios (log OR = beta / (k (1 - k)), SE = se / (k (1 - k)), k = %s; Lloyd-Jones et al. 2018, PMID 29429966), or use a GWAS that reports log odds ratios. Report the scale.", format(signif(k, 3)))) }
       else if (s < 1) add("REVIEW", "B10", "Effects on the 0/1 scale", sprintf("This dataset gives SE x sqrt(2 f (1 - f) N) = %s; log odds ratios give at least 2 and effects on the 0/1 (linear) scale at most 0.5 (for example from BOLT-LMM in UK Biobank). Read as log odds ratios, its odds ratios are far too close to 1.", format(signif(s, 2))),
-          "The numbers of cases and controls are not recorded, so k (the share of cases) is unknown and the effects cannot be converted here. Import it again with both counts, or use a GWAS that reports log odds ratios.") } }
+          "Unless OpenGWAS or the file records the numbers of cases and controls, k (the share of cases) is unknown. Enter both counts with their source under Scale of binary effects on the Check step to convert, or use a GWAS that reports log odds ratios.") } }
   if (!is.null(facts$scale_conv)) { cv <- facts$scale_conv
     add("INFO", "B10", "Converted to log odds ratios", sprintf("The effects and standard errors were on the 0/1 (linear) scale and were converted on %s: log OR = beta / (k (1 - k)), SE = se / (k (1 - k)), with k = %s (%s cases, %s controls; Lloyd-Jones et al. 2018, PMID 29429966). The conversion is an approximation, best when k is small and the effects are modest.", cv$date %||% "", format(signif(as.numeric(cv$k), 3)), fm(as.numeric(cv$ncase)), fm(as.numeric(cv$ncontrol))),
       "Undo conversion restores the original values; pairs run since then are marked until they are run again.") }
@@ -644,6 +647,7 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   nc <- suppressWarnings(as.numeric(if (is.null(facts$ncase)) NA else facts$ncase)); nn <- suppressWarnings(as.numeric(if (is.null(facts$ncontrol)) NA else facts$ncontrol))
   if (!("n" %in% names(d)) && identical(facts$kind, "binary") && length(nc) == 1L && length(nn) == 1L && is.finite(nc) && is.finite(nn)) d$n <- nc + nn   # total N of a case-control study
   if (identical(facts$scale, "z")) facts$scale_saved <- "beta"   # per SD of the trait
+  fcn <- file_counts_summary(d); d$ncase <- NULL; d$ncontrol <- NULL   # Round 119 (I-294): kept in the recipe, not as columns
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
   lib_table_write(d, dest, "standardised")
   facts <- import_unit_fact(facts)
@@ -655,6 +659,7 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
               build_saved = if ((facts$build %||% "unknown") %in% c("37", "38")) "GRCh37" else "as in the file (build not known)", liftover = if (identical(facts$build, "38")) LIFTOVER_CHAIN[c("file", "sha256", "source")] else NULL,
               usable_as_exposure = isTRUE(facts$role %in% c("exposure", "either")) && (identical(facts$independent, "yes") || identical(facts$independent, "clump")),
               usable_as_outcome = facts$role %in% c("outcome", "either"), usable_in_runs = TRUE, sample_size_note = IMPORT_N_NOTE)
+  if (!is.null(fcn)) rec$file_counts <- fcn
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
   rec
 }
@@ -723,12 +728,64 @@ SCALE_TABLES <- c("standardised", "candidates", "instrument_selection", "instrum
 scale_to_logodds <- function(beta, se, k) { a <- k * (1 - k); list(beta = beta / a, se = se / a) }
 #' The case and control counts of a dataset (its import answers, else the OpenGWAS source), NULL when either is unknown.
 scale_counts <- function(rec) {
+  # Round 119 (I-294): the counts are taken in this order, and the source is named next to the button and in Methods: the OpenGWAS record,
+  # the file's own per-variant columns (their medians, summarised at import), the counts entered at import, and last counts the analyst
+  # entered here with their source (paper, table or supplement). NULL when there are none, so the screen asks for them.
   num <- function(x) suppressWarnings(as.numeric(x %||% NA)[1])
-  kc <- num(rec$facts$ncase %||% rec$source$ncase); kn <- num(rec$facts$ncontrol %||% rec$source$ncontrol)
-  if (!isTRUE(kc > 0 && kn > 0)) return(NULL)
-  src <- if (!is.null(rec$facts$ncase) && !is.null(rec$facts$ncontrol)) "entered when the dataset was imported" else "the OpenGWAS record of the dataset"   # Round 119 (I-291 tick)
-  pm <- as.character(rec$facts$pmid %||% rec$source$pmid %||% "")[1]; if (is.na(pm) || !grepl("^[0-9]{1,9}$", pm)) pm <- ""
-  list(ncase = kc, ncontrol = kn, k = kc / (kc + kn), src = src, pmid = pm)
+  ok <- function(a, b) isTRUE(num(a) > 0 && num(b) > 0)
+  mc <- rec$manual_counts
+  cand <- list(
+    opengwas = if (identical(rec$source$type %||% "", "opengwas") && ok(rec$source$ncase, rec$source$ncontrol)) list(ncase = num(rec$source$ncase), ncontrol = num(rec$source$ncontrol), src = "from OpenGWAS"),
+    file = if (ok(rec$file_counts$ncase, rec$file_counts$ncontrol)) list(ncase = num(rec$file_counts$ncase), ncontrol = num(rec$file_counts$ncontrol), src = "from the file"),
+    import = if (ok(rec$facts$ncase, rec$facts$ncontrol)) list(ncase = num(rec$facts$ncase), ncontrol = num(rec$facts$ncontrol), src = "entered when the dataset was imported"),
+    manual = if (ok(mc$ncase, mc$ncontrol)) list(ncase = num(mc$ncase), ncontrol = num(mc$ncontrol), src = paste0("entered by you: ", mc$source %||% "")))
+  cand <- Filter(Negate(is.null), cand)
+  if (!length(cand) && ok(rec$source$ncase, rec$source$ncontrol)) cand <- list(opengwas = list(ncase = num(rec$source$ncase), ncontrol = num(rec$source$ncontrol), src = "from OpenGWAS"))
+  if (!length(cand)) return(NULL)
+  b <- cand[[1]]; pm <- as.character(rec$facts$pmid %||% rec$source$pmid %||% "")[1]; if (is.na(pm) || !grepl("^[0-9]{1,9}$", pm)) pm <- ""
+  list(ncase = b$ncase, ncontrol = b$ncontrol, k = b$ncase / (b$ncase + b$ncontrol), src = b$src, src_key = names(cand)[1], pmid = pm, all = cand)
+}
+#' Round 119 (I-294): the per-variant case and control columns of an imported file, summarised: their medians (used for k), the spread of
+#' the per-variant k and the median per-variant N. NULL without both columns.
+file_counts_summary <- function(d) {
+  if (!all(c("ncase", "ncontrol") %in% names(d))) return(NULL)
+  c1 <- suppressWarnings(as.numeric(d$ncase)); c0 <- suppressWarnings(as.numeric(d$ncontrol)); g <- is.finite(c1) & is.finite(c0) & c1 > 0 & c0 > 0
+  if (!any(g)) return(NULL)
+  kv <- c1[g] / (c1[g] + c0[g]); q <- unname(stats::quantile(kv, c(0.05, 0.95)))
+  nm <- if ("n" %in% names(d)) suppressWarnings(stats::median(as.numeric(d$n), na.rm = TRUE)) else NA_real_
+  list(ncase = stats::median(c1[g]), ncontrol = stats::median(c0[g]), k_p5 = q[1], k_p95 = q[2], variants = sum(g), n_median = if (is.finite(nm)) nm else NULL)
+}
+#' Round 119 (I-295): plausibility warnings for the counts behind k, shown next to them; they never block the conversion.
+scale_warnings <- function(rec, kk) {
+  if (is.null(kk)) return(character())
+  num <- function(x) suppressWarnings(as.numeric(x %||% NA)[1]); fm <- function(x) format(round(x), big.mark = ","); out <- character()
+  pct <- function(a, b) abs(a - b) / b; tot <- kk$ncase + kk$ncontrol; neff <- 4 / (1 / kk$ncase + 1 / kk$ncontrol)
+  nrec <- num(rec$source$sample_size); if (!is.finite(nrec)) nrec <- num(rec$facts$n)
+  if (is.finite(nrec) && nrec > 0 && pct(tot, nrec) > 0.05) out <- c(out, sprintf("Cases plus controls (%s) differ from the recorded sample size (%s) by %.0f%%.", fm(tot), fm(nrec), 100 * pct(tot, nrec)))
+  nv <- num(rec$file_counts$n_median); if (!is.finite(nv)) nv <- nrec
+  if (is.finite(nv) && nv > 0 && pct(nv, neff) <= 0.05 && pct(nv, tot) > 0.05) out <- c(out, sprintf("The sample size per variant (%s) looks like the effective sample size 4 / (1/cases + 1/controls) = %s, not the total. Check that the counts are the numbers of cases and controls.", fm(nv), fm(neff)))
+  a <- kk$all$opengwas; f <- kk$all$file
+  if (!is.null(a) && !is.null(f) && max(pct(f$ncase, a$ncase), pct(f$ncontrol, a$ncontrol)) > 0.05)
+    out <- c(out, sprintf("The OpenGWAS counts (%s cases, %s controls) and the file's counts (%s cases, %s controls) differ by more than 5%%.", fm(a$ncase), fm(a$ncontrol), fm(f$ncase), fm(f$ncontrol)))
+  fc <- rec$file_counts; if (identical(kk$src_key, "file") && isTRUE(num(fc$k_p95) > 1.1 * num(fc$k_p5)))
+    out <- c(out, sprintf("The share of cases varies between variants (k from %.3g to %.3g, 5th to 95th percentile); the median counts are used.", num(fc$k_p5), num(fc$k_p95)))
+  if (kk$ncase > kk$ncontrol) out <- c(out, "There are more cases than controls: check that the two counts were not swapped.")
+  if (kk$k < 0.001 || kk$k > 0.5) out <- c(out, sprintf("k = %.3g is %s; check the counts.", kk$k, if (kk$k < 0.001) "below 0.001" else "above 0.5"))
+  out
+}
+#' Round 119 (I-294): counts entered by the analyst when neither OpenGWAS nor the file has them: two positive whole numbers and the source
+#' they come from (required). Saved with the dataset, so they are used again and recorded.
+library_scale_counts_set <- function(trait, ncase, ncontrol, source, root = studies_root()) {
+  dir <- file.path(library_dir(root), basename(trait)); rec <- library_recipe(trait, root)
+  if (!is.null(rec$scale_conversion)) stop("\"", trait, "\" is converted already. Undo the conversion before changing its counts.", call. = FALSE)
+  whole <- function(x) { v <- suppressWarnings(as.numeric(trimws(as.character(x %||% ""))[1])); if (isTRUE(is.finite(v) && v > 0 && v == round(v))) v else NA_real_ }
+  a <- whole(ncase); b <- whole(ncontrol); s <- trimws(as.character(source %||% "")[1]); if (is.na(s)) s <- ""
+  e <- c(if (is.na(a)) "The number of cases must be a positive whole number.", if (is.na(b)) "The number of controls must be a positive whole number.",
+         if (!is.na(a) && !is.na(b) && !(a < a + b)) "The cases must be fewer than the total.",
+         if (!nzchar(s)) "Give the source of the counts (paper, table or supplement).", if (nchar(s) > 300) "Keep the source under 300 characters.")
+  if (length(e)) stop(paste(e, collapse = " "), call. = FALSE)
+  rec$manual_counts <- list(ncase = a, ncontrol = b, source = s, date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
+  .scale_recipe_write(dir, rec); invisible(rec$manual_counts)
 }
 #' What a cache keyed by a dataset must change with: its checksum, and its conversion when it has one.
 ds_key <- function(rec) { s <- rec$original$sha256 %||% ""; cv <- rec$scale_conversion; if (is.null(cv)) s else paste0(s, ";logodds ", cv$date %||% "") }
@@ -749,7 +806,7 @@ library_scale_convert <- function(trait, root = studies_root(), confirmed = FALS
   if (!is.null(rec$scale_conversion)) stop("\"", trait, "\" is already converted to log odds ratios (", rec$scale_conversion$date, ").", call. = FALSE)
   if (!identical(rec$facts$kind, "binary")) stop("\"", trait, "\" is not a binary trait, so its effects are not converted to log odds ratios.", call. = FALSE)
   kk <- scale_counts(rec)
-  if (is.null(kk)) stop("The numbers of cases and controls of \"", trait, "\" are not recorded, so k (the share of cases) is unknown and the effects cannot be converted. Import it again with both counts, or use a GWAS that reports log odds ratios.", call. = FALSE)
+  if (is.null(kk)) stop("The numbers of cases and controls of \"", trait, "\" are not recorded in OpenGWAS or in the file, so k (the share of cases) is unknown. Enter both counts with their source on the Check step, or use a GWAS that reports log odds ratios.", call. = FALSE)
   if (!isTRUE(confirmed)) stop("Tick \"I checked these counts against the original study\" for \"", trait, "\" before converting: k comes from these counts.", call. = FALSE)
   tabs <- Filter(function(t) lib_table_exists(dir, t), SCALE_TABLES); done <- character()
   for (t in tabs) { d <- lib_table_read(dir, t); if (!all(c("beta", "se") %in% names(d))) next
@@ -759,7 +816,7 @@ library_scale_convert <- function(trait, root = studies_root(), confirmed = FALS
   rec$scale_conversion <- list(from = "0/1 (linear) scale", to = "log odds ratio", k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol,
     formula = "log OR = beta / (k (1 - k)); SE = se / (k (1 - k)); k = cases / (cases + controls)", reference = SCALE_REF,
     date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), tables = as.list(done), counts_source = kk$src, counts_confirmed = format(Sys.Date()))
-  rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "converted", date = rec$scale_conversion$date, k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol, counts_confirmed = rec$scale_conversion$counts_confirmed)))
+  rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "converted", date = rec$scale_conversion$date, k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol, counts_confirmed = rec$scale_conversion$counts_confirmed, counts_source = kk$src)))
   .scale_recipe_write(dir, rec)
   for (t in done) if (!file.rename(lib_table_path(dir, paste0(t, "_logodds")), lib_table_path(dir, t))) stop("Could not save the converted ", t, " table of \"", trait, "\".", call. = FALSE)
   invisible(rec$scale_conversion)
