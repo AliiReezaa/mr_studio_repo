@@ -5042,6 +5042,11 @@ local({
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   same <- identical(strip(a), strip(b)); if (!same || t1 >= 1 || length(newns)) message(sprintf("I-311 detail: same result %s; CPU time %.2f s (elapsed %.2f s); loaded by the fast check: %s",
     same, t1, tm[["elapsed"]], if (length(newns)) paste(newns, collapse = ", ") else "none"))
+  # Build 84 (arm64 CI): same result FALSE with nothing loaded and 0.01 s, not reproducible on a Mac; name each item that differs
+  if (!same) { sa <- strip(a); sb <- strip(b); one <- function(z) paste(vapply(names(z), function(k) paste0(k, "=", paste(format(z[[k]]), collapse = " ")), ""), collapse = "; ")
+    if (length(sa) != length(sb)) message("I-311 detail: ", length(sa), " items in the fast check, ", length(sb), " in the full check: ",
+      paste(vapply(sa, `[[`, "", "name"), collapse = " | "), " / ", paste(vapply(sb, `[[`, "", "name"), collapse = " | "))
+    for (i in seq_len(min(length(sa), length(sb)))) if (!identical(sa[[i]], sb[[i]])) message("I-311 detail: item ", i, " differs. Fast: ", one(sa[[i]]), ". Full: ", one(sb[[i]])) }
   expect("Round 119 speed: start-up diagnostics read package versions without loading the packages (none of them is loaded by it); same result as the full check, under 1 s of CPU time, used only at start",
     same && t1 < 1 && !length(newns) && grepl("diag = run_diagnostics(root, fast = TRUE), ld =", ap, fixed = TRUE) &&
     grepl("diagnostics = ev(\"diagnostics\", items = run_diagnostics(net = !isTRUE(settings_read()$offline), deep = TRUE)),", ap, fixed = TRUE))
@@ -6760,4 +6765,12 @@ expect("Round 119 I-315: an x-axis title wider than the plot is wrapped to the p
     rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
     length(ln) >= 2L && fits && identical(paste(ln, collapse = " "), long) && m1 == m0 + length(ln) - 1 && g1 == 1.9 + length(ln) - 1 && identical(short, "beta") && m2 == m1 &&
       sum(gregexpr("xlb <- .xlab_fit(", rc, fixed = TRUE)[[1]] > 0) == 2L && grepl("pos = ifelse(d$estimate[sig] > mid, 2, 4), cex = 0.6, xpd = NA)", rc, fixed = TRUE) })
+expect("Round 119 I-313: a new sample study (also when both sample datasets are already in the Data library) saves one exposure and one outcome that the catalogue lists, and the Data step keeps the outcome selected (flattened like the exposures)",
+  { rt <- tempfile(); dir.create(rt); h1 <- sample_study_create(root = rt, src = file.path(args_dir, "sample")); h2 <- sample_study_create(root = rt, src = file.path(args_dir, "sample"))
+    on.exit({ try(DBI::dbDisconnect(h1$con), silent = TRUE); try(DBI::dbDisconnect(h2$con), silent = TRUE) }, add = TRUE)
+    C <- catalogue_all(rt); ids <- function(k) vapply(C[[k]], function(r) as.character(r$id), "")
+    d <- ui_state_get(h2$con, "design")[[1]]; m <- jsonlite::fromJSON(as.character(shiny:::toJSON(list(design = ui_state_get(h2$con, "design")))), simplifyVector = FALSE)$design[[1]]
+    js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    is.character(d$ex) && length(d$ex) == 1 && is.character(d$out) && length(d$out) == 1 && d$ex %in% ids("exposures") && d$out %in% ids("outcomes") &&
+      is.character(m$out) && length(m$out) == 1 && grepl("S.out = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.out)))));", js, fixed = TRUE) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

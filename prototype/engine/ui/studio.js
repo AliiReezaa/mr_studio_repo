@@ -3789,8 +3789,9 @@ function applyStudy(m) {
   const same = (p, d) => JSON.stringify(p.ex) === JSON.stringify(d.ex) && JSON.stringify(p.out) === JSON.stringify(d.out) && !!p.rev === !!d.rev;
   const pairs = (m.pairs || []).concat((m.design || []).filter((d) => !(m.pairs || []).some((p) => same(p, d))));   // Round 108: pairs of the last run not yet saved
   S.pairs = pairs.map((p) => ({ ex: p.ex, out: p.out, exName: p.exName, outName: p.outName, folder: p.folder, pthr: p.pthr || null, rev: !!p.rev, mv: !!p.mv, exNames: p.exNames || null, med: p.med || null, ledger: p.ledger || null, build: p.build || null }));
+  // Round 119 (I-313): the outcome is flattened like the exposures, so an outcome sent as a one-item list is never dropped by pruneSel
   S.pairs = pairsByFolder(S.pairs);   // Round 119 (I-310): Results numbers the pairs as their folders and the capsule do (P01 first)
-  S.ex = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.ex))))); S.out = Array.from(new Set(S.pairs.filter((p) => !p.rev).map((p) => p.out)));
+  S.ex = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.ex))))); S.out = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.out)))));
   const md = S.pairs.find((p) => p.med); S.medRes = null; S.medErr = ''; S.med = [];   // Round 57: a mediation study is rebuilt from its steps
   S.bcml = null; if (S.kind === 'bidir' && S.pairs.some((p) => p.rev && p.folder)) send('bidir_cml', {});
   if (md) { S.ex = [md.med.x]; S.out = [md.med.y]; S.med = [].concat(md.med.ms || []); if (S.pairs.some((p) => p.folder)) send('mediation', { ci: 0.95 }); }
