@@ -423,7 +423,11 @@ mr_server <- function(engine_dir) {
       if (first) later::later(bg_tick, BG_POLL_S); bg_studies(); invisible(job)
     }
     bg_studies <- function() tryCatch(studies_ev(), error = function(e) NULL)   # the list shows RUNNING while a job of a study runs
-    bg_go <- function(t, a) { req(rv$h); bg_watch(bg_start(rv$h$dir, t, a, act = t), study_id(rv$h$dir)) }
+    # Round 119 (I-321): jobs that query OpenGWAS get the session's token in their own environment (never in a file); before, the screen job
+    # said PheWAS needs a token although the session had one
+    BG_TOKEN_JOBS <- c("screen_run")
+    bg_go <- function(t, a) { req(rv$h); tok <- if (t %in% BG_TOKEN_JOBS) ogw_token_get() else NULL
+      bg_watch(bg_start(rv$h$dir, t, a, act = t, vars = if (nzchar(tok %||% "")) list(MRGUI_OGW_JWT = tok) else list()), study_id(rv$h$dir)) }
     ogw_ev <- function() { tryCatch(ogw_token_restore(), error = function(e) NULL); ev("ogw_state", token = ogw_token_state(), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline)) }
     close_study <- function() { if (!is.null(rv$h)) try(DBI::dbDisconnect(rv$h$con), silent = TRUE); rv$h <- NULL }
     onSessionEnded(function() { isolate(close_study()); remove_commit_all() })   # Round 115: a confirmed removal is finished when the window closes
@@ -616,7 +620,7 @@ mr_server <- function(engine_dir) {
           pt <- .ui_pthr(a$pthr); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
             .say(sprintf("Pair %d of %d, %s \u2192 %s: reading both datasets, %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), pthr_words(pt, p[[1]])), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
             mi <- if (length(p) > 2 && !is.null(p[[3]])) mediation_pair_input(p[[3]], pt) else NULL   # Round 57: mediation steps
-            if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
+            if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(rv$h)) tryCatch(genes_cached(rv$h$dir), error = function(e) list()) else list()) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
           rv$facts <- Filter(function(x) is.null(x$error), f)
           .say("Running the checks: instrument strength (F statistics), ancestry, sample overlap, units, palindromic variants, allele frequencies and the direction of effect", "Each check is shown with what it means; items marked REVIEW do not stop the study and are written into the limitations.")
           ev("facts", sid = a$sid, facts = f, feas = feasibility(Filter(function(x) !isTRUE(x$mv), rv$facts), run_params(a$params %||% list()), if (!is.null(rv$h)) overlap_get(rv$h) else list(), kind = a$kind))
@@ -735,14 +739,17 @@ mr_server <- function(engine_dir) {
         pop_closest = bg_go("pop_closest", a),   # Round 119 (I-130)
         locus_view = {   # Round 119 (I-134): the downloaded exposure rows around one instrument; no new analysis
           req(rv$h); ex <- tryCatch(library_dataset(sub("^lib:", "", as.character(a$ex)[1]), studies_root()), error = function(e) NULL); key <- paste0(a$ex, "|", a$out)
-          X <- ex$data; id <- as.character(a$id %||% ""); k <- if (!is.null(X)) which(as.character(X$variant_id %||% X$rsid %||% rep("", nrow(X))) == id)[1] else NA
-          if (is.null(X) || is.na(k) || !all(c("chr", "pos") %in% names(X))) { ev("locus", key = key, svg = NULL, msg = "The exposure dataset has no chromosome and position for this variant."); return(invisible()) }
+          # Round 119 (I-319): chromosome and position from the dataset (under any usual column name) or, as the Manhattan plot does, from the pair's
+          # positions; a dataset that holds only its instruments has no neighbours, which is said plainly instead of "no chromosome and position"
+          X <- locus_cols(ex$data); id <- as.character(a$id %||% ""); k <- if (!is.null(X)) which(as.character(X$variant_id %||% X$rsid %||% rep("", nrow(X))) == id)[1] else NA
+          cp <- locus_where(X, k, a$pos); if (is.null(cp)) { ev("locus", key = key, svg = NULL, msg = sprintf("No chromosome position is known for %s, in the exposure dataset or the instrument list.", id)); return(invisible()) }
           b <- ex$recipe$build %||% "GRCh37"; b <- if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37"; pr <- Filter(function(p) identical(as.character(unlist(p$ex))[1], as.character(a$ex)) && identical(as.character(unlist(p$out))[1], as.character(a$out)), ui_state_get(rv$h$con, "pairs") %||% list())
           pay <- if (length(pr) && !is.null(pr[[1]]$folder)) tryCatch(pair_payload(rv$h$dir, pr[[1]]$folder), error = function(e) NULL) else NULL; vv <- pay$variants %||% list()
-          d <- locus_data(X, X$chr[k], as.numeric(X$pos[k]), 500, vapply(vv, function(z) as.character(z$id), ""), vapply(Filter(function(z) isTRUE(z$keep), vv), function(z) as.character(z$id), ""))
+          d <- locus_data(X, cp$chr, cp$pos, 500, vapply(vv, function(z) as.character(z$id), ""), vapply(Filter(function(z) isTRUE(z$keep), vv), function(z) as.character(z$id), ""))
+          if (is.null(d) || !any(d$id == id)) { pv <- if (!is.null(X) && !is.na(k)) locus_p(X[k, , drop = FALSE]) else NA_real_; if (is.finite(pv)) d <- rbind(d, data.frame(id = id, pos = cp$pos, p = pv, instrument = TRUE, kept = id %in% vapply(Filter(function(z) isTRUE(z$keep), vv), function(z) as.character(z$id), ""), stringsAsFactors = FALSE)) }
           if (!is.null(d) && !any(d$instrument)) d$instrument <- d$id == id
           g <- tryCatch(genes_cached(rv$h$dir), error = function(e) list()); n <- if (is.null(d)) 0L else nrow(d)
-          ev("locus", key = key, svg = if (n) fig_svg(locus_fig(d, X$chr[k], as.numeric(X$pos[k]), b, g, ex$recipe$pthr %||% 5e-8)) else NULL, msg = sprintf("%d downloaded variants within 500 kb of %s.%s", n, id, if (n && n < 5) " The dataset holds only its top hits here, so the region looks sparse." else ""))
+          ev("locus", key = key, svg = if (n) fig_svg(locus_fig(d, cp$chr, cp$pos, b, g, ex$recipe$pthr %||% 5e-8)) else NULL, msg = locus_msg(n, id, cp))
         },
         screen_run = bg_go("screen_run", a),   # Round 119 (I-118)
         screen_choices = {   # Round 119 (I-118 K, N): the analyst's saved choices of variants to drop

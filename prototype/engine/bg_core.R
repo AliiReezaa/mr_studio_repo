@@ -111,7 +111,8 @@ studio_attach <- function(dir) {
 }
 
 #' Start action `t` with arguments `a` for the study in `study_dir`. Returns the job folder.
-bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine_dir", ""), attach = TRUE) {   # Round 119 (I-149): attach = FALSE for a job without a study (study_dir only holds the job folder)
+# Round 119 (I-321): vars = environment variables for this job's R only (the OpenGWAS token of the session for the screen); never a file
+bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine_dir", ""), attach = TRUE, vars = list()) {   # Round 119 (I-149): attach = FALSE for a job without a study (study_dir only holds the job folder)
   if (is.null(BG_ACTIONS[[t]])) stop("Not a background action: ", t)
   job <- file.path(.bg_jobs_dir(study_dir), sprintf("%s_%s_%04d", t, format(Sys.time(), "%Y%m%d-%H%M%S"), sample.int(9999, 1)))
   dir.create(job, recursive = TRUE, showWarnings = FALSE)
@@ -119,13 +120,17 @@ bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine
   file.create(file.path(job, "events.jsonl"))
   .bg_write_status(job, state = "running", t = t, started = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   code <- sprintf("source(file.path(%s, 'bg_core.R')); bg_job_run(%s, %s)", deparse(engine), deparse(engine), deparse(normalizePath(job, winslash = "/")))
-  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(job, "job.log"))
+  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(job, "job.log"), vars = vars)
   job
 }
 
 #' The job itself, in the background process: loads the engine as main.R does, runs the action, writes its messages.
+.bg_token_take <- function() { tk <- Sys.getenv("MRGUI_OGW_JWT", ""); Sys.unsetenv("MRGUI_OGW_JWT"); tk }
 bg_job_run <- function(engine, job) {
   # Round 119 (I-236): a job already marked failed (it took too long to start) does not run after all: the screen offered Retry instead
+  # Round 119 (I-321): the session's OpenGWAS token arrives in the environment of this process only; it is taken into memory and removed
+  # from the environment at once, so scripts this job starts do not inherit it
+  tk <- .bg_token_take()
   if (!identical(.bg_status(job)$state, "running")) return(invisible(FALSE))
   .bg_write_status(job, pid = Sys.getpid())
   # Round 90: a UTF-8 locale before the engine is read, so its texts (arrows, Greek letters) reach the screen as written; a process started
@@ -142,6 +147,7 @@ bg_job_run <- function(engine, job) {
     options(mrgui.engine_dir = engine, mrstudio.act = x$act %||% "",
             mrstudio.say = function(msg, why = "") ev("live", msg = msg, why = why, act = getOption("mrstudio.act", "")),
             mrstudio.script_progress = function(dir, console_name) live_scripts(dir, console_name))
+    if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)
     h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE

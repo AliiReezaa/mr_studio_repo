@@ -1076,7 +1076,7 @@ l31a <- paste(t30$limitations, collapse = " "); l31b <- lim_of(c("ivw_mre", "wm"
 expect("Round 31: with IVW (and MR-Egger) only, the Limitations do not mention median or mode estimators",
        !grepl("median", l31a, fixed = TRUE) && !grepl("mode estimators", l31a, fixed = TRUE) && grepl("cannot be proven from summary data.", l31a, fixed = TRUE))
 expect("Round 31: a median estimator alone is described with its majority condition, a mode estimator alone with its plurality condition, both together with both",
-       grepl("The median estimators relax the third assumption only if a majority of the instruments are valid.", l31b, fixed = TRUE) && !grepl("mode", l31b, fixed = TRUE) &&
+       grepl("The median estimators relax the third assumption only if a majority of the instruments are valid.", l31b, fixed = TRUE) && !grepl("\\bmodes?\\b", l31b) &&
        grepl("The mode estimators relax the third assumption only if a plurality of the instruments are valid.", l31d, fixed = TRUE) && !grepl("median", l31d, fixed = TRUE) &&
        grepl("The median and mode estimators relax the third assumption only under their own conditions (a majority or plurality of valid instruments).", l31c, fixed = TRUE))
 
@@ -2837,8 +2837,8 @@ local({
 local({
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 108: the forest plot number column fits a full line with a P value, the card wraps below the scatter plot before it is squeezed, and a very narrow window scrolls instead of hiding numbers",
-    grepl("flex:none;width:380px;white-space:nowrap;text-align:right", js, fixed = TRUE) && grepl("margin:6px 392px 0 132px", js, fixed = TRUE) &&   # Round 116 (I-6): 50 px wider, values on one line
-    grepl("<div style=\"overflow-x:auto\"><div style=\"min-width:664px\">' + body + ax", js, fixed = TRUE) &&
+    grepl("flex:none;width:480px;white-space:nowrap;text-align:right", js, fixed = TRUE) && grepl("margin:6px 492px 0 132px", js, fixed = TRUE) &&   # Round 116 (I-6): 50 px wider; Round 119 (I-329, I-335): 100 more for SE and n
+    grepl("<div style=\"overflow-x:auto\"><div style=\"min-width:764px\">' + body + ax", js, fixed = TRUE) &&
     grepl("<section style=\"flex:1 1 620px;min-width:0", js, fixed = TRUE) && !grepl("width:236px", js, fixed = TRUE))
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   expect("Round 108: the pairs of a run are kept with the study when the run starts and come back when the study is reopened before they all finished",
@@ -3234,7 +3234,7 @@ const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.sli
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {}, pairs: [], payloads: {}, sens: [] }; global.METHODS = [{ id: 'ivw_mre' }, { id: 'presso' }, { id: 'egger' }]; global.minInst = () => null; global.pairFact = () => null;
 const store = {}; global.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-eval(cst('esc') + cst('fxDig') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox') + grab('sensDone') + grab('notRunText'));
+eval(cst('esc') + cst('fxDig') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox') + grab('seP') + grab('sensDone') + grab('notRunText'));
 // 1 the log marks a method that did not finish with a cross, on its own line and on the line that started it
 S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 1 of 2: GRAPPLE', t: 0, done: 1000 }, { msg: 'GRAPPLE did not finish: it needs 8 or more variants; this pair has 7 (1 of 2). To run it, get more instruments.', t: 1000, done: 2000 }, { msg: 'Method 2 of 2: MR-Egger', t: 2000, done: 3000 }, { msg: 'MR-Egger finished in 1 s (2 of 2)', t: 3000, done: 4000 }] };
 const h = vLive('x', '', false, 'run'), crosses = (h.match(/\u2717/g) || []).length, checks = (h.match(/\u2713/g) || []).length;
@@ -3332,7 +3332,7 @@ const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.sli
 global.S = { lives: {}, _pin: {}, _top: {}, pairs: [{ folder: 'P01' }], rp: 0, payloads: {}, sens: [] }; let renders = 0, sent = [];
 global.render = () => { renders++; }; global.setTimeout = (fn) => { if (fn === global.render) fn(); return 0; }; global.clearTimeout = () => {}; global.document = { getElementById: () => null };
 global.Shiny = { setInputValue: (k, v) => { sent.push(v); } }; global.localStorage = { getItem: () => null, setItem: () => {} };
-eval([arr('LIVE_START'), cst('LIVE_GROUP').replace(/\r?\n/g, ' '), grab('liveOpen'), grab('liveTick'), grab('liveFollow'), cst('mmss'), cst('esc'), cst('fxDig') + cst('fx'), grab('vLive'), grab('causal'), grab('curPair'), grab('curPay'), cst('SENS_NAME'), grab('sensBox'), grab('sensDone') + cst('SENS_WHY') + grab('notRunText'), cst('send'), cst('CAL_KEY'), grab('calLoad'), grab('calSave'), grab('calInit')].join('\n').replace(/(^|\n)const /g, '$1var '));
+eval([arr('LIVE_START'), cst('LIVE_GROUP').replace(/\r?\n/g, ' '), grab('liveOpen'), grab('liveTick'), grab('liveFollow'), cst('mmss'), cst('esc'), cst('fxDig') + cst('fx'), grab('vLive'), grab('causal'), grab('curPair'), grab('curPay'), cst('SENS_NAME'), grab('sensBox'), grab('seP'), grab('sensDone') + cst('SENS_WHY') + grab('notRunText'), cst('send'), cst('CAL_KEY'), grab('calLoad'), grab('calSave'), grab('calInit')].join('\n').replace(/(^|\n)const /g, '$1var '));
 // 1 fresh box, drawn at once
 S.lives.sens = { open: false, t0: 0, end: 1000, typed: 0, lines: [{ msg: 'Replay check: finished Simple mode (32 of 32)', t: 0, done: 1000 }] };
 S.sensBusy = 'harm1'; send('run_harm', {}); const fresh = S.lives.sens.open === true && S.lives.sens.lines.length === 0 && renders === 1 && sent[0].t === 'run_harm';
@@ -3636,7 +3636,7 @@ local({ pd <- tempfile("pair-"); dir.create(file.path(pd, "02_scripts"), recursi
 expect("Round 117 (I-58, I-59): the Knigge legends say what red means, the method names are plain, and the all-methods figure uses the oriented data", {
   kf <- paste(deparse(knigge_figures), collapse = " "); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
   grepl("Cochran's Q step", kf, fixed = TRUE) && grepl("Flagged (left out after Q)", kf, fixed = TRUE) && grepl("IVW after Q filtering", kf, fixed = TRUE) && grepl("MR-Egger after Q filtering", kf, fixed = TRUE) &&
-    grepl('IVW.Q = "IVW after Q filtering"', kf, fixed = TRUE) && grepl("mro", rc, fixed = TRUE) })
+    grepl('c("IVW", "IVW after Q filtering", "MR-Egger", "MR-Egger after Q filtering")', kf, fixed = TRUE) && grepl("mro", rc, fixed = TRUE) })   # Round 119 (I-333): the labels carry each slope and SE
 if (nzchar(Sys.which("node"))) expect("Round 117 (I-46, I-49, I-50, I-51, I-52, I-53, I-54, I-55, I-56, I-60): screen helpers: singular after 1, the MR-Egger bias text as in R, presets, replay time, number formats, method agreement on a null estimate, trait names, left-out pairs, datasets saved on a trip are selected by their role", {
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
@@ -3651,7 +3651,7 @@ const eg = JSON.stringify(['none', 'some', 'full'].map(i2gxBias));
 const pr = JSON.stringify(presetSet('multi')) === JSON.stringify(PRESET_MV) && presetSet('mediation').length === 8 && /^IVW with the direction test and leave-one-out, MR-Egger, weighted median, weighted mode and simple mode: /.test(presetText('basic')) && presetText('multi').indexOf('MVMR-IVW, MVMR-Egger and MVMR median.') === 0;
 const rp = replayOver() === 6 && (calR = { _replay: 2 }, replayOver() === 12) && src.includes('here = f >= 1 ? 0 : Math.max(estR * (1 - f), estR - elR, 1)') && src.includes('replayLearn(');
 const nf = fx(0.0000123) === '0.000012' && fx(123456) === '1.23e+5' && fx(1e-9) === '1.00e-9' && fx(0.25) === '0.250' && CI(-0.014, 0.013) === '-0.014 to 0.013' && CI(0.00001, 0.5) === '0.000010 to 0.500000';
-const ag = agreeText(true, 3, 3) === 'all 3 methods show no clear effect (confidence interval includes 0)' && agreeText(false, 2, 3) === '2 of 3 methods agree with IVW on direction' && agreeText(false, 1, 1) === 'only one method was run';
+const ag = agreeText(true, 3, 3) === 'all 3 other methods also show no clear effect (confidence interval includes 0)' && agreeText(false, 2, 3, 1) === '2 of 3 other methods have the same sign as IVW, 1 of 3 with a confidence interval that excludes 0' && agreeText(false, 0, 0) === 'only one method was run';
 const pay = { diagnostics: [{ name: 'cochran_q', method: 'ivw_mre', p: 0.01 }], estimates: [{ estimand: 'causal_effect', method: 'ivw_mre', exposure_id: 'x', estimate: 0.01, ci_lower: -0.1, ci_upper: 0.1 }, { estimand: 'causal_effect', method: 'egger', exposure_id: 'x', estimate: -0.02, ci_lower: -0.2, ci_upper: 0.1 }, { estimand: 'causal_effect', method: 'wm', exposure_id: 'x', estimate: 0.03, ci_lower: 0.01, ci_upper: 0.05 }] };
 const het = hetOptions(pay, 'uni'), hn = het.includes('IVW shows no clear effect (its CI includes 0), so the sign is not compared; 1 of 2 robust estimates also include 0.');
 S.cat = { exposures: [{ id: 'lib:A', trait: 'Body mass index' }, { id: 'lib:E', trait: 'Body mass index' }], outcomes: [{ id: 'lib:B', trait: 'Glomerular filtration rate' }] };
@@ -3890,7 +3890,7 @@ expect("Round 118 (I-108.4-5): figure axes carry the units of both traits; scatt
   cx <- list(p = list(ex = "x", out = "y", exName = "Age at menarche", outName = "Breast cancer"), ce = data.frame(scale = "log_or"))
   ln <- .scatter_overlap(list(list(name = "IVW", lty = 1, a = 0, b = -0.17), list(name = "Weighted median", lty = 3, a = 0, b = -0.048), list(name = "Weighted mode", lty = 3, a = 0, b = -0.047)))
   grepl("per unit of Age at menarche", .fig_unit(cx, FALSE), fixed = TRUE) && grepl("^odds ratio of Breast cancer per unit of Age at menarche \\(log scale\\)$", .fig_unit(cx, TRUE)) &&
-    identical(.fig_axis(cx, "x"), "Effect on Age at menarche (units per allele)") && identical(.fig_axis(cx, "y"), "Effect on Breast cancer (log odds per allele)") &&
+    identical(.fig_axis(cx, "x"), "Effect on the exposure, Age at menarche (units per allele)") && identical(.fig_axis(cx, "y"), "Effect on the outcome, Breast cancer (log odds per allele)") &&
     identical(ln[[3]]$name, "Weighted mode (overlaps Weighted median)") && ln[[3]]$lty != 3 && grepl("vapply(ce$exposure_id, .ex_unit, \"\")", rc118, fixed = TRUE) })
 expect("Round 118 (I-108.8-9): pair names said once in the data-check limitation; no 'studies of the exposure studies'; Steiger says why it did not run; funnel figure numbers; wording", {
   rv <- data.frame(dataset = c("Men -> BMI v2", "Men + BMI v2 -> Breast"), found = c("Men -> BMI v2 combines a sex-specific GWAS with a sex-combined one.", "Men + BMI v2 -> Breast combines a sex-specific GWAS with a sex-combined one."), stringsAsFactors = FALSE)
@@ -4178,7 +4178,7 @@ if (nzchar(Sys.which("node"))) {
     "global.PAL_NAME = { 1: 'All palindromic kept', 2: 'Ambiguous dropped', 3: 'No palindromic variants' }; global.fcol = (x) => Number(x).toFixed(3); global.causal = (pl) => pl.estimates;",
     "const e = (m, b, lo, hi) => ({ method: m, estimate: b, ci_lower: lo, ci_upper: hi, scale: 'beta', ci_level: 0.9 }); const vv = (k) => Array.from({ length: k }, () => ({ keep: true }));",
     "global.S = { params: { ci_level: 0.9 }, payloads: { s1: { variants: vv(26), estimates: [e('ivw_mre', -0.1, -0.3, 0.1)] }, s2: { variants: vv(28), estimates: [e('ivw_mre', 0.2, 0.1, 0.3)] } } };",
-    "global.sensFor = () => [{ kind: 'harm3', action: 3, folder: 's1' }, { kind: 'harm2', action: 2, folder: 's2' }, { kind: 'outlier', folder: 's2' }]; eval(grab('palLabel') + grab('palCompare'));",
+    "global.sensFor = () => [{ kind: 'harm3', action: 3, folder: 's1' }, { kind: 'harm2', action: 2, folder: 's2' }, { kind: 'outlier', folder: 's2' }]; eval(src.slice(src.indexOf('const fxDig = '), src.indexOf('\\n', src.indexOf('const fx = '))) + grab('seP') + grab('palLabel') + grab('palCompare'));",
     "const pc = palCompare({ folder: 'P', ledger: { harmonise_action: 1 } }, { variants: vv(30), estimates: [e('ivw_mre', 0.2, 0.1, 0.3)] });",
     "console.log([(pc.match(/<rect /g) || []).length, pc.indexOf('IVW (90% CI)') > 0, pc.indexOf('90% CI (dashed: primary)') > 0, pc.indexOf('direction changes') > 0, pc.indexOf('(n=26)') > 0].join(' '));",
     "console.log([(a.match(/<rect /g) || []).length, a.indexOf('(n=26)') > 0, a.indexOf('stroke-dasharray') > 0, b === '', c.indexOf('stroke-dasharray') < 0, c.indexOf('1.65 (n=3)') > 0, c.indexOf('>1.00<') > 0, /NaN/.test(a + c)].join(' '));"), f157)
@@ -4200,7 +4200,7 @@ if (nzchar(Sys.which("node"))) {
     "const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };",
     "global.esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;'); global.fcol = (x) => Number(x).toFixed(3); global.fp = (x) => String(x); global.S = { genes: {} }; global.curPair = () => ({ folder: 'P01', ledger: {} }); global.curPay = () => null; global.detAgreeSets = () => ({ cnt: {} });",
     "const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\\r?\\n/) + 1); };",
-    "eval(cst('isPal') + cst('_vgMemo') + grab('vgRowsCalc') + grab('vgRows') + grab('vgFlags') + grab('quickIvw') + grab('vgInGroups') + grab('vGroups'));",
+    "eval(cst('fxDig') + cst('fx') + grab('seP') + cst('isPal') + cst('_vgMemo') + grab('vgRowsCalc') + grab('vgRows') + grab('vgFlags') + grab('quickIvw') + grab('vgInGroups') + grab('vGroups') + grab('vgWhy'));",
     "const G = [{ name: 'Lipids (2 traits)', ids: ['rs1', 'rs2'], why: {} }];",
     "const a = vGroups('scr_x', G, { pick: true, pay: { variants: [] }, noPay: 'Numbers appear in Instrument review.' });",
     "S.vg.scr_x.open = { 0: true }; const b = vGroups('scr_x', G, { pick: true, pay: { variants: [] }, noPay: 'Numbers appear in Instrument review.' });",
@@ -4419,9 +4419,9 @@ fk146 <- list(pairs = list(list(exposure = "Body mass index", outcome = "Coronar
   mreve_checked = "2026-12-14", pubmed = list(list(pmid = "111", year = "2024", journal = "Int J Epidemiol", first_author = "Lee A", n_authors = 2L, title = "BMI and CHD", link = "https://pubmed.ncbi.nlm.nih.gov/111/")), pubmed_count = 31L, pubmed_term = "q", pubmed_checked = "2026-12-14"),
   list(exposure = "X", outcome = "Y", mreve = list(), mreve_checked = "", pubmed = list(), pubmed_count = 0L, pubmed_term = "", pubmed_checked = "")), more = 0L, skipped = list())
 real146 <- prior_study; assign("prior_study", function(...) fk146, envir = globalenv()); pp146 <- prior_package(tempdir(), list()); assign("prior_study", function(...) list(pairs = list(fk146$pairs[[2]])), envir = globalenv()); np146 <- prior_package(tempdir(), list()); assign("prior_study", real146, envir = globalenv())
-expect("Round 119 I-146: the package list names each PubMed study (author, year, title, journal, PMID) and up to five MR-EvE rows per pair (all in the sheet, own datasets marked), with sources, searches and dates, and draws no conclusion; nothing checked gives nothing",
+expect("Round 119 I-146: the package list names each PubMed study (author, year, title, journal, PMID) and every MR-EvE row per pair (I-336: no cut; all in the sheet, own datasets marked), with sources, searches and dates, and draws no conclusion; nothing checked gives nothing",
   isTRUE(pp146$checked) && grepl("MR Studio draws no conclusion from them", pp146$lines[1], fixed = TRUE) && any(pp146$lines == "Lee A et al. (2024). BMI and CHD. Int J Epidemiol. PMID 111.") &&
-  any(grepl("31 studies found; the newest one is listed", pp146$lines, fixed = TRUE)) && any(grepl("7 dataset pairs; 5 listed here, all in the Earlier studies sheet", pp146$lines, fixed = TRUE)) && sum(grepl("^Body mass index \\(ieu-a-", pp146$lines)) == 5L &&
+  any(grepl("31 studies found; the newest one is listed", pp146$lines, fixed = TRUE)) && any(grepl("7 dataset pairs.", pp146$lines, fixed = TRUE)) && sum(grepl("^Body mass index \\(ieu-a-", pp146$lines)) == 7L &&
   any(grepl("(ieu-a-2) on Coronary heart disease (ieu-a-7): estimate 0.42 (SE 0.04), P 1e-10, FE IVW, HF; direction positive; a dataset of this study.", pp146$lines, fixed = TRUE)) &&
   nrow(pp146$sheet) == 8L && sum(pp146$sheet$same_datasets_as_study %in% TRUE) == 1L && all(c("source", "pmid", "link", "direction", "estimate", "checked", "search") %in% names(pp146$sheet)) && !isTRUE(np146$checked) && !length(np146$lines))
 local({
@@ -4874,6 +4874,7 @@ expect("Round 119 I-141: the installation check passes on the validated numbers,
     assign("pair_results", function(dir, folder) mk(0.973184, 0.436494, 38L, NA), envir = globalenv()); c3 <- sample_check(h)
     identical(c0$state, "not_run") && identical(c1$state, "passed") && all(vapply(c1$rows, function(r) isTRUE(r$ok), TRUE)) && identical(c2$state, "differs") && identical(c2$rows[[1]]$ok, FALSE) &&
       identical(c3$state, "passed") && is.na(c3$rows[[4]]$ok) })
+assign("pair_results", pr, envir = globalenv())   # Round 119: the on.exit above runs at top level and so never restored the real function
 expect("Round 119 I-141 and I-164: the Home card and sidebar notes of the sample study are wired, the library is sent before the study, and the studies reply renders and breaks before its comment",
   grepl("data-a=\"sample_study\"", js119, fixed = TRUE) && grepl("case 'sample_study': S.createNav = S._nav || 0; send('sample_create', {})", js119, fixed = TRUE) && grepl("S.sample = !!plan.sample", js119, fixed = TRUE) && grepl("sampleNote(STEPS[ai][1])", js119, fixed = TRUE) &&
     grepl("if (screen === 'results' && S.sample && S.study) send('sample_check', {})", js119, fixed = TRUE) && grepl("ev(\"library\", items = library_list(), templates = template_list(), catalogue = catalogue_all())   # the two sample datasets", app119, fixed = TRUE) &&
@@ -4891,6 +4892,7 @@ expect("Round 119 I-141 (watcher B): a sample dataset removed earlier (hidden, r
     assign("pair_results", function(dir, folder) mk(36L), envir = globalenv()); c3 <- sample_check(h2)
     hid_ok && identical(c1$state, "changed") && identical(c2$state, "passed") && identical(c3$state, "changed") &&
       grepl("The installation check could not be made: ", js119, fixed = TRUE) && grepl("c.state === 'changed'", js119, fixed = TRUE) })
+assign("pair_results", pr, envir = globalenv())   # Round 119: the on.exit above runs at top level and so never restored the real function
 expect("Round 119 I-141 (watcher B): the shipped panel frequency caches of the sample data still match the current LD panel and PLINK pins (their names are the keys of their own variant lists)",
   { fs <- list.files(file.path(args_dir, "sample"), "^EUR_[0-9a-f]{16}[.]csv$", recursive = TRUE, full.names = TRUE)
     k <- function(snp) substr(digest::digest(list(snp = sort(unique(snp[!is.na(snp) & grepl("^rs[0-9]+$", snp)])), pop = "EUR", panel = LD_PANEL$sha256, plink = PLINK_PIN$build)), 1, 16)
@@ -5953,11 +5955,11 @@ if (nzchar(Sys.which("node"))) local({
   # user never saw it when it was useful. Rendered with node: on Data it appears once both sides are chosen, and once per page.
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
-const real = { S: { q: '', kind: 'basic', pop: 'EUR', ex: [], out: [], med: [], cat: { exposures: [{ id: 'lib:A', name: 'Insomnia' }], outcomes: [{ id: 'lib:B', name: 'Alzheimer disease' }] } },
+const real = { S: { study: { name: 'I-223' }, q: '', kind: 'basic', pop: 'EUR', ex: [], out: [], med: [], cat: { exposures: [{ id: 'lib:A', name: 'Insomnia' }], outcomes: [{ id: 'lib:B', name: 'Alzheimer disease' }] } },
   esc: (s) => String(s), frame: (a, b, m) => m, sent: [], JSON: JSON, Object: Object, Number: Number, String: String, Array: Array, Math: Math, isFinite: isFinite, KINDS: [], STEPS: [], IC: {}, LIVE_START: [], document: { getElementById: () => null } };
 real.send = (t, p) => real.sent.push(t);
-const env = new Proxy(real, { has: (o, k) => typeof k === 'string' && ['fns', 'code', 'eval', 'dagNames', 'priorArgs', 'priorBlock', 'vData', 'vQuestion'].indexOf(k) < 0, get: (o, k) => k in o ? o[k] : (typeof k === 'string' && k in globalThis) ? globalThis[k] : (k === Symbol.unscopables ? undefined : (...x) => '') });
-const code = grab('dagNames') + grab('priorArgs') + grab('priorBlock') + grab('vData') + grab('vQuestion') + '; [vData, vQuestion]';
+const env = new Proxy(real, { has: (o, k) => typeof k === 'string' && ['fns', 'code', 'eval', 'dagNames', 'priorArgs', 'priorAuto', 'priorBlock', 'vData', 'vQuestion'].indexOf(k) < 0, get: (o, k) => k in o ? o[k] : (typeof k === 'string' && k in globalThis) ? globalThis[k] : (k === Symbol.unscopables ? undefined : (...x) => '') });
+const code = grab('dagNames') + grab('priorArgs') + grab('priorAuto') + grab('priorBlock') + grab('vData') + grab('vQuestion') + '; [vData, vQuestion]';
 let fns; with (env) { fns = eval(code); }
 const n = (h) => h.split('aria-label="Earlier studies"').length - 1;
 const none = n(fns[0]()); real.S.ex = ['lib:A']; const oneSide = n(fns[0]()); real.S.out = ['lib:B']; const both = n(fns[0]()); const q = n(fns[1]());
@@ -6045,7 +6047,7 @@ console.log(JSON.stringify(out));
 local({
   # Round 119 (I-232): the instrument map's kept points alternate two blues by chromosome; the legend showed one and did not say why
   set.seed(1); d <- data.frame(chr = rep(1:22, each = 2), pos = rep(c(2e7, 8e7), 22), p = 10^-runif(44, 6, 20), kept = TRUE, gene = "", id = paste0("rs", 1:44))
-  f <- manhattan_fig(d); it <- f$items; tx <- Filter(function(i) i$t == "text" && grepl("^kept", i$s), it); rm <- Filter(function(i) i$t == "text" && identical(i$s, "removed"), it)
+  f <- manhattan_fig(d); it <- f$items; tx <- Filter(function(i) i$t == "text" && grepl("^kept \\(", i$s), it); rm <- Filter(function(i) i$t == "text" && identical(i$s, "removed"), it)
   pts <- unlist(lapply(Filter(function(i) i$t == "pts" && length(i$x) == 1L, it), function(i) i$col))
   expect("Round 119 I-232: the instrument map legend shows both blues of the kept points and says they mark alternate chromosomes, without running into the removed key",
     length(tx) == 1L && grepl("alternate chromosomes", tx[[1]]$s) && all(c("#2b6cb0", "#63a4e0") %in% pts) && length(rm) == 1L && tx[[1]]$x + 0.6 * tx[[1]]$size * nchar(tx[[1]]$s) < rm[[1]]$x - 8)
@@ -6222,8 +6224,8 @@ local({
   expect("Round 119 I-247: the redrawn mr.plot, forest and funnel figures use plain-text axis and colour-bar titles (the plotmath hats and the fraction were garbled)",
     is.character(.KN_ZLAB) && is.character(.KN_CHILAB) && !grepl("x = expression(hat(beta)[exposure])", rc, fixed = TRUE) && !grepl("expression(sigma[beta[IV]])", rc, fixed = TRUE))
   expect("Round 119 I-250: the single-variant and leave-one-out plots take a fixed row range and a small top margin (an empty band stood above the IVW row)",
-    grepl("categoryarray = fo_y, range = c(-0.6, length(fo_y) - 0.4), autorange = FALSE), margin = list(l = 60, r = 20, t = 32, b = 50)", rc, fixed = TRUE) &&
-      grepl("range = c(-0.6, length(lo) + 0.6), autorange = FALSE)", rc, fixed = TRUE))
+    grepl("categoryarray = fo_y, range = c(-0.8, length(fo_y) - 0.1), autorange = FALSE", rc, fixed = TRUE) &&   # Round 119 (I-334): room for the pooled diamond; the top margin holds the repeated x axis
+      grepl("range = c(-0.8, length(lo) + 0.9), autorange = FALSE", rc, fixed = TRUE))
 })
 if (nzchar(Sys.which("node"))) local({
   # Round 119 (I-243 to I-255): the Results screen on the client
@@ -6246,7 +6248,7 @@ console.log(JSON.stringify(out));
   expect("Round 119 I-244: Publication readiness says RE-RUN ADVISED, not READY, for results of an earlier build, a run that dropped methods, or data that fail the checks",
     grepl("if (staleWhy) { R.forEach((k) => { if (k[1] === 'READY') { k[1] = 'RE-RUN ADVISED'; k[2] = 0; }", js, fixed = TRUE) && grepl("(pay.earlier && pay.earlier.dropped && pay.earlier.dropped.length)", js, fixed = TRUE))
   expect("Round 119 I-245 card: the Home card names the sensitivity sets apart from the pairs", grepl("(s.sens ? ' ", js, fixed = TRUE) && grepl("' sensitivity set' + (s.sens === 1 ? '' : 's')", js, fixed = TRUE))
-  expect("Round 119 I-248: the in-app scatter plot has tick values and both axis titles", grepl("const TX = niceTicks(0, xm), TY = niceTicks(ymin, ymax)", js, fixed = TRUE) && grepl(">Variant effect on ' + esc(pr.exName || 'the exposure')", js, fixed = TRUE) && grepl(">Effect on ' + esc(pr.outName || 'the outcome')", js, fixed = TRUE))
+  expect("Round 119 I-248: the in-app scatter plot has tick values and both axis titles", grepl("const TX = niceTicks(0, xm), TY = niceTicks(ymin, ymax)", js, fixed = TRUE) && grepl(">Variant effect on the exposure, ' + esc(pr.exName || '')", js, fixed = TRUE) && grepl(">Effect on the outcome, ' + esc(pr.outName || '')", js, fixed = TRUE))   # Round 119 (I-330): the role named before the alias
   expect("Round 119 I-251, I-254: the grid choices and the list of runs show a failure (the job's error) or a 3-minute timeout instead of waiting for ever; the run list says Loading and explains an empty list",
     grepl("if (!on && jt === 'grid_options' && G.open && !G.opt) G.msg =", js, fixed = TRUE) && grepl("The choices of the grid did not arrive within 3 minutes.", js, fixed = TRUE) &&
       grepl("if (jt === 'compare_list' && S.cr && !on) { S.cr.loading = false;", js, fixed = TRUE) && grepl("The list of runs did not arrive within 3 minutes.", js, fixed = TRUE) &&
@@ -6773,4 +6775,258 @@ expect("Round 119 I-313: a new sample study (also when both sample datasets are 
     js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
     is.character(d$ex) && length(d$ex) == 1 && is.character(d$out) && length(d$out) == 1 && d$ex %in% ids("exposures") && d$out %in% ids("outcomes") &&
       is.character(m$out) && length(m$out) == 1 && grepl("S.out = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.out)))));", js, fixed = TRUE) })
+expect("Round 119 I-316: on macOS, after the last relocation of the runtime, every required genome-wide package (and mixtools) must load in a fresh R from the final runtime, else the build stops with R's error and the links and signature of the compiled files (build 84 and 85 arm64: lhcMR was listed at start-up but did not load)",
+  { wf <- paste(readLines(file.path(args_dir, "..", "..", ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n")
+    i0 <- regexpr('python3 prototype/ci/relocate_macos.py "$RT" "$RT"', wf, fixed = TRUE); i1 <- regexpr('pk <- c("mixtools", "GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR", "TwoSampleMR")', wf, fixed = TRUE)
+    i2 <- regexpr("- name: Record the build number and commit for Settings and diagnostics", wf, fixed = TRUE)
+    i0 > 0 && i1 > i0 && i1 < i2 && grepl('echo "I-316: a required package does not load in the final runtime (see above)"; exit 1; }', wf, fixed = TRUE) &&
+      grepl('codesign -v "$f"', wf, fixed = TRUE) })
+expect("Round 119 I-317: the reply of the earlier-studies check is shown on every screen that draws its card (Question, Data, Export); on Data it stayed on Checking for minutes although the check had finished",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    scr <- c(vQuestion = "question", vData = "data", vExport = "export"); fn <- regmatches(js, gregexpr("\nfunction (v[A-Z][A-Za-z]*)\\(", js))[[1]]
+    st <- regexpr("case 'prior': {", js, fixed = TRUE); h <- substr(js, st, st + 700)
+    drawn <- vapply(names(scr), function(f) { i <- regexpr(paste0("\nfunction ", f, "("), js, fixed = TRUE); j <- regexpr("\nfunction ", substr(js, i + 10, nchar(js)), fixed = TRUE); grepl("priorBlock()", substr(js, i, i + 10 + j), fixed = TRUE) }, TRUE)
+    all(drawn) && grepl("if (['question', 'data', 'export'].indexOf(S.screen) >= 0) render(); break; }", h, fixed = TRUE) })
+expect("Round 119 I-323: before the analysis the screen key holds '|' ('check:' + exposure + '|' + outcome); the group checkbox, variant checkbox, open arrow and column sort still work (data-v is split on its last '|')",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    fn <- regmatches(js, regexpr("function vgSplit\\(v\\) \\{[^\\n]*", js, perl = TRUE)); cs <- regmatches(js, gregexpr("    case 'vg_(tog|pick|all|sort)': \\{[^\\n]*", js, perl = TRUE))[[1]]
+    f <- tempfile(fileext = ".js"); writeLines(c(if (length(fn)) fn else "function vgSplit(v) { return String(v).split('|'); }",
+      "const k = 'scr_check:lib:Telomere BMI|lib:LTL'; const S = { vg: { [k]: { open: {}, sel: {}, sort: 'p', dir: -1 } }, vgDefs: { [k]: { 0: { ids: ['rs1', 'rs2'] } } } }; function render() {}",
+      "function act(a, v) { try { switch (a) {", cs, "} } catch (e) { return 'error'; } return 'ok'; }",
+      "const r = [act('vg_tog', k + '|0'), act('vg_all', k + '|0'), act('vg_pick', k + '|rs1'), act('vg_sort', k + '|beta')];",
+      "console.log(JSON.stringify({ r: r, open: !!S.vg[k].open[0], sel: S.vg[k].sel, sort: S.vg[k].sort }));"), f)
+    o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+    length(cs) == 4 && !is.null(o) && all(o$r == "ok") && isTRUE(o$open) && isTRUE(o$sel$rs2) && identical(o$sel$rs1, FALSE) && identical(o$sort, "beta") })
+expect("Round 119 I-322, I-325: the screen search reads every trait of a variant; a group whose name matches is listed first with all its variants, groups without a match are hidden with a count, a match only through interaction traits says so, and at most 100 groups are drawn before Show more",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
+    f <- tempfile(fileext = ".js"); writeLines(c(grab("esc"), grab("fp"), grab("fcol"), grab("_vgMemo"), grab("vgRows"), grab("vgRowsCalc"), grab("vgInGroups"), grab("vGroups"), grab("vgWhy"),
+      "const S = { vg: {}, vgDefs: {}, genes: {}, selVar: null }; function curPair() { return null; } function curPay() { return null; } function quickIvw() { return null; } function vgFlags() { return []; }",
+      "const wa = { rs1: 'BMI; Height; Weight; Lean mass; Smoking initiation', rs2: 'Smoking initiation', rs3: 'Smoking initiation', rs4: 'BMI x smoking interaction; Metabolic syndrome', rs5: 'Waist-hip ratio' };",
+      "const wt = {}; Object.keys(wa).forEach((k) => { const t = wa[k].split('; '); wt[k] = t.slice(0, 4).join('; ') + (t.length > 4 ? '; +' + (t.length - 4) : ''); });",
+      "const G = [{ name: 'Metabolic syndrome (1 variant, 1 association)', ids: ['rs4'], why: wt, whyAll: wa }, { name: 'Waist-hip ratio (1 variant, 1 association)', ids: ['rs5'], why: wt, whyAll: wa }, { name: 'Smoking initiation (3 variants, 3 associations)', ids: ['rs1', 'rs2', 'rs3'], why: wt, whyAll: wa }];",
+      "const key = 'scr_check:a|b'; vGroups(key, G, { pay: { variants: [] }, noPay: 'x', pick: true }); S.vg[key].q = 'smok'; G.forEach((g, i) => { S.vg[key].open[i] = true; }); const h = vGroups(key, G, { pay: { variants: [] }, noPay: 'x', pick: true });",
+      "const many = []; for (let i = 0; i < 150; i++) many.push({ name: 'T' + i + ' (1 variant, 1 association)', ids: ['rs' + (10 + i)], why: {}, whyAll: {} }); const h2 = vGroups('scr_m', many, { pay: { variants: [] }, noPay: 'x' });",
+      "console.log(JSON.stringify({ first: h.indexOf('Smoking initiation (3') >= 0 && h.indexOf('Smoking initiation (3') < h.indexOf('Metabolic syndrome'), rows: (h.match(/data-snp=/g) || []).length, whr: h.indexOf('Waist-hip') < 0, cnt: h.indexOf('2 groups match') >= 0, ia: h.indexOf('(only through interaction traits)') >= 0, more: h2.indexOf('Show more (50 more groups)') >= 0, drawn: (h2.match(/data-a=\"vg_tog\"/g) || []).length }));"), f)
+    o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+    !is.null(o) && isTRUE(o$first) && identical(as.integer(o$rows), 4L) && isTRUE(o$whr) && isTRUE(o$cnt) && isTRUE(o$ia) && isTRUE(o$more) && identical(as.integer(o$drawn), 100L) })
+expect("Round 119 I-324: in the Trait, Catalogue and Source views each group says how many variants and associations it has, and the groups can be sorted by variants, associations, smallest P or name",
+  { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+    grepl("const GS = { variants: 'number of variants', assoc: 'number of associations', p: 'smallest P', name: 'name' }", js, fixed = TRUE) &&
+      grepl("const nva = (z) => z.ids.size + ' variant' + (z.ids.size === 1 ? '' : 's') + ', ' + z.n + ' association' + (z.n === 1 ? '' : 's');", js, fixed = TRUE) &&
+      grepl("gb === 'trait' ? byKey((h) => h.trait, (g, z) => g + ' (' + nva(z) + ')')", js, fixed = TRUE) && grepl("else if (f === 'gsort') { O.gsort = t.value;", js, fixed = TRUE) &&
+      grepl("p: (a, b) => a.p - b.p", js, fixed = TRUE) })
+local({
+  # Round 119 (I-318): the instrument Manhattan in the standard publication layout, on screen and in the files
+  set.seed(318); n <- 300; d <- data.frame(id = paste0("rs", 1:n), chr = sample(1:22, n, TRUE), pos = runif(n, 1e6, 4.5e7), p = 10^-runif(n, 8, 40), kept = runif(n) > 0.1, gene = paste0("GENE", 1:n), stringsAsFactors = FALSE)
+  f <- manhattan_fig(d, thr = 5e-6); it <- f$items; H <- f$h; tx <- Filter(function(i) i$t == "text", it)
+  chl <- vapply(Filter(function(i) abs(i$y - (H - 34 + 9)) < 0.01, tx), `[[`, "", "s")
+  gl <- Filter(function(i) isTRUE(i$italic) && grepl("^GENE", i$s), tx); bx <- t(vapply(gl, function(i) { w <- .manh_lab_w(i$s, i$size); h <- i$size * 1.3; c(i$x - w / 2, i$y - h / 2, i$x + w / 2, i$y + h / 2) }, numeric(4)))
+  ov <- FALSE; if (nrow(bx) > 1) for (a in 1:(nrow(bx) - 1)) for (b in (a + 1):nrow(bx)) if (bx[a, 1] < bx[b, 3] && bx[a, 3] > bx[b, 1] && bx[a, 2] < bx[b, 4] && bx[a, 4] > bx[b, 2]) ov <- TRUE
+  ln <- Filter(function(i) i$t == "line" && isTRUE(i$dash) && length(i$x) == 2 && diff(range(i$x)) > 300, it); gid <- vapply(gl, `[[`, "", "s")
+  col_ok <- all(vapply(gl, function(i) { j <- match(i$s, d$gene); i$col == if (d$kept[j]) "#111111" else "#d62728" }, TRUE))
+  pt <- Filter(function(i) i$t == "pts" && length(i$x) == n, it)[[1]]; alt <- all(pt$col[d$kept] == ifelse(d$chr[d$kept] %% 2 == 1, "#2b6cb0", "#63a4e0"))
+  sv <- fig_svg(f); fl <- fig_write_spec(tempfile("manh"), f)
+  expect("Round 119 I-318: the Manhattan has chromosomes 1 to 22 labelled once in order, alternating blues, an italic P in the -log10 P-value axis, whole-number ticks, a red dashed line at 5e-8 and a grey one at the instrument threshold, and italic nearest-gene labels (black kept, red removed), one per variant, that never overlap; the same drawing goes to the files",
+    identical(chl, as.character(1:22)) && alt && length(ln) == 2L && any(vapply(ln, function(i) i$col == "#d62728", TRUE)) && any(vapply(ln, function(i) i$col == "#7f7f7f", TRUE)) &&
+      length(gl) >= 10 && !ov && !anyDuplicated(gid) && col_ok && grepl('<tspan font-style="italic">P</tspan>-value', sv, fixed = TRUE) && grepl('font-style="italic">GENE', sv) &&
+      all(vapply(Filter(function(i) i$t == "text" && i$adj == 1, tx), function(i) { v <- suppressWarnings(as.numeric(i$s)); is.finite(v) && v == round(v) }, TRUE)) &&
+      length(fl) >= 2 && all(file.exists(fl)) && all(file.size(fl) > 1000) && identical(.fig_plotmath("plain"), "plain") && is.call(.fig_plotmath("-log10 <i>P</i>-value")))
+  f2 <- manhattan_fig(d); expect("Round 119 I-318: with the instrument threshold at 5e-8 only the red genome-wide line is drawn, and the study genes reach the screen's Manhattan",
+    length(Filter(function(i) i$t == "line" && isTRUE(i$dash) && length(i$x) == 2 && diff(range(i$x)) > 300, f2$items)) == 1L &&
+      grepl("pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(rv$h)) tryCatch(genes_cached(rv$h$dir)", paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) &&
+      grepl("manhattan_data(v, p$ledger$pos, genes)", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
+})
+local({
+  # Round 119 (I-319): the locus view of an OpenGWAS instruments-only dataset said "no chromosome and position" while the Manhattan drew them
+  X1 <- data.frame(variant_id = c("rs7144011", "rs2"), beta = c(0.05, 0.02), se = c(0.005, 0.004), stringsAsFactors = FALSE)
+  c1 <- locus_where(locus_cols(X1), 1L, "14:96123456"); d1 <- locus_data(locus_cols(X1), c1$chr, c1$pos)
+  X2 <- data.frame(variant_id = c("rs1", "rs9"), chr.exposure = c("1", "1"), pos.exposure = c(1e6, 1.2e6), p = c(1e-20, 1e-4), stringsAsFactors = FALSE)
+  X2c <- locus_cols(X2); c2 <- locus_where(X2c, 1L, NULL); d2 <- locus_data(X2c, c2$chr, c2$pos, 500, "rs1", "rs1")
+  m1 <- locus_msg(1L, "rs7144011", c1); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-319: the locus view takes the position from the dataset under its usual column names or from the instrument list (as the Manhattan does); an instruments-only dataset gets a plain message asking for the complete GWAS, never 'no chromosome and position'",
+    identical(c1$chr, "14") && c1$pos == 96123456 && identical(c1$from, "instruments") && is.null(d1) && identical(c2$from, "dataset") && identical(d2$id, c("rs1", "rs9")) &&
+      grepl("holds only its instruments", m1, fixed = TRUE) && grepl("complete GWAS", m1, fixed = TRUE) && is.null(locus_where(X1, 1L, "")) && abs(locus_p(X1[1, ]) - 2 * pnorm(-10)) < 1e-30 &&
+      !grepl("has no chromosome and position for this variant", app, fixed = TRUE) && grepl("cp <- locus_where(X, k, a$pos)", app, fixed = TRUE) &&
+      grepl("pos: (f.variant_pos || {})[id] || ''", js, fixed = TRUE) && grepl("variant_pos = .facts_pos(p, kept$variant_id)", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) &&
+      identical(.facts_pos(list(ledger = list(pos = list(rs1 = "1:1000", rs2 = NA))), c("rs1", "rs2", "rs3")), list(rs1 = "1:1000")))
+})
+local({
+  # Round 119 (I-320): Ensembl batches of 200 timed out on a phone hotspot and the whole annotation was lost
+  ids <- c(paste0("rs", 1:229), "rs999999"); calls <- integer()
+  slow <- function(b) { calls <<- c(calls, length(b)); if (length(b) > 10) stop("Operation timed out after 90000 milliseconds"); if ("rs999999" %in% b && length(b) > 1) stop("Operation timed out"); if (identical(b, "rs999999")) stop("Operation timed out"); stats::setNames(lapply(b, function(x) list(found = TRUE, pos = 1)), b) }
+  B <- ens_batched(ids, slow); got <- unlist(lapply(B$parts, names))
+  sd <- tempfile("st"); dir.create(sd); asked <- NULL
+  f1 <- function(k) { B <- ens_batched(k, slow); o <- list(); for (v in B$parts) for (x in names(v)) o[[x]] <- v[[x]]; attr(o, "failed") <- B$failed; attr(o, "err") <- B$err; o }
+  r1 <- lookup_map(sd, "screen_variation_GRCh37", ids, f1, version = "t")
+  r2 <- lookup_map(sd, "screen_variation_GRCh37", ids, function(k) { asked <<- k; stats::setNames(lapply(k, function(x) list(found = TRUE, pos = 2)), k) }, version = "t")
+  oc <- paste(readLines(file.path(args_dir, "outlier_core.R"), warn = FALSE), collapse = "\n"); og <- paste(readLines(file.path(args_dir, "opengwas_core.R"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-320: a timed-out batch of 200 is split into 50, 10 and single variants and tried again; what arrived is kept, the variants still missing are named and not stored as not found, and the next run asks only for them",
+    setequal(got, ids[-230]) && identical(B$failed, "rs999999") && all(c(200L, 50L, 10L) %in% calls) && length(r1$items) == 229L && identical(r1$missing, "rs999999") &&
+      grepl("1 of 230 could not be fetched", r1$error, fixed = TRUE) && grepl("rs999999", r1$error, fixed = TRUE) && identical(asked, "rs999999") && length(r2$items) == 230L && is.null(r2$error) &&
+      grepl("B <- ens_batched(k, function(x) backend$ens_var(x, b)", oc, fixed = TRUE) && grepl("B <- ens_batched(rsids, one);", og, fixed = TRUE))
+})
+local({
+  # Round 119 (I-321): the screen job said PheWAS needs a token although the session had one (a background job is a separate R process)
+  Sys.setenv(MRGUI_OGW_JWT = "aaa.bbb.ccc"); tk <- .bg_token_take(); gone <- identical(Sys.getenv("MRGUI_OGW_JWT", ""), "")
+  lg <- tempfile(fileext = ".log"); rscript_background(c("--vanilla", "-e", shQuote("cat(nzchar(Sys.getenv('MRGUI_OGW_JWT')))")), log = lg, vars = list(MRGUI_OGW_JWT = "aaa.bbb.ccc"))
+  for (i in 1:100) { if (file.exists(lg) && length(readLines(lg, warn = FALSE))) break; Sys.sleep(0.1) }
+  bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-321: the screen job gets the session's OpenGWAS token in its own environment only (taken into memory and removed at once, never in a file, the engine's environment unchanged); the form says before Screen when PheWAS will be skipped",
+    identical(tk, "aaa.bbb.ccc") && gone && identical(Sys.getenv("MRGUI_OGW_JWT", ""), "") && identical(trimws(paste(readLines(lg, warn = FALSE), collapse = "")), "TRUE") &&
+      grepl("if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)", bg, fixed = TRUE) && grepl('log = file.path(job, "job.log"), vars = vars)', bg, fixed = TRUE) &&
+      !grepl("saveRDS\\([^)]*jwt|saveRDS\\([^)]*tok", bg) && grepl('BG_TOKEN_JOBS <- c("screen_run")', app, fixed = TRUE) && grepl("list(MRGUI_OGW_JWT = tok)", app, fixed = TRUE) &&
+      grepl("No OpenGWAS token in this session, so OpenGWAS PheWAS will be skipped.", js, fixed = TRUE))
+})
+local({
+  # Round 119 (I-327, I-328): results review of "Telomere BMI LTL replication": 7 of 7 included IVW itself; the primary card lacked SE, P, model, Q df and the Egger intercept
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
+  f <- tempfile(fileext = ".js"); writeLines(c(grab("esc"), grab("agreeText"), grab("looWho"),
+    "const a = agreeText(false, 6, 6, 4), b = agreeText(true, 1, 1), c = agreeText(false, 0, 1, 0);",
+    "const pay = { variants: [{ id: 'rs1', keep: true, bx: 0.1, sy: 0.01 }, { id: 'rs2', keep: true, bx: 0.3, sy: 0.01 }] };",
+    "const w = looWho(pay, [{ value: 0.5, note: 'rs1' }, { value: 0.45, note: 'rs2' }], 0.4);",
+    "console.log(JSON.stringify({ a: a, b: b, c: c, w: w }));"), f)
+  o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+  expect("Round 119 I-327: method agreement counts the other methods only (IVW is not counted against itself) and says how many have a confidence interval that excludes 0; the card says the same sign does not show that heterogeneity leaves the conclusion unchanged, and no text says stricter instruments are less pleiotropic",
+    !is.null(o) && identical(o$a, "all 6 other methods have the same sign as IVW, 4 of 6 with a confidence interval that excludes 0") && identical(o$b, "the other method also shows no clear effect (confidence interval includes 0)") &&
+      identical(o$c, "the other method does not have the same sign as IVW, 0 of 1 with a confidence interval that excludes 0") && grepl("tile('Method agreement', big(sameO + ' / ' + oth.length)", js, fixed = TRUE) &&
+      grepl("IVW is not counted against itself. The same sign does not show that heterogeneity leaves the conclusion unchanged", js, fixed = TRUE) && !grepl("often less pleiotropic", js, fixed = TRUE) &&
+      grepl("agreeText(nullIv, sameO, oth.length, nullIv ? null : sigO)", js, fixed = TRUE))
+  expect("Round 119 I-328: the primary card shows SE, P and the model next to the estimate and flags a missing unit; the heterogeneity card gives Q with its df and the MR-Egger intercept with SE; leave-one-out names the variant with the largest effect of omission apart from the one with the highest weight and points to the plot on the screen",
+    !is.null(o) && grepl("Largest effect of omission: rs1; highest IVW weight: rs2 (90.0% of the weight), a different variant.", o$w, fixed = TRUE) &&
+      grepl("SE ' + fx(iv.se, 3) + (lor ? ' (of log OR)' : '') + ' ", js, fixed = TRUE) && grepl(" P ' + pEq(iv.p) + (lor ? ' ", js, fixed = TRUE) && grepl("Model: ' + esc(MODEL_TXT[iv.method] || MSHORT(iv.method))", js, fixed = TRUE) &&
+      grepl("(the saved scale field is empty), so the size of this estimate cannot be read in natural units", js, fixed = TRUE) && grepl("' on ' + dg.df + ' df'", js, fixed = TRUE) &&
+      grepl("'MR-Egger intercept ' + fx(ic.estimate, 4) + ' (SE ' + fx(ic.se, 4) + '), P '", js, fixed = TRUE) && grepl("The leave-one-out plot is on this screen", js, fixed = TRUE))
+})
+local({
+  # Round 119 (I-335): the SE next to every estimate, on the screens and in every package file (package_001 of "Telomere BMI LTL replication" had none in report.html, the draft or most sheets)
+  h <- studio_new("R119 SE everywhere"); on.exit(DBI::dbDisconnect(h$con), add = TRUE); study_plan_save(h, list(kind = "basic", aim = "", prereg = FALSE))
+  r <- studio_run(h, "expA", "outB", pair_input("expA", "outB")$input, c("ivw_mre", "egger", "wm"), idx = 1L, params = list(ci_level = 0.95))
+  ui_state_set(h$con, "pairs", list(list(ex = "expA", out = "outB", exName = r$exposure_label %||% "expA", outName = r$outcome_label %||% "outB", folder = r$pair_folder, methods = list("ivw_mre", "egger", "wm"))))
+  # the PDF text is checked as sent to pdf_write: cairo_pdf stores glyphs, not text, so the file itself cannot be read back on every system
+  pw <- pdf_write; pdfb <- list(); assign("pdf_write", function(path, blocks) { pdfb[[length(pdfb) + 1L]] <<- blocks; pw(path, blocks) }, envir = globalenv()); on.exit(assign("pdf_write", pw, envir = globalenv()), add = TRUE)
+  pk <- build_package(h, c("scripts", "report", "figs", "tables", "text", "refs"), 140); d <- pk$dir; assign("pdf_write", pw, envir = globalenv())
+  rd <- function(f) paste(readLines(f, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  docx <- function(f) { x <- tempfile("d335-"); utils::unzip(file.path(d, f), "word/document.xml", exdir = x); rd(file.path(x, "word", "document.xml")) }
+  wt <- function(x) paste(regmatches(x, gregexpr("<w:t[^>]*>[^<]*</w:t>", x))[[1]], collapse = "")
+  heads_ok <- function(tabs, hd) all(vapply(tabs, function(t) { hh <- hd(t); !any(grepl("^Estimate", hh)) || any(grepl("^SE", hh)) }, TRUE))
+  html <- rd(file.path(d, "report.html")); ht <- regmatches(html, gregexpr("<table.*?</table>", html))[[1]]
+  hh_html <- function(t) gsub("<[^>]+>", "", regmatches(t, gregexpr("<th[^>]*>.*?</th>", t))[[1]])
+  rx <- docx("report.docx"); dt <- regmatches(rx, gregexpr("<w:tbl>.*?</w:tbl>", rx))[[1]]
+  hh_docx <- function(t) { r1 <- regmatches(t, regexpr("<w:tr[ >].*?</w:tr>", t)); vapply(regmatches(r1, gregexpr("<w:tc>.*?</w:tc>", r1))[[1]], wt, "", USE.NAMES = FALSE) }
+  xd <- tempfile("x335-"); utils::unzip(file.path(d, "supplement_tables.xlsx"), exdir = xd); shs <- Sys.glob(file.path(xd, "xl", "worksheets", "sheet*.xml"))
+  hx <- lapply(shs, function(f) { x <- rd(f); r1 <- regmatches(x, regexpr("<row r=\"1\".*?</row>", x)); gsub("<[^>]+>", "", regmatches(r1, gregexpr("<is>.*?</is>", r1))[[1]]) })
+  est_cols <- "^(estimate|ratio|ivw|ivw_all|ivw_without_proxies|mr_estimate|beta)$"
+  xl_ok <- all(vapply(hx, function(n) !any(grepl(est_cols, n)) || any(grepl("(^se$|_se$|^se_|_se_)", n)), TRUE))
+  txs <- function(x) if (is.list(x)) c(names(x), unlist(lapply(x, txs))) else as.character(x); ptx <- paste(txs(pdfb), collapse = " "); pdf_ok <- file.exists(file.path(d, "report.pdf")) && file.size(file.path(d, "report.pdf")) > 1000
+  drf <- wt(docx("draft_methods_results_limitations.docx")); fe <- utils::read.csv(Sys.glob(file.path(d, "scripts_and_tables", "*", "05_figures", "figure_estimates.csv"))[1])
+  pl <- rd(file.path(d, "plain_language_summary.txt"))
+  expect("Round 119 I-335: a built package gives the SE next to every estimate: every results table with an estimate has an SE column (report.html, report.docx), every workbook sheet with an estimate, ratio or IVW column has an SE column, the PDF and the draft text say (SE ...), the plain summary gives the standard error, figure_estimates.csv keeps se",
+    length(ht) >= 1L && heads_ok(ht, hh_html) && length(dt) >= 1L && heads_ok(dt, hh_docx) && any(grepl("^SE \\(of", unlist(lapply(ht, hh_html)))) && length(hx) >= 4L && xl_ok &&
+      pdf_ok && grepl("SE (of", ptx, fixed = TRUE) && grepl("(SE ", ptx, fixed = TRUE) && grepl("beta = [-0-9.]+ \\(SE [0-9.]+; 95% CI [-0-9.]+ to [-0-9.]+; P = ", drf) &&
+      grepl("MR-Egger intercept was [-0-9.]+ \\(SE [0-9.]+; P = ", drf) && grepl("standard error [0-9.]+", pl) && "se" %in% names(fe))
+  rw <- list(estimate = 0.4, se = 0.15, ci_lower = 0.1, ci_upper = 0.7, ci_level = 0.95, p = 0.01)
+  src <- rd(file.path(args_dir, "report_core.R")); ad <- rd(file.path(args_dir, "..", "..", "contracts", "r", "adapters", "reference_adapters_v11.R"))
+  expect("Round 119 I-335: on the odds-ratio scale the SE of the log OR is given and named so; the palindromic, proxy, rescaled, observational, screen and sensitivity tables carry the SE; the radial Egger intercept gets its SE (adapter 1.2.0)",
+    grepl("OR = 1.492 (95% CI 1.105 to 2.014; log OR 0.400, SE of log OR 0.150; P = ", .ci_phrase(rw, "log_or"), fixed = TRUE) && grepl("beta = 0.400 (SE 0.150; 95% CI 0.100 to 0.700; P = ", .ci_phrase(rw, "beta"), fixed = TRUE) &&
+      grepl("standard error 0.150 on the log odds scale", .plain_est(c(rw, list(scale = "log_or"))), fixed = TRUE) && identical(.b_txt(0.4, 0.1, 0.7, 0.15), "0.4000 (SE 0.1500; 0.1000 to 0.7000)") &&
+      grepl("SE of log OR 0.1500; ", .or_txt(0.4, 0.1, 0.7, 0.15), fixed = TRUE) && "ratio_se" %in% names(.wb_vars(list(vars = data.frame(id = "rs1", bx = 0.1, by = 0.02, sx = 0.01, sy = 0.01, keep = TRUE, pal = FALSE), ledger = list()))) &&
+      lengths(regmatches(src, gregexpr("ratio_se = if (isTRUE(r$bx != 0))", src, fixed = TRUE))) == 2L && grepl("ivw = e$estimate %||% NA_real_, se = e$se %||% NA_real_", src, fixed = TRUE) &&
+      grepl("ivw_all_se = a$se", src, fixed = TRUE) && grepl("se_of_beta_or_log_or = abs(fse)", src, fixed = TRUE) && grepl("mr_se_of_beta_or_log_or = r$se", src, fixed = TRUE) &&
+      grepl("est$se_of_log_or <- ifelse(r, est$se, NA_real_)", src, fixed = TRUE) && grepl("`Intercept SE` =", src, fixed = TRUE) && lengths(regmatches(src, gregexpr("`SE (of BETA or log OR)` =", src, fixed = TRUE))) == 2L &&
+      grepl("se = vapply(e, function(y) as.numeric(y$se %||% NA), 0)", src, fixed = TRUE) && grepl('id = "radegger", adapter_version = "1.2.0"', ad, fixed = TRUE) &&
+      lengths(regmatches(ad, gregexpr("radial_intercept_se", ad, fixed = TRUE))) == 2L)
+  js <- rd(file.path(args_dir, "ui", "studio.js"))
+  grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
+  f <- tempfile(fileext = ".js"); writeLines(c(grab("fxDig"), grab("fx"), grab("seP"), "console.log(JSON.stringify([seP(0.0123), seP(null), seP(''), seP(0.00012345, 4)]));"), f)
+  o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+  expect("Round 119 I-335: the screens give the SE wherever an estimate is shown (forest rows, method tables, headline card and sentence, comparison with defaults, sensitivity and screen comparisons, MVMR and mediation rows, proxies, instrument ratios)",
+    !is.null(o) && identical(o[1], "SE 0.012; ") && identical(o[2], "") && identical(o[3], "") && lengths(regmatches(js, gregexpr("seP(", js, fixed = TRUE))) >= 22L &&
+      grepl("'SE of log OR ' + fx(Number(iv.se), 3)", js, fixed = TRUE) && grepl("SE ' + Number(r.se).toFixed(Math.max(dT, 3))", js, fixed = TRUE) && grepl(">Ratio SE</span>", js, fixed = TRUE) && grepl("'Ratio', 'Ratio SE', 'F'", js, fixed = TRUE))
+})
+local({
+  # Round 119 (I-326, I-329): results review of "Telomere BMI LTL replication": the replay check was read as a replication; 510 rows, 15 dropped, 495 used and MR-PRESSO on 474 were not kept apart
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); src <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
+  f <- tempfile(fileext = ".js"); writeLines(c("const METHODS = [{ id: 'ivw_mre', short: 'IVW' }, { id: 'presso', short: 'MR-PRESSO' }], STEIGER = null;", grab("esc"), grab("MSHORT"), grab("causal"), grab("countsNote"),
+    "const vs = []; for (let i = 0; i < 510; i++) vs.push({ id: 'rs' + i, keep: i < 495 });",
+    "const pay = { variants: vs, estimates: [{ estimand: 'causal_effect', method: 'ivw_mre', n_ivs_used: 495 }, { estimand: 'causal_effect', method: 'presso', n_ivs_used: 474 }] };",
+    "console.log(JSON.stringify({ a: countsNote({ ledger: { dropped_palindromic: 10, dropped_mismatch: 5 } }, pay, 495) }));"), f)
+  o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+  expect("Round 119 I-329: the Instruments card keeps the counts apart (rows after harmonisation, those not used and why, the primary analysis, each method with its own count) and says flagged variants stay in the primary estimate; the forest rows give n per method",
+    !is.null(o) && grepl("510 variants after harmonisation; 15 not used (10 palindromic, 5 allele mismatch); 495 in the primary analysis.", o$a, fixed = TRUE) && grepl("Methods with their own count: MR-PRESSO 474", o$a, fixed = TRUE) &&
+      grepl("Variants flagged by the outlier checks stay in the primary estimate", o$a, fixed = TRUE) && grepl(" n ' + r.n_ivs_used : '')", js, fixed = TRUE) && grepl("countsNote(pair, pay, kept.length)", js, fixed = TRUE))
+  expect("Round 119 I-326: the replay check is named for what it shows (the run reproduces itself, not a published study) on the Results screen and in the Limitations, with the settings a comparison with published work must match",
+    grepl("Replay check (this run reproduces itself; not a comparison with a published study)", js, fixed = TRUE) && grepl("it does not show that they reproduce a published study", src, fixed = TRUE) &&
+      grepl("proxy settings (r2 and minor allele frequency for palindromic variants), harmonisation rules, outlier removal and model (fixed or random effects)", src, fixed = TRUE))
+})
+local({
+  # Round 119 (I-330 to I-334): results review of "Telomere BMI LTL replication" (495 variants): figures, keys, scope wording and navigation
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-330: the scatter plot names the role before the trait on both axes, keys every line with its own dash and its slope, keys the palindromic triangles and the screen squares, and says which methods are not drawn and why (radial MR-Egger); the package caption does the same",
+    grepl(">Variant effect on the exposure, ' + esc(pr.exName || '')", js, fixed = TRUE) && grepl("const DASH = ['2 4', '8 4', '1 3', '10 3 2 3', '5 2', '12 4 2 4'], DL = [];", js, fixed = TRUE) &&
+      grepl("' <span class=\"mono\">slope ' + fx(d.b, 3)", js, fixed = TRUE) && grepl("palindromic variant (A/T or C/G)</span>", js, fixed = TRUE) && grepl("dropped by a saved screen choice</span>", js, fixed = TRUE) &&
+      grepl("' methods drawn as lines' + (nd.length ? '; not drawn: '", js, fixed = TRUE) && grepl("(its slope and intercept are on the radial, weighted scale)", js, fixed = TRUE) && grepl("'</svg></div>' + key;", js, fixed = TRUE) &&
+      grepl("Lines show the slope of each method, each with its own line type (%s)", rc, fixed = TRUE) && grepl("else c(3, 4, 5, 6)[(sum(!(ceS$method[seq_len(j)] %in% c(\"ivw_mre\", \"egger\"))) - 1L) %% 4L + 1L]", rc, fixed = TRUE))
+  expect("Round 119 I-331: the complete-GWAS analyses say they use all variants of both GWAS and, with two datasets to download, one download per dataset; figures with another set of methods than the main analysis (the methods forest, the all-methods plot of 11 estimators, the four lines before and after Q filtering) say so with the count; dense figures use smaller points and fainter error bars",
+    grepl("use the summary statistics of all variants in both GWAS (typically millions)", js, fixed = TRUE) && grepl("' buttons below (one download per dataset, each started on its own)", js, fixed = TRUE) &&
+      grepl("the main forest plot has all of them.\", nm, pc, length(mm), sel))", rc, fixed = TRUE) && grepl("These estimators are recomputed by MendelianRandomization with its defaults for this figure only; they are not %s", rc, fixed = TRUE) &&
+      grepl("are the fixed set of this figure, not %s. Q filtering is used for this figure only: the primary estimate keeps every variant.", rc, fixed = TRUE) &&
+      .dense_scale(50) == 1 && abs(.dense_scale(495) - sqrt(100 / 495)) < 1e-12 && .dense_scale(5000) == 0.35 && grepl("size = ps * dz, stroke", rc, fixed = TRUE) && grepl("alpha = 0.3 * dz", rc, fixed = TRUE) && grepl("cex = dz,", rc, fixed = TRUE))
+  expect("Round 119 I-333: the lines before and after Q filtering carry their slope and SE in the key; the captions explain that a Q flag (0.05 / k) is a different rule from the radial outliers, that the primary estimate keeps every variant, and that the first-order contribution to Q is the squared standardised residual (on the radial plot the squared vertical distance), not the distance",
+    grepl('lab4 <- stats::setNames(sprintf("%s %s (SE %s)", c("IVW", "IVW after Q filtering", "MR-Egger", "MR-Egger after Q filtering"), .fnum(ln$b), .fnum(ln$se)), ln$name)', rc, fixed = TRUE) && grepl("labels = lab4) +", rc, fixed = TRUE) &&
+      grepl("the Q flags (cut-off at 0.05 / k) are a different rule from the radial MR outliers, so the two lists can differ", rc, fixed = TRUE) && grepl("is its squared standardised residual, (ratio estimate - IVW)^2 / SE(ratio)^2, not its distance from the line", rc, fixed = TRUE) &&
+      grepl("the squared vertical distance from the IVW line (not the shortest distance to it) is the variant's first-order contribution to Cochran's Q", rc, fixed = TRUE) && !grepl("the distance from the line shows its contribution", rc, fixed = TRUE))
+  set.seed(119); n <- 300; k <- data.frame(id = paste0("rs", seq_len(n)), bx = stats::runif(n, 0.05, 0.2), by = stats::rnorm(n, 0.01, 0.01), sx = 0.01, sy = 0.01, stringsAsFactors = FALSE)
+  ip <- interactive_pair_plots(list(p = list(exName = "A", outName = "B"), kept = k)); j <- lapply(ip, function(x) jsonlite::fromJSON(x$json, simplifyVector = FALSE)); fo <- j[[2]]; lv <- j[[4]]
+  row_ok <- function(p, last, m) { y <- p$layout$yaxis; identical(y$tickmode, "linear") && identical(as.numeric(y$dtick), 1) && identical(tail(unlist(y$categoryarray), 1), last) && as.numeric(y$range[[2]]) - (m - 1) >= 0.85 &&
+    identical(p$layout$xaxis2$matches, "x") && identical(p$layout$xaxis2$side, "top") && any(vapply(p$data, function(t) identical(t$xaxis, "x2"), TRUE)) && as.numeric(p$layout$height) == 16 * m + 106 }
+  expect("Round 119 I-334: the single-variant forest and leave-one-out plots label every row (300 variants: no alternate labels skipped, no 4000 px cap), the pooled IVW row is named and its diamond has room at the edge, and the x axis is repeated at the top",
+    length(ip) == 5L && row_ok(fo, "IVW (pooled)", n + 1L) && row_ok(lv, "All variants", n + 1L) && identical(unlist(fo$data[[2]]$y), "IVW (pooled)") && !grepl("min(4000", rc, fixed = TRUE))
+  expect("Round 119 I-332: the More figures panel lists the figures to jump to, puts each caption above its figure, lets static figures fill the card (centred, at most 1100 px) and keeps a tall figure in a scrolling box of at most 78% of the window",
+    grepl("function figIndex(F) {", js, fixed = TRUE) && grepl("case 'fig_go':", js, fixed = TRUE) && grepl(".replace(/<svg\\b/, '<svg style=\"width:100%;max-width:1100px;height:auto\"')", js, fixed = TRUE) &&
+      grepl("overflow:auto;max-height:78vh;display:flex;justify-content:center", js, fixed = TRUE) && grepl("<figcaption style=\"font-size:12px;color:var(--mute)\">' + esc(f.caption) + '</figcaption><div data-ply-f=", js, fixed = TRUE) &&
+      grepl("if (H > 760) { el.style.minHeight = '440px'; el.style.maxHeight = '78vh'; el.style.overflowY = 'auto'; }", js, fixed = TRUE))
+})
+local({
+  # Round 119 (I-336): "Earlier studies" card: starts as soon as exposure and outcome are known, and lists every hit (28 found, 20 shown before)
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
+  ids <- as.character(1000 + 1:28); calls <- 0L
+  be <- list(mreve = function(ex, out) lapply(1:7, function(i) list(exposure = list(id = paste0("ieu-a-", i), trait = "BMI"), outcome = list(id = "ieu-b-1", trait = "LTL"), mr = list(b = 0.1, se = 0.01, pval = 1e-5, method = "IVW", selection = ""))),
+             esearch = function(term) list(count = 28L, ids = ids),
+             esummary = function(x) { calls <<- calls + 1L; stats::setNames(lapply(x, function(id) list(pubdate = "2024", source = "J", title = paste0("Study ", id), authors = list(list(name = "Lee A")))), x) })
+  d <- tempfile(); dir.create(d); r <- prior_evidence(d, "BMI", "LTL", backend = be)
+  fk <- list(pairs = list(r), more = 0L, skipped = list()); real <- prior_study; assign("prior_study", function(...) fk, envir = globalenv()); pp <- prior_package(d, list()); assign("prior_study", real, envir = globalenv())
+  expect("Round 119 I-336: every PubMed hit is kept (28 of 28, not the newest 20) and the package (report, draft text and sheet) lists all 28 studies and all 7 MR-EvE rows with no cut; answers saved under the old 20-hit name are not reused",
+    length(r$pubmed) == 28L && r$pubmed_count == 28L && PRIOR_MAX >= 500L && identical(PRIOR_SRC$pubmed, "pubmed_mr_search_all") &&
+      sum(grepl("^Lee A \\(2024\\)\\. Study 10[0-9][0-9]\\. J\\. PMID ", pp$lines)) == 28L && !any(grepl("newest|listed here", pp$lines)) && sum(grepl("^BMI \\(ieu-a-", pp$lines)) == 7L && nrow(pp$sheet) == 35L)
+  f <- tempfile(fileext = ".js"); writeLines(c("const S = {}; const esc = (s) => String(s);", grab("PRIOR_PG"), grab("priorPage"),
+    "const L = []; for (let i = 1; i <= 28; i++) L.push(i); const a = priorPage(L, 'k'); S.priorPg.k = 1; const b = priorPage(L, 'k'); const c = priorPage(L.slice(0, 20), 'j');",
+    "console.log(JSON.stringify({ a: a.rows, at: a.tabs, b: b.rows, c: c.tabs }));"), f)
+  o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+  expect("Round 119 I-336: the card shows the hits in pages of 20 with sheet-like tabs ('1-20', '21-28') and the total, every hit is reachable, and a list of 20 or fewer has no tabs",
+    !is.null(o) && identical(as.integer(o$a), 1:20) && identical(as.integer(o$b), 21:28) && grepl("28 in all:", o$at, fixed = TRUE) && grepl(">1-20</button>", o$at, fixed = TRUE) && grepl(">21-28</button>", o$at, fixed = TRUE) &&
+      grepl("aria-selected=\"true\" data-a=\"prior_pg\" data-v=\"k|0\"", o$at, fixed = TRUE) && identical(o$c, "") && !grepl("me.slice(0, 5)", js, fixed = TRUE) && grepl("case 'prior_pg':", js, fixed = TRUE))
+  expect("Round 119 I-336: the check starts as soon as exposure and outcome are known, on any step (from render, not when the card is drawn), runs the lookup by itself once when a pair is not checked yet, and its answer redraws the open step",
+    grepl("  try { priorAuto(); } catch (e) { }", js, fixed = TRUE) && grepl("function priorAutoRun(res) {", js, fixed = TRUE) && grepl("priorAutoRun(m.res); if (['question', 'data', 'export'].indexOf(S.screen) >= 0) render();", js, fixed = TRUE) &&
+      grepl("S.priorAutoDone[key] = 1; S.prior = Object.assign(S.prior || {}, { busy: true, msg: '' }); send('prior_check'", js, fixed = TRUE) && calls == 1L)
+})
+local({
+  # Round 119 (I-318): a lead variant at the edge of the genome still gets its gene label, moved inward (FTO at chr1:1,000,000 was dropped)
+  d <- data.frame(id = c("rs1", "rs2", "rs3"), chr = c(1, 22, 10), pos = c(1e3, 5.08e7, 2e7), p = c(1e-40, 1e-30, 1e-9), kept = TRUE, gene = c("FTO", "LASTGENE", "MID"), stringsAsFactors = FALSE)
+  f <- manhattan_fig(d); tx <- Filter(function(i) i$t == "text" && isTRUE(i$italic) && i$s %in% d$gene, f$items); g <- vapply(tx, `[[`, "", "s")
+  inside <- all(vapply(tx, function(i) { w <- .manh_lab_w(i$s, i$size); i$x - w / 2 >= 40 && i$x + w / 2 <= f$w - 10 }, TRUE))
+  expect("Round 119 I-318: gene labels of lead variants at the left or right edge of the genome are moved inward and kept, never dropped or drawn outside the plot",
+    setequal(g, c("FTO", "LASTGENE", "MID")) && inside && grepl(">FTO<", fig_svg(f), fixed = TRUE))
+})
+local({
+  # Round 119 (I-318): the key of the Manhattan (two blues, removed, gene kept, gene removed, the 5e-8 and instrument lines) has no item running into the next and fits the figure
+  set.seed(2); d <- data.frame(chr = rep(1:22, each = 2), pos = rep(c(2e7, 8e7), 22), p = 10^-runif(44, 6, 20), kept = TRUE, gene = "", id = paste0("rs", 1:44))
+  f <- manhattan_fig(d, thr = 5e-6); ky <- Filter(function(i) i$t == "text" && abs(i$y - 7) < 0.01, f$items); ky <- ky[order(vapply(ky, `[[`, 0, "x"))]
+  x0 <- vapply(ky, `[[`, 0, "x"); x1 <- x0 + vapply(ky, function(i) 0.6 * i$size * nchar(i$s), 0)
+  expect("Round 119 I-318: the Manhattan key items follow one another by their width, at least 8 px apart between items (2 px between a gene word and its meaning), and the key ends inside the figure",
+    length(ky) == 7L && all(x1[-length(x1)] + 2 <= x0[-1]) && all((x0[-1] - x1[-length(x1)])[c(1, 2, 4, 6)] >= 8) && max(x1) <= f$w && any(vapply(f$items, function(i) i$t == "text" && identical(i$s, "instruments P < 5e-06"), TRUE)))
+})
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

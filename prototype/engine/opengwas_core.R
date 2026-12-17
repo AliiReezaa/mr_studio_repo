@@ -176,7 +176,7 @@ ensembl_annotate <- function(rsids, build = "GRCh37") {
       data.frame(rsid = as.character(v$id %||% NA_character_), chr = as.character(v$seq_region_name %||% NA_character_), pos = as.numeric(v$start %||% NA_real_), gene = if (is.null(g)) NA_character_ else as.character(g),
                  distance_kb = if (!is.null(t1)) round(as.numeric(t1$distance %||% 0) / 1000, 1) else NA_real_, biotype = as.character((t1 %||% list())$biotype %||% NA_character_), consequence = as.character(v$most_severe_consequence %||% NA_character_), protein_change = if (!is.null(t1$amino_acids) && grepl("/", t1$amino_acids)) sprintf("p.%s%s%s", sub("/.*", "", t1$amino_acids), t1$protein_start %||% "", sub(".*/", "", t1$amino_acids)) else NA_character_, stringsAsFactors = FALSE) })) }
   if (!length(rsids)) return(data.frame(rsid = character(), chr = character(), pos = numeric(), gene = character(), distance_kb = numeric(), biotype = character(), consequence = character(), protein_change = character()))
-  d <- do.call(rbind, lapply(split(rsids, ceiling(seq_along(rsids) / 200)), one))
+  B <- ens_batched(rsids, one); if (!length(B$parts) && length(B$failed)) stop(B$err %||% "no answer"); d <- do.call(rbind, B$parts)   # Round 119 (I-320): slow connections
   for (i in which(is.na(d$gene) & !is.na(d$chr) & is.finite(d$pos))) for (w in c(5e5, 2e6)) {
     r <- tryCatch(httr::GET(sprintf("%s/overlap/region/human/%s:%d-%d", base, d$chr[i], max(1, round(d$pos[i] - w)), round(d$pos[i] + w)), query = list(feature = "gene", biotype = "protein_coding"), httr::add_headers(Accept = "application/json"), httr::timeout(30)), error = function(e) NULL)
     if (is.null(r) || httr::status_code(r) != 200) break
@@ -194,7 +194,7 @@ ensembl_annotate <- function(rsids, build = "GRCh37") {
     dist <- vapply(g, function(x) max(0, x$start - d$pos[i], d$pos[i] - x$end), 0); k <- which.min(dist)
     nm <- g[[k]]$external_name %||% g[[k]]$id; d$gene[i] <- sprintf("%s (%s kb away)", nm, format(round(dist[k] / 1000))); break
   }
-  d
+  attr(d, "failed") <- B$failed; attr(d, "err") <- B$err; d
 }
 ogw_backend <- function() getOption("mrgui.ogw_backend", .ogw_real_backend())
 

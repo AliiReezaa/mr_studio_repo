@@ -683,12 +683,12 @@ proxy_effect <- function(kept, proxies) {
   list(n = length(px), list = lapply(px, function(z) list(id = z$id, proxy = z$proxy)), all = a, without = w,
        change_pct = if (!is.null(a) && !is.null(w) && a$b != 0) 100 * (w$b - a$b) / abs(a$b) else NULL)
 }
-pair_facts <- function(exp_id, out_id, pthr = 5e-8, p = NULL) {   # p: an input already built (Round 57, mediation steps)
+pair_facts <- function(exp_id, out_id, pthr = 5e-8, p = NULL, genes = list()) {   # Round 119 (I-318): genes = the study's nearest genes, for the Manhattan labels   # p: an input already built (Round 57, mediation steps)
   if (is.null(p)) p <- pair_input(exp_id, out_id, pthr); d <- p$input$data; kept <- d[d$mr_keep, ]
   Fs <- (kept$beta_x / kept$se_x)^2
   pal <- sum((kept$ea == "A" & kept$oa == "T") | (kept$ea == "T" & kept$oa == "A") | (kept$ea == "C" & kept$oa == "G") | (kept$ea == "G" & kept$oa == "C"))
   list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, exposure_ds = ds_check_name(exp_id, p$exposure_label), outcome_ds = ds_check_name(out_id, p$outcome_label), instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1),
-       n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
+       n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), variant_pos = .facts_pos(p, kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr, genes), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
        has_n = nrow(kept) > 0 && all(c("n_x", "n_y") %in% names(kept)) && all(is.finite(kept$n_x) & is.finite(kept$n_y) & kept$n_x > 2 & kept$n_y > 2),
        simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger, ukb_both = isTRUE(p$ukb_both), og_x = !is.null(p$source_x), og_y = !is.null(p$source_y),
        scale_x = p$input$exposure_scale %||% "beta", steiger = steiger_readiness(p),
@@ -1694,10 +1694,10 @@ compare_defaults <- function(study, pair_folder, exp_id, out_id, methods, pthr =
     m <- e$method
     if (m %in% rerun) { f <- Filter(function(x) identical(x$method, m) && identical(x$estimand, "causal_effect"), dp$estimates)
       if (!length(f)) next; f <- f[[1]]
-      rows[[length(rows) + 1L]] <- list(method = m, ran = TRUE, estimate = f$estimate, lo = f$ci_lower, hi = f$ci_upper, p = f$p, n = f$n_ivs_used, what = as.list(unname(diffs[[m]])))
+      rows[[length(rows) + 1L]] <- list(method = m, ran = TRUE, estimate = f$estimate, se = f$se, lo = f$ci_lower, hi = f$ci_upper, p = f$p, n = f$n_ivs_used, what = as.list(unname(diffs[[m]])))
     } else {
       cd <- ci_default_rows(list(e))
-      rows[[length(rows) + 1L]] <- list(method = m, ran = FALSE, estimate = e$estimate, lo = if (length(cd)) cd[[1]]$lo else e$ci_lower, hi = if (length(cd)) cd[[1]]$hi else e$ci_upper, p = e$p, n = e$n_ivs_used,
+      rows[[length(rows) + 1L]] <- list(method = m, ran = FALSE, estimate = e$estimate, se = e$se, lo = if (length(cd)) cd[[1]]$lo else e$ci_lower, hi = if (length(cd)) cd[[1]]$hi else e$ci_upper, p = e$p, n = e$n_ivs_used,
                                         what = if (ci_changed) list(sprintf("Confidence level: %s%% (default 95%%)", format(round(st$ci_level * 100, 1)))) else list())
     }
   }
@@ -2070,23 +2070,38 @@ lookup_read <- function(study_dir, source) { f <- lookup_file(study_dir, source)
     for (f in names(it)) if (is.list(it[[f]]) && is.null(names(it[[f]])) && length(it[[f]])) it[f] <- list(.lookup_recs_df(it[[f]]))
     m$items[[k]] <- it }
   m }
+#' Round 119 (I-320): run f over ids in batches; a batch that fails (a timeout on a slow connection) is split into smaller batches
+#' (200, then 50, 10 and one by one) and tried again. Returns the answers of the batches that worked and the ids that still failed alone.
+ens_batched <- function(ids, f, sizes = c(200L, 50L, 10L, 1L), say = NULL) {
+  parts <- list(); failed <- character(); errs <- character()
+  run <- function(x, lvl) { ch <- split(x, ceiling(seq_along(x) / sizes[lvl]))
+    for (j in seq_along(ch)) { if (!is.null(say) && lvl == 1L) say(j, length(ch)); r <- tryCatch(f(ch[[j]]), error = function(e) e)
+      if (inherits(r, "error")) { errs <<- c(errs, conditionMessage(r)); if (lvl < length(sizes)) run(ch[[j]], lvl + 1L) else failed <<- c(failed, ch[[j]]) }
+      else parts[[length(parts) + 1L]] <<- r } }
+  if (length(ids)) run(as.character(ids), 1L)
+  list(parts = parts, failed = failed, err = if (length(errs)) errs[1] else NULL) }
 lookup_map <- function(study_dir, source, keys, fetch, version = "", offline = FALSE, refresh = FALSE) {   # refresh: query again ("Query again" button)
   keys <- unique(as.character(keys)); m <- lookup_read(study_dir, source); have <- names(m$items %||% list()); miss <- if (refresh && !offline) keys else setdiff(keys, have); err <- NULL
   if (length(miss) && !offline) { got <- tryCatch(fetch(miss), error = function(e) { err <<- conditionMessage(e); NULL })
+    # Round 119 (I-320): items a fetch could not get (attribute "failed", for example batches that timed out even when split) are not
+    # stored as not found, so the next run asks only for them; what did arrive is kept
+    failed <- intersect(as.character(attr(got, "failed") %||% character()), miss)
+    if (length(failed)) err <- sprintf("%d of %d could not be fetched (%s): %s%s. Run it again to fetch only these; the answers already received are kept.", length(failed), length(miss),
+      substr(attr(got, "err") %||% "no answer", 1, 120), paste(head(failed, 10), collapse = ", "), if (length(failed) > 10) sprintf(" and %d more", length(failed) - 10) else "")
     if (!is.null(got) && length(got)) { day <- format(Sys.Date()); for (k in names(got)) m$items[[k]] <- c(got[[k]], list(accessed = day, version = version))
-      for (k in setdiff(miss, names(got))) m$items[[k]] <- list(found = FALSE, accessed = day, version = version)
+      for (k in setdiff(miss, c(names(got), failed))) m$items[[k]] <- list(found = FALSE, accessed = day, version = version)
       f <- lookup_file(study_dir, source); dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE); m$source <- source
       jsonlite::write_json(.lookup_json_ready(m), f, auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
       tryCatch(manifest_register(study_dir, file.path(LOOKUP_DIR, basename(f)), role = "external_lookup"), error = function(e) NULL) } }
   list(items = (m$items %||% list())[intersect(keys, names(m$items %||% list()))], missing = setdiff(keys, names(m$items %||% list())),
-       error = if (!is.null(err)) paste("Could not reach the source:", substr(err, 1, 160)) else if (offline && length(miss)) "Offline: the items not in the cache were not looked up." else NULL)
+       error = if (!is.null(err)) paste("Could not reach the source:", substr(err, 1, 400)) else if (offline && length(miss)) "Offline: the items not in the cache were not looked up." else NULL)
 }
 
 # ---- Round 119 (I-140): nearest gene, distance and biotype of every instrument (Ensembl VEP, cached per study and build) ----
 GENE_SRC <- function(build) paste0("ensembl_vep_genes_", if (grepl("38", build %||% "")) "GRCh38" else "GRCh37")
 genes_lookup <- function(study_dir, rsids, build = "GRCh37", backend = ogw_backend(), offline = FALSE, refresh = FALSE) {
   rs <- unique(rsids[grepl("^rs[0-9]+$", rsids)])
-  fetch <- function(ids) { d <- backend$annot(ids, build); if (is.null(d) || !nrow(d)) return(list()); stats::setNames(lapply(seq_len(nrow(d)), function(i) list(found = TRUE, gene = d$gene[i], chr = d$chr[i], pos = d$pos[i], distance_kb = d$distance_kb[i], biotype = d$biotype[i], consequence = d$consequence[i], protein_change = if ("protein_change" %in% names(d)) d$protein_change[i] else NA)), d$rsid) }
+  fetch <- function(ids) { d <- backend$annot(ids, build); fl <- attr(d, "failed"); fe <- attr(d, "err"); if (is.null(d) || !nrow(d)) return(structure(list(), failed = fl, err = fe)); structure(stats::setNames(lapply(seq_len(nrow(d)), function(i) list(found = TRUE, gene = d$gene[i], chr = d$chr[i], pos = d$pos[i], distance_kb = d$distance_kb[i], biotype = d$biotype[i], consequence = d$consequence[i], protein_change = if ("protein_change" %in% names(d)) d$protein_change[i] else NA)), d$rsid), failed = fl, err = fe) }
   r <- lookup_map(study_dir, GENE_SRC(build), rs, fetch, version = paste("Ensembl VEP REST", if (grepl("38", build %||% "")) "GRCh38" else "GRCh37"), offline = offline, refresh = refresh)
   c(r, list(build = if (grepl("38", build %||% "")) "GRCh38" else "GRCh37", skipped = setdiff(unique(rsids), rs)))
 }
@@ -2140,15 +2155,19 @@ pop_match_text <- function(pm, ex = "the exposure", out = "the outcome") {
 }
 
 # Round 119 (I-134): instrument Manhattan plot for the Check screen (instruments present in the outcome; removed ones in grey)
-.facts_manh <- function(d, p, exp_id, pthr) { if (isTRUE(p$simulated) || is.null(p$ledger$pos) || !nrow(d)) return(NULL)
+# Round 119 (I-319): the position (chr:pos) of each instrument as the Manhattan draws it, for the locus view of datasets without chr and pos columns
+.facts_pos <- function(p, ids) { ps <- p$ledger$pos; if (is.null(ps) || !length(ids)) return(NULL); ids <- as.character(ids); v <- vapply(ids, function(k) as.character(ps[[k]] %||% NA)[1], ""); v <- v[!is.na(v) & nzchar(v)]; if (length(v)) as.list(v) else NULL }
+.facts_manh <- function(d, p, exp_id, pthr, genes = list()) { if (isTRUE(p$simulated) || is.null(p$ledger$pos) || !nrow(d)) return(NULL)
   v <- lapply(seq_len(nrow(d)), function(i) list(id = d$variant_id[i], bx = d$beta_x[i], sx = d$se_x[i], px = if ("p_x" %in% names(d)) d$p_x[i] else NULL, keep = isTRUE(d$mr_keep[i]), by = if ("beta_y" %in% names(d)) d$beta_y[i] else NULL, sy = if ("se_y" %in% names(d)) d$se_y[i] else NULL))
-  b <- tryCatch(ds_identity(exp_id)$build %||% "GRCh37", error = function(e) "GRCh37"); fig_svg(manhattan_fig(manhattan_data(v, p$ledger$pos), if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37", p$ledger$threshold %||% pthr, hover = TRUE)) }
+  b <- tryCatch(ds_identity(exp_id)$build %||% "GRCh37", error = function(e) "GRCh37"); fig_svg(manhattan_fig(manhattan_data(v, p$ledger$pos, genes), if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37", p$ledger$threshold %||% pthr, hover = TRUE)) }
 
 # ---- Round 119 (I-138): earlier evidence on the same question: EpiGraphDB MR-EvE (precomputed MR between OpenGWAS datasets) and a PubMed
 # search for MR studies naming both traits. Nothing is interpreted: the results are listed with their source, link and the date checked.
 # Cached per study (01_study_plan/lookups, with the access date) through lookup_map, so it works offline from the cache.
-PRIOR_SRC <- list(mreve = "epigraphdb_mr_eve", pubmed = "pubmed_mr_search")
-PRIOR_MAX <- 20L
+# Round 119 (I-336): every PubMed hit is kept (up to PRIOR_MAX), not the newest 20; answers saved under the old name held 20 at most, so
+# they are not reused (the check runs again by itself when the traits are known)
+PRIOR_SRC <- list(mreve = "epigraphdb_mr_eve", pubmed = "pubmed_mr_search_all")
+PRIOR_MAX <- 500L
 prior_backend <- function() getOption("mrgui.prior_backend", list(
   mreve = function(ex, out) { r <- httr::GET("https://api.epigraphdb.org/mr", query = list(exposure_trait = ex, outcome_trait = out, pval_threshold = 1), httr::timeout(15))
     if (httr::status_code(r) != 200L) stop("EpiGraphDB answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
@@ -2157,9 +2176,9 @@ prior_backend <- function() getOption("mrgui.prior_backend", list(
     if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)$esearchresult
     if (!is.list(x) || !is.null(x$ERROR) || is.null(x$count)) stop("PubMed gave no search result (", substr(as.character(x$ERROR %||% "an error page"), 1, 120), ").", call. = FALSE)
     list(count = as.integer(x$count %||% 0), ids = as.character(unlist(x$idlist))) },
-  esummary = function(ids) { if (!length(ids)) return(list()); Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = paste(ids, collapse = ","), retmode = "json"), httr::timeout(15))
+  esummary = function(ids) { if (!length(ids)) return(list()); out <- list(); for (ch in split(ids, ceiling(seq_along(ids) / 200))) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = paste(ch, collapse = ","), retmode = "json"), httr::timeout(30))
     if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
-    if (!is.list(x) || !is.list(x$result)) stop("PubMed gave no summaries (an error page or a changed format).", call. = FALSE); x$result }))
+    if (!is.list(x) || !is.list(x$result)) stop("PubMed gave no summaries (an error page or a changed format).", call. = FALSE); out <- c(out, x$result[setdiff(names(x$result), "uids")]) }; out }))
 #' The PubMed query for a pair of traits: both trait names in the title or abstract, and Mendelian randomization (either spelling).
 prior_pubmed_term <- function(ex, out) { q <- function(x) paste0("\"", gsub("\"", "", trimws(x)), "\"[tiab]")
   paste(q(ex), "AND", q(out), "AND (\"mendelian randomization\"[tiab] OR \"mendelian randomisation\"[tiab])") }
@@ -2209,7 +2228,7 @@ prior_study <- function(study_dir, ex, out, med = character(), offline = FALSE, 
 # ---- Round 119 (I-146): the earlier studies found by I-138, listed in the package for the Discussion (a sheet and a report section).
 # Only the saved answers are used (no network while building); the text lists them as the sources give them and draws no conclusion.
 prior_fmt <- function(x) if (is.finite(x %||% NA)) formatC(x, digits = 3, format = "g") else "NA"
-prior_package <- function(study_dir, pairs, root = studies_root(), show = 5L) {
+prior_package <- function(study_dir, pairs, root = studies_root(), show = Inf) {   # Round 119 (I-336): every hit listed, none cut
   nm <- function(k) unique(sub("^lib:", "", as.character(unlist(lapply(pairs, function(p) p[[k]])))))   # library names as in the Data step (an MVMR pair's ex holds every exposure)
   ps <- tryCatch(prior_study(study_dir, nm("ex"), nm("out"), nm("med"), root = root, cache_only = TRUE), error = function(e) NULL)
   got <- Filter(function(r) nzchar(r$mreve_checked) || nzchar(r$pubmed_checked), ps$pairs %||% list())

@@ -454,7 +454,7 @@ ADAPTER_RADIAL_V11 <- mrgui_adapter(
 
 ADAPTER_RADEGGER_V11 <- NULL
 ADAPTER_RADEGGER_V11 <- mrgui_adapter(
-  id = "radegger", adapter_version = "1.1.0", label = "Radial MR-Egger", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "radegger", adapter_version = "1.2.0", label = "Radial MR-Egger", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 4, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(RadialMR = PIN_RADIALMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -476,6 +476,7 @@ ADAPTER_RADEGGER_V11 <- mrgui_adapter(
          diagnostics = rbind(diagnostic_row("radial_q", fit$qstatistic, fit$df, .radial_q_p(fit$qstatistic, fit$df)),
                              diagnostic_row("radial_outliers", length(ids), NA_real_, NA_real_, .ids_note(ids)),
                              diagnostic_row("radial_intercept", ic[[1]], NA_real_, ic[[4]], "intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)"),
+                             diagnostic_row("radial_intercept_se", ic[[2]], NA_real_, NA_real_, "standard error of the radial Egger intercept (Round 119, I-335)"),
                              diagnostic_row("radial_alpha", au, NA_real_, NA_real_, .radial_level_note(params, nrow(d)))))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_RADEGGER_V11, spec, params, seed, "RadialMR", c(
@@ -495,6 +496,7 @@ ADAPTER_RADEGGER_V11 <- mrgui_adapter(
     "  data.frame(name = \"radial_q\", value = fit$qstatistic, df = fit$df, p = stats::pchisq(fit$qstatistic, fit$df, lower.tail = FALSE), note = NA_character_, stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_outliers\", value = length(ids), df = NA_real_, p = NA_real_, note = if (length(ids)) paste(ids, collapse = \";\") else NA_character_, stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_intercept\", value = ic[[1]], df = NA_real_, p = ic[[4]], note = \"intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)\", stringsAsFactors = FALSE),",
+    "  data.frame(name = \"radial_intercept_se\", value = ic[[2]], df = NA_real_, p = NA_real_, note = \"standard error of the radial Egger intercept (Round 119, I-335)\", stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_alpha\", value = alpha_used, df = NA_real_, p = NA_real_, note = if (identical(alpha_correction, \"bonferroni\")) sprintf(\"%s divided by %d variants\", format(alpha), nrow(dat)) else \"no correction\", stringsAsFactors = FALSE))"),
     "fixed seed (this method is deterministic; kept for the record)"),
   column_requirements = .colreq_basic)

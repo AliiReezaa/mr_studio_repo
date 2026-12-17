@@ -418,6 +418,12 @@ jobs:
           python3 prototype/ci/relocate_macos.py "$RT" "$RT"
           BAD="$(grep -l -e "$RT" -e "$RUNNER_TEMP/build_runtime" -e "$GITHUB_WORKSPACE" "$RT/lib/R/bin/R" "$RT/bin/R" "$RT"/lib/R/etc/ldpaths "$RT"/lib/R/etc/Renviron "$RT"/lib/R/etc/Makeconf "$RT"/etc/fonts/fonts.conf 2>/dev/null || true)"
           if [[ -n "$BAD" ]]; then echo "R's own files still name the build folder:"; echo "$BAD"; exit 1; fi
+          # Round 119 (I-316): build 84 and 85 (macOS arm64): lhcMR was installed and loaded at install time, but did not load in the
+          # final runtime, so the app listed it at start-up and the full check said it was missing. Every required package must load
+          # here, in a fresh R from the final runtime; a failure prints R's error and the links and signature of the compiled files.
+          "$RT/lib/R/bin/exec/R" --no-echo --no-restore --vanilla -e 'pk <- c("mixtools", "GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR", "TwoSampleMR"); bad <- character(); for (p in pk) { e <- tryCatch({ loadNamespace(p); "" }, error = function(e) conditionMessage(e)); cat(sprintf("%-12s %s\n", p, if (nzchar(e)) paste("DOES NOT LOAD:", e) else "loads")); if (nzchar(e)) bad <- c(bad, p) }; if (length(bad)) { writeLines(bad, file.path(Sys.getenv("RUNNER_TEMP"), "noload.txt")); quit(status = 1) }' || {
+            for p in $(cat "$RUNNER_TEMP/noload.txt" 2>/dev/null) mixtools; do for f in "$RT"/lib/R/library/$p/libs/*.so; do [ -f "$f" ] || continue; echo "== $f"; otool -L "$f"; otool -l "$f" | grep -A2 LC_RPATH; codesign -v "$f" 2>&1 || true; done; done
+            echo "I-316: a required package does not load in the final runtime (see above)"; exit 1; }
 
       - name: Record the build number and commit for Settings and diagnostics
         shell: python
