@@ -6870,10 +6870,12 @@ local({
   # Round 119 (I-321): the screen job said PheWAS needs a token although the session had one (a background job is a separate R process)
   Sys.setenv(MRGUI_OGW_JWT = "aaa.bbb.ccc"); tk <- .bg_token_take(); gone <- identical(Sys.getenv("MRGUI_OGW_JWT", ""), "")
   lg <- tempfile(fileext = ".log"); rscript_background(c("--vanilla", "-e", shQuote("cat(nzchar(Sys.getenv('MRGUI_OGW_JWT')))")), log = lg, vars = list(MRGUI_OGW_JWT = "aaa.bbb.ccc"))
-  for (i in 1:100) { if (file.exists(lg) && length(readLines(lg, warn = FALSE))) break; Sys.sleep(0.1) }
+  # on Windows the child holds its log open while it runs, so reading may be refused for a moment (build-86): read with a retry until the answer is there
+  rd <- function(f) if (file.exists(f)) tryCatch(readLines(f, warn = FALSE), error = function(e) character()) else character(); out <- ""
+  for (i in 1:300) { out <- trimws(paste(rd(lg), collapse = "")); if (out %in% c("TRUE", "FALSE")) break; Sys.sleep(0.1) }
   bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 119 I-321: the screen job gets the session's OpenGWAS token in its own environment only (taken into memory and removed at once, never in a file, the engine's environment unchanged); the form says before Screen when PheWAS will be skipped",
-    identical(tk, "aaa.bbb.ccc") && gone && identical(Sys.getenv("MRGUI_OGW_JWT", ""), "") && identical(trimws(paste(readLines(lg, warn = FALSE), collapse = "")), "TRUE") &&
+    identical(tk, "aaa.bbb.ccc") && gone && identical(Sys.getenv("MRGUI_OGW_JWT", ""), "") && identical(out, "TRUE") &&
       grepl("if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)", bg, fixed = TRUE) && grepl('log = file.path(job, "job.log"), vars = vars)', bg, fixed = TRUE) &&
       !grepl("saveRDS\\([^)]*jwt|saveRDS\\([^)]*tok", bg) && grepl('BG_TOKEN_JOBS <- c("screen_run")', app, fixed = TRUE) && grepl("list(MRGUI_OGW_JWT = tok)", app, fixed = TRUE) &&
       grepl("No OpenGWAS token in this session, so OpenGWAS PheWAS will be skipped.", js, fixed = TRUE))
@@ -7028,5 +7030,32 @@ local({
   x0 <- vapply(ky, `[[`, 0, "x"); x1 <- x0 + vapply(ky, function(i) 0.6 * i$size * nchar(i$s), 0)
   expect("Round 119 I-318: the Manhattan key items follow one another by their width, at least 8 px apart between items (2 px between a gene word and its meaning), and the key ends inside the figure",
     length(ky) == 7L && all(x1[-length(x1)] + 2 <= x0[-1]) && all((x0[-1] - x1[-length(x1)])[c(1, 2, 4, 6)] >= 8) && max(x1) <= f$w && any(vapply(f$items, function(i) i$t == "text" && identical(i$s, "instruments P < 5e-06"), TRUE)))
+})
+local({
+  # Round 119 (I-337): build-86 arm64 stopped at the I-316 load gate: mixtools.so had two identical LC_RPATH entries ("@loader_path/../../../..")
+  # and dyld refused it. Two build rpaths that map to the same relative path made install_name_tool write a duplicate. Relocation must leave
+  # each rpath once, remove a duplicate that is already there, and change nothing when run again.
+  tools <- c("python3", "cc", "otool", "install_name_tool", "codesign"); have <- all(nzchar(Sys.which(tools))) && identical(Sys.info()[["sysname"]], "Darwin")
+  ok <- if (!have) TRUE else {
+    td <- tempfile("rpath337-"); old <- file.path(td, "build_runtime"); new <- file.path(td, "moved place", "runtime"); so <- file.path(new, "lib", "R", "library", "mixtools", "libs")
+    dir.create(so, recursive = TRUE); dir.create(file.path(new, "lib", "R", "lib"), recursive = TRUE); src <- file.path(td, "a.c"); writeLines("int mixtools_f(void) { return 1; }", src)
+    f1 <- file.path(so, "mixtools.so"); f2 <- file.path(new, "lib", "R", "lib", "libdup.dylib")
+    s0 <- system2("cc", c("-dynamiclib", "-o", shQuote(f1), shQuote(src), "-Wl,-headerpad_max_install_names", paste0("-Wl,-rpath,", old, "/lib/R/lib"), paste0("-Wl,-rpath,", old, "/lib/R/lib/.")), stdout = TRUE, stderr = TRUE)
+    s0b <- system2("cc", c("-dynamiclib", "-o", shQuote(f2), shQuote(src), "-Wl,-headerpad_max_install_names", "-Wl,-rpath,@loader_path/a", "-Wl,-rpath,@loader_path/b"), stdout = TRUE, stderr = TRUE)
+    system2("install_name_tool", c("-rpath", "@loader_path/b", "@loader_path/a", shQuote(f2)), stdout = TRUE, stderr = TRUE)
+    rp <- function(f) { o <- system2("otool", c("-l", shQuote(f)), stdout = TRUE); i <- grep("cmd LC_RPATH", o, fixed = TRUE); sub("^\\s*path (.*) \\(offset [0-9]+\\)$", "\\1", o[i + 2L]) }
+    dup0 <- anyDuplicated(rp(f2)) > 0
+    rl <- file.path(normalizePath(file.path(args_dir, "..", "..")), "prototype", "ci", "relocate_macos.py")
+    r1 <- system2("python3", c(shQuote(rl), shQuote(old), shQuote(new)), stdout = TRUE, stderr = TRUE); a1 <- rp(f1); b1 <- rp(f2)
+    r2 <- system2("python3", c(shQuote(rl), shQuote(new), shQuote(new)), stdout = TRUE, stderr = TRUE); a2 <- rp(f1); b2 <- rp(f2)
+    ld <- tryCatch({ dl <- dyn.load(f1); dyn.unload(f1); TRUE }, error = function(e) FALSE)
+    dup0 && is.null(attr(r1, "status")) && is.null(attr(r2, "status")) && identical(a1, "@loader_path/../../../lib") && identical(a2, a1) &&
+      identical(b1, "@loader_path/a") && identical(b2, b1) && any(grepl("removed duplicate LC_RPATH @loader_path/a", r1, fixed = TRUE)) && !any(grepl("removed duplicate", r2, fixed = TRUE)) && ld }
+  expect("Round 119 I-337: relocation leaves every LC_RPATH once (two build rpaths mapping to the same place, as in arm64 mixtools.so, and a duplicate already in a file), the library loads, and a second run changes nothing",
+    isTRUE(ok))
+  wf <- paste(readLines(file.path(args_dir, "..", "..", ".github", "workflows", "prototype.yml"), warn = FALSE), collapse = "\n"); py <- paste(readLines(file.path(args_dir, "..", "ci", "relocate_macos.py"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-337 wiring: the relocation removes duplicate rpaths in every Mach-O file of the runtime and counts any left as a failure; the macOS build still relocates twice before the load gate",
+    grepl("dups = dedupe_rpaths(new)", py, fixed = TRUE) && grepl('remaining += [(path, ["duplicate LC_RPATH " + r for r in d]) for path, d in dups if d]', py, fixed = TRUE) &&
+      grepl('python3 prototype/ci/relocate_macos.py "$RT" "$RT"', wf, fixed = TRUE))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

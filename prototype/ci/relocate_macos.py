@@ -156,6 +156,31 @@ def relocate_text_files(old, new):
     return problems
 
 
+def dedupe_rpaths(top):
+    """Round 119 (I-337): every Mach-O file under top keeps each LC_RPATH once (dyld rejects a file with a duplicate,
+    and running the relocation again must not add one). Returns (path, duplicates left) for files that could not be fixed."""
+    left = []
+    for root, _dirs, files in os.walk(top, followlinks=False):
+        for name in files:
+            path = os.path.join(root, name)
+            if os.path.islink(path) or not is_macho(path):
+                continue
+            have = rpaths(path)
+            extra = [r for i, r in enumerate(have) if r in have[:i]]
+            if not extra:
+                continue
+            for r in extra:
+                run(["install_name_tool", "-delete_rpath", r, path])
+            sign = run(["codesign", "--force", "--sign", "-", path])
+            if sign.returncode != 0:
+                print("WARN codesign", path, sign.stderr.strip(), file=sys.stderr)
+            again = rpaths(path)
+            still = sorted(set(r for i, r in enumerate(again) if r in again[:i]))
+            print("relocate_macos: removed duplicate LC_RPATH", ", ".join(sorted(set(extra))), "from", path)
+            left.append((path, still))
+    return left
+
+
 def main():
     old, new = sys.argv[1].rstrip("/"), os.path.realpath(sys.argv[2]).rstrip("/")
     needle = old.encode()
@@ -179,11 +204,20 @@ def main():
                                  "@loader_path/" + os.path.relpath(target, here), path])
             if ident and ident.startswith(old + "/"):
                 cmds.append(["install_name_tool", "-id", "@rpath/" + os.path.basename(ident), path])
-            for rp in rpaths(path):
+            # Round 119 (I-337): two build rpaths can map to the same relative path, and install_name_tool -rpath then
+            # writes a second, identical LC_RPATH; dyld refuses such a file ("duplicate LC_RPATH", mixtools on arm64).
+            # An rpath whose new value is already there (or already planned) is deleted instead of rewritten.
+            have = rpaths(path)
+            keep = set(r for r in have if not r.startswith(old))
+            for rp in have:
                 if rp.startswith(old):
                     target = os.path.join(new, os.path.relpath(rp, old))
                     rel = "@loader_path/" + os.path.relpath(target, here)
-                    cmds.append(["install_name_tool", "-rpath", rp, rel, path])
+                    if rel in keep:
+                        cmds.append(["install_name_tool", "-delete_rpath", rp, path])
+                    else:
+                        keep.add(rel)
+                        cmds.append(["install_name_tool", "-rpath", rp, rel, path])
             if not cmds:
                 continue
             ok = True
@@ -202,6 +236,7 @@ def main():
                 print("WARN codesign", path, sign.stderr.strip(), file=sys.stderr)
             changed += 1
             failed += 0 if ok else 1
+    dups = dedupe_rpaths(new)
     text_problems = relocate_text_files(old, new)
     for path in text_problems:
         print("  STILL (text):", path)
@@ -216,6 +251,7 @@ def main():
             bad = [d for d in (deps or []) if d.startswith(old)] + [r for r in rpaths(path) if r.startswith(old)]
             if bad:
                 remaining.append((path, bad))
+    remaining += [(path, ["duplicate LC_RPATH " + r for r in d]) for path, d in dups if d]
     print(f"relocate_macos: rewrote {changed} files, {failed} with warnings, {len(remaining)} still reference {old}")
     for path, bad in remaining[:20]:
         print("  STILL:", path, bad[:3])
