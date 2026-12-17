@@ -7058,4 +7058,41 @@ local({
     grepl("dups = dedupe_rpaths(new)", py, fixed = TRUE) && grepl('remaining += [(path, ["duplicate LC_RPATH " + r for r in d]) for path, d in dups if d]', py, fixed = TRUE) &&
       grepl('python3 prototype/ci/relocate_macos.py "$RT" "$RT"', wf, fixed = TRUE))
 })
+local({
+  # Round 119 (I-339): build-87 macOS Intel stopped when one CRAN download timed out (curl 56); its only fallback, the Archive, has no copy of
+  # a current version (404). Every pinned download is retried, and a CRAN source is tried on a second mirror before the Archive.
+  wf <- readLines(file.path(args_dir, "..", "..", ".github", "workflows", "prototype.yml"), warn = FALSE); w <- paste(wf, collapse = "\n")
+  bare <- grep("curl -fsSL -o |curl -sfL ", wf, value = TRUE)
+  fn <- trimws(grep("^ *(dl|cran_get)\\(\\) \\{", wf, value = TRUE))
+  ok <- if (!nzchar(Sys.which("bash")) || .Platform$OS.type == "windows" || length(fn) != 2L) length(fn) == 2L else {
+    td <- tempfile("dl339-"); dir.create(td); lg <- file.path(td, "calls.txt")
+    writeLines(c("#!/bin/sh", sprintf("echo \"$*\" >> '%s'", lg), "for a in \"$@\"; do url=\"$a\"; done", "case \"$url\" in *cloud.r-project.org/src/contrib/simex_1.8.tar.gz) exit 0 ;; *) exit 22 ;; esac"), file.path(td, "curl"))
+    Sys.chmod(file.path(td, "curl"), "755"); sh <- file.path(td, "t.sh")
+    writeLines(c(fn, "cran_get out.tgz simex simex_1.8 && echo GOT", "cran_get out.tgz haploR haploR_4.0.7 || echo NONE"), sh)
+    o <- system2("bash", shQuote(sh), stdout = TRUE, stderr = TRUE, env = paste0("PATH=", td, ":/usr/bin:/bin")); calls <- readLines(lg, warn = FALSE)
+    urls <- sub("^.* ", "", calls)
+    identical(o, c("GOT", "NONE")) && identical(urls[1:2], c("https://cran.r-project.org/src/contrib/simex_1.8.tar.gz", "https://cloud.r-project.org/src/contrib/simex_1.8.tar.gz")) &&
+      identical(urls[3:6], c("https://cran.r-project.org/src/contrib/haploR_4.0.7.tar.gz", "https://cloud.r-project.org/src/contrib/haploR_4.0.7.tar.gz",
+                             "https://cran.r-project.org/src/contrib/Archive/haploR/haploR_4.0.7.tar.gz", "https://cloud.r-project.org/src/contrib/Archive/haploR/haploR_4.0.7.tar.gz")) &&
+      all(grepl("-fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o out.tgz ", calls, fixed = TRUE)) }
+  expect("Round 119 I-339: every pinned download is retried (5 tries, 10 s apart, all errors, 30 s to connect); a CRAN source goes cran, then cloud.r-project.org, then the Archive on both; no download is left without the retry",
+    isTRUE(ok) && !length(bare) && grepl('cran_get "$SX" simex simex_1.8', w, fixed = TRUE) && grepl('cran_get "$MX" mixtools mixtools_2.0.0.1', w, fixed = TRUE) && grepl('cran_get "$SS" simsalapar simsalapar_1.0-13', w, fixed = TRUE) &&
+      grepl('dl "$MC" https://codeload.github.com/cnfoley/mrclust', w, fixed = TRUE) && grepl('curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$RUNNER_TEMP/$PZ"', w, fixed = TRUE))
+})
+local({
+  # Round 119 (I-340): build-87 Windows smoke test stopped reading a finished job's log ("Permission denied": Windows still held it open).
+  # One reader for every file a child process writes: it tries again, and never throws.
+  td <- tempfile("lr340-"); dir.create(td); f <- file.path(td, "job.log"); writeLines(c("line 1", "line 2"), f)
+  a <- log_read(f); b <- log_read(file.path(td, "none.log")); c0 <- log_read(f, n = 1L)
+  locked <- if (.Platform$OS.type == "unix" && !identical(unname(Sys.info()[["effective_user"]]), "root")) {
+    Sys.chmod(f, "000"); t0 <- Sys.time(); r1 <- tryCatch(log_read(f, tries = 3L, wait = 0.1), error = function(e) "threw"); dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+    system(sprintf("(sleep 0.6; chmod 644 '%s') &", f)); r2 <- tryCatch(log_read(f, tries = 25L, wait = 0.2), error = function(e) "threw"); Sys.chmod(f, "644")
+    identical(r1, character()) && dt >= 0.15 && identical(r2, c("line 1", "line 2")) } else TRUE
+  e2e <- paste(readLines(file.path(args_dir, "..", "ci", "check_bundle_e2e.R"), warn = FALSE), collapse = "\n"); src <- function(x) paste(readLines(file.path(args_dir, x), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-340: a log a child still holds open is read again until it opens (and gives nothing, without an error, if it never does); the smoke test, the job and CAUSE logs, the LHC-MR start stamp and the Windows wake-lock pid all use this reader",
+    identical(a, c("line 1", "line 2")) && identical(b, character()) && identical(c0, "line 1") && isTRUE(locked) &&
+      grepl('log = log_read(file.path(job, "job.log"))', e2e, fixed = TRUE) && !grepl('readLines(file.path(job, "job.log")', e2e, fixed = TRUE) &&
+      grepl("x <- log_read(f); utils::tail", src("bg_core.R"), fixed = TRUE) && grepl("x <- log_read(log); utils::tail", src("resource_core.R"), fixed = TRUE) &&
+      grepl("paste(log_read(lg), collapse", src("cause_core.R"), fixed = TRUE) && grepl("log_read(t0, n = 1L)[1]", src("lhcmr_core.R"), fixed = TRUE) && grepl("as.integer(log_read(pf))[1]", src("resource_core.R"), fixed = TRUE))
+})
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

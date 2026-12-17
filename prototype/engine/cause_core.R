@@ -102,7 +102,7 @@ cause_pair_read <- function(h, pair) { f <- file.path(h$dir, "04_across_pairs", 
 #' From the run's _ties.txt; for a run made before it was written, from the warning in the run's log. NULL when there was none.
 cause_ties <- function(h, pair) {
   d <- file.path(h$dir, "04_across_pairs", "cause"); f <- file.path(d, paste0(pair$folder, "_ties.txt")); lg <- file.path(d, paste0(pair$folder, "_job.log"))
-  txt <- if (file.exists(f)) paste(readLines(f, warn = FALSE), collapse = " ") else if (file.exists(lg)) paste(readLines(lg, warn = FALSE), collapse = " ") else ""
+  txt <- if (file.exists(f)) paste(log_read(f), collapse = " ") else if (file.exists(lg)) paste(log_read(lg), collapse = " ") else ""   # Round 119 (I-340)
   m <- unlist(regmatches(txt, gregexpr("[0-9]+ variants for [^ ]+ share the smallest p-value \\([^)]*\\)", txt)))
   if (!length(m)) return(NULL)
   list(groups = length(m), variants = sum(as.integer(sub(" variants.*", "", m))), p = unique(sub(".*p-value \\(([^)]*)\\).*", "\\1", m)))

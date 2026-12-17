@@ -179,41 +179,42 @@ jobs:
           python prototype/ci/patch_mrraps.py _pinned/mrraps   # drops the rsnps import (optional plot annotation only; no osx-arm64 build)
           # simex 1.8 (Round 41): downloaded with the runner's curl, because the relocated R cannot reach its SSL
           # certificates at this step on macOS; R checks the SHA-256 before installing it.
+          # Round 119 (I-339): every pinned download is retried (build-87: one timeout stopped the build), and a CRAN source is tried on a
+          # second mirror before the Archive, which has no copy of a current version (404); the SHA-256 checks in R are unchanged.
+          dl() { curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$1" "$2"; }
+          cran_get() { dl "$1" "https://cran.r-project.org/src/contrib/$3.tar.gz" || dl "$1" "https://cloud.r-project.org/src/contrib/$3.tar.gz" || dl "$1" "https://cran.r-project.org/src/contrib/Archive/$2/$3.tar.gz" || dl "$1" "https://cloud.r-project.org/src/contrib/Archive/$2/$3.tar.gz"; }
           SX="$RUNNER_TEMP/simex_1.8.tar.gz"
-          curl -fsSL -o "$SX" https://cran.r-project.org/src/contrib/simex_1.8.tar.gz || \
-            curl -fsSL -o "$SX" https://cran.r-project.org/src/contrib/Archive/simex/simex_1.8.tar.gz
+          cran_get "$SX" simex simex_1.8
           if [[ "$RUNNER_OS" == "Windows" ]]; then SX="$(cygpath -m "$SX")"; fi
           export PK_SIMEX="$SX"
           # Round 109: MR-Clust (mrclust 0.1.0, GPL-3, pure R), the source archive of commit 039ed855, checked by SHA-256 in R below
           MC="$RUNNER_TEMP/mrclust_039ed855.tar.gz"
-          curl -fsSL -o "$MC" https://codeload.github.com/cnfoley/mrclust/tar.gz/039ed855bda28b76195222a8ddd2b7b5041b775b
+          dl "$MC" https://codeload.github.com/cnfoley/mrclust/tar.gz/039ed855bda28b76195222a8ddd2b7b5041b775b
           if [[ "$RUNNER_OS" == "Windows" ]]; then MC="$(cygpath -m "$MC")"; fi
           export PK_MRCLUST="$MC"
           GS="$RUNNER_TEMP/gsmr2_e7953cc.tar.gz"   # Round 109: GSMR (gsmr2 1.1.1, GPL >= 2, pure R), checked by SHA-256 in R below
-          curl -fsSL -o "$GS" https://codeload.github.com/JianYang-Lab/gsmr2/tar.gz/e7953cc136ad1cfae14674facde21e90caddea5f
+          dl "$GS" https://codeload.github.com/JianYang-Lab/gsmr2/tar.gz/e7953cc136ad1cfae14674facde21e90caddea5f
           if [[ "$RUNNER_OS" == "Windows" ]]; then GS="$(cygpath -m "$GS")"; fi
           export PK_GSMR2="$GS"
           # Round 110a: radial MVMR (RMVMR 0.4.7, GPL-2, and MVMR 0.4.9, GPL-3; both pure R, tags v0.4.7 and v0.4.9): optional, checked by SHA-256 in R below
           RV="$RUNNER_TEMP/rmvmr110"; mkdir -p "$RV"
-          curl -fsSL -o "$RV/MVMR.tar.gz" https://codeload.github.com/WSpiller/MVMR/tar.gz/f31bdf861eab2d582c19014111d4d1a05a37b185 || true
-          curl -fsSL -o "$RV/RMVMR.tar.gz" https://codeload.github.com/WSpiller/RMVMR/tar.gz/4e8b91909afce947445737ce042ced1948199efc || true
+          dl "$RV/MVMR.tar.gz" https://codeload.github.com/WSpiller/MVMR/tar.gz/f31bdf861eab2d582c19014111d4d1a05a37b185 || true
+          dl "$RV/RMVMR.tar.gz" https://codeload.github.com/WSpiller/RMVMR/tar.gz/4e8b91909afce947445737ce042ced1948199efc || true
           if [[ "$RUNNER_OS" == "Windows" ]]; then RV="$(cygpath -m "$RV")"; fi
           export PK_RMVMR110="$RV"
           # Round 109: GRAPPLE (with haploR from the CRAN archive and its CRAN imports) and PPMR (CRAN, C++): optional, checked by SHA-256 in R below
           OPT="$RUNNER_TEMP/opt109"; mkdir -p "$OPT"
-          curl -fsSL -o "$OPT/GRAPPLE.tar.gz" https://codeload.github.com/jingshuw/GRAPPLE/tar.gz/317e837340a29129c52c9d9b22f5f8bae72e27d0 || true
-          curl -fsSL -o "$OPT/haploR.tar.gz" https://cran.r-project.org/src/contrib/Archive/haploR/haploR_4.0.7.tar.gz || true
-          for f in RJSONIO_2.0.5 bitops_1.1-0 RUnit_0.4.33.1 DT_0.34.0 PPMR_1.0.1; do n=${f%%_*}; curl -fsSL -o "$OPT/$n.tar.gz" "https://cran.r-project.org/src/contrib/$f.tar.gz" || curl -fsSL -o "$OPT/$n.tar.gz" "https://cran.r-project.org/src/contrib/Archive/$n/$f.tar.gz" || true; done
+          dl "$OPT/GRAPPLE.tar.gz" https://codeload.github.com/jingshuw/GRAPPLE/tar.gz/317e837340a29129c52c9d9b22f5f8bae72e27d0 || true
+          dl "$OPT/haploR.tar.gz" https://cran.r-project.org/src/contrib/Archive/haploR/haploR_4.0.7.tar.gz || dl "$OPT/haploR.tar.gz" https://cloud.r-project.org/src/contrib/Archive/haploR/haploR_4.0.7.tar.gz || true
+          for f in RJSONIO_2.0.5 bitops_1.1-0 RUnit_0.4.33.1 DT_0.34.0 PPMR_1.0.1; do n=${f%%_*}; cran_get "$OPT/$n.tar.gz" "$n" "$f" || true; done
           if [[ "$RUNNER_OS" == "Windows" ]]; then OPT="$(cygpath -m "$OPT")"; fi
           export PK_OPT109="$OPT"
           SS="$RUNNER_TEMP/simsalapar_1.0-13.tar.gz"   # Round 64: import of GenomicSEM, not on conda-forge
-          curl -fsSL -o "$SS" https://cran.r-project.org/src/contrib/simsalapar_1.0-13.tar.gz || \
-            curl -fsSL -o "$SS" https://cran.r-project.org/src/contrib/Archive/simsalapar/simsalapar_1.0-13.tar.gz
+          cran_get "$SS" simsalapar simsalapar_1.0-13
           if [[ "$RUNNER_OS" == "Windows" ]]; then SS="$(cygpath -m "$SS")"; fi
           export PK_SIMSALAPAR="$SS"
           MX="$RUNNER_TEMP/mixtools_2.0.0.1.tar.gz"   # Round 65: built from source only on macOS arm64 (no conda-forge build there)
-          curl -fsSL -o "$MX" https://cran.r-project.org/src/contrib/mixtools_2.0.0.1.tar.gz || \
-            curl -fsSL -o "$MX" https://cran.r-project.org/src/contrib/Archive/mixtools/mixtools_2.0.0.1.tar.gz
+          cran_get "$MX" mixtools mixtools_2.0.0.1
           if [[ "$RUNNER_OS" == "Windows" ]]; then MX="$(cygpath -m "$MX")"; fi
           export PK_MIXTOOLS="$MX"
           # Round 65: compilers for the packages built from source on macOS (mixtools on arm64, MRCD on both): the runtime has none
@@ -386,7 +387,7 @@ jobs:
             Windows) PZ=plink_win64_20260927.zip;        PS=625538e0062eb9fad6c26a47c9f36b19d3ec0afe5053ec68ff5ff877a56676c6; PB=plink.exe ;;
             *)       PZ=plink_linux_x86_64_20260927.zip; PS=ee4d8616dc64c04ed395e81a7bb04f9b3d92e4bf23d12a8b6233b19f7227eccd; PB=plink ;;
           esac
-          curl -sfL --retry 3 -o "$RUNNER_TEMP/$PZ" "https://s3.amazonaws.com/plink1-assets/$PZ"
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 -o "$RUNNER_TEMP/$PZ" "https://s3.amazonaws.com/plink1-assets/$PZ"   # Round 119 (I-339)
           python - "$RUNNER_TEMP/$PZ" "$PS" "$PB" <<'PY'
           import hashlib, sys, zipfile, os
           z, want, binname = sys.argv[1], sys.argv[2], sys.argv[3]

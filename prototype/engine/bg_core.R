@@ -53,7 +53,7 @@ diag_job_check <- function(timeout = 30, engine = getOption("mrgui.engine_dir", 
 # R could not start, has failed; so has one whose process ended without a result. Its status is then written as error, with the log tail.
 BG_START_S <- 120
 .bg_log_tail <- function(job, n = 8L) { f <- file.path(job, "job.log"); if (!file.exists(f)) return(character())
-  x <- tryCatch(readLines(f, warn = FALSE), error = function(e) character()); utils::tail(x[nzchar(trimws(x))], n) }
+  x <- log_read(f); utils::tail(x[nzchar(trimws(x))], n) }
 .bg_dead <- function(job, s = .bg_status(job), now = Sys.time()) {
   if (!identical(s$state, "running")) return(FALSE)
   if (!is.null(s$pid)) return(!.bg_alive(s$pid))

@@ -145,8 +145,8 @@ lhcmr_job_read <- function(h, pair) { f <- .lhcmr_status_file(h$dir, pair$folder
     j <- list(state = "stopped", msg = "The run stopped (the app or the computer was closed). Run it again to continue from the fits already saved.", time = j$time)
   # Round 119 (I-239): a run whose R process never started (no process id long after it was started, or a log saying R could not start)
   lg <- file.path(dirname(f), paste0(pair$folder, "_job.log")); t0 <- sub("_status\\.json$", "_started.txt", f)
-  if (!is.null(j) && job_never_started(j$state, j$pid, if (file.exists(t0)) readLines(t0, warn = FALSE)[1] else j$time, lg)) j <- list(state = "error", msg = job_never_started_msg("LHC-MR", lg), time = j$time)
-  if (!is.null(j) && file.exists(t0)) j$started <- readLines(t0, warn = FALSE)[1]
+  if (!is.null(j) && job_never_started(j$state, j$pid, if (file.exists(t0)) log_read(t0, n = 1L)[1] else j$time, lg)) j <- list(state = "error", msg = job_never_started_msg("LHC-MR", lg), time = j$time)
+  if (!is.null(j) && file.exists(t0)) j$started <- log_read(t0, n = 1L)[1]
   j }
 .pid_alive <- function(pid) if (.Platform$OS.type == "windows") any(grepl(paste0(" ", pid, " "), tryCatch(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid))), stdout = TRUE), error = function(e) ""))) else isTRUE(tryCatch(tools::pskill(as.integer(pid), 0L), error = function(e) FALSE))
 #' Upper bound of the variants LHC-MR will use for a pair (the smaller dataset, capped at the authors' LD file), read from the recipes.

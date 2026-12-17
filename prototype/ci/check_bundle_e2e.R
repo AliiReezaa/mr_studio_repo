@@ -36,7 +36,7 @@ job_wait <- function(job, limit = 1800) { at <- 0; lines <- character(); t0 <- S
   ev <- lapply(lines, function(l) tryCatch(jsonlite::parse_json(l), error = function(e) list(t = "")))
   err <- Filter(function(e) identical(e$t, "error"), ev)
   if (length(err) || !isTRUE(p$ok)) { cat(.bg_log_tail(job, 40L), sep = "\n"); fail("background job ", basename(job), " failed: ", paste(vapply(err, function(e) as.character(e$msg %||% ""), ""), collapse = " | ")) }
-  list(ev = ev, log = if (file.exists(file.path(job, "job.log"))) readLines(file.path(job, "job.log"), warn = FALSE) else character()) }
+  list(ev = ev, log = log_read(file.path(job, "job.log"))) }   # Round 119 (I-340): Windows may still hold the finished job's log open
 
 h <- sample_study_create(src = file.path(engine, "sample")); on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
 ex <- paste0("lib:", SAMPLE_SETS[["exposure"]]); out <- paste0("lib:", SAMPLE_SETS[["outcome"]])

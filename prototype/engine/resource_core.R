@@ -62,8 +62,15 @@ rscript_background <- function(args, log = NULL, vars = list()) {
 # scores, LHC-MR, MRlap, CAUSE, MR-APSS, the reference downloads, complete-GWAS downloads). Readers now report it as stopped, with the log.
 JOB_START_S <- 120
 JOB_FATAL <- "MR Studio could not start R|ldpaths: No such file or directory|exec/R: No such file or directory|Execution halted|cannot execute|command not found|is not recognized as an internal or external command|cannot find the path specified"
+# Round 119 (I-340): the one reader for a file a child process writes (job logs, pid and start stamps). On Windows a file the child
+# still holds open can refuse to open for a moment ("Permission denied", build-87); it is tried again, and no read ever throws.
+log_read <- function(path, tries = 25L, wait = 0.2, n = -1L) {
+  if (is.null(path) || !length(path) || !nzchar(path[1]) || !file.exists(path[1])) return(character())
+  for (i in seq_len(max(1L, tries))) { x <- tryCatch(readLines(path[1], n = n, warn = FALSE), error = function(e) NULL)
+    if (!is.null(x)) return(x); if (i < tries) Sys.sleep(wait) }
+  character() }
 job_log_tail <- function(log, n = 6L) { if (is.null(log) || !length(log) || !file.exists(log)) return(character())
-  x <- tryCatch(readLines(log, warn = FALSE), error = function(e) character()); utils::tail(x[nzchar(trimws(x))], n) }
+  x <- log_read(log); utils::tail(x[nzchar(trimws(x))], n) }
 #' TRUE when a job still marked running never started. `t0` the time it was started ("%Y-%m-%d %H:%M:%S", or a POSIXct).
 job_never_started <- function(state, pid, t0, log = NULL, now = Sys.time()) {
   if (!identical(state, "running") || !is.null(pid)) return(FALSE)
@@ -129,8 +136,8 @@ keep_awake_start <- function() {
       pf <- tempfile(fileext = ".pid")
       ps <- sprintf("$PID | Out-File -Encoding ascii '%s'; Add-Type -Namespace MRS -Name P -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; [MRS.P]::SetThreadExecutionState(0x80000001) | Out-Null; Wait-Process -Id %d", normalizePath(pf, winslash = "/", mustWork = FALSE), pid)
       system2("powershell.exe", c("-NoProfile", "-WindowStyle", "Hidden", "-Command", shQuote(ps, type = "cmd")), wait = FALSE, stdout = FALSE, stderr = FALSE)
-      for (i in 1:20) { if (file.exists(pf) && length(x <- suppressWarnings(as.integer(readLines(pf, warn = FALSE)))) && is.finite(x[1])) break; Sys.sleep(0.25) }
-      if (file.exists(pf)) suppressWarnings(as.integer(readLines(pf, warn = FALSE))[1]) else NA_integer_
+      for (i in 1:20) { if (file.exists(pf) && length(x <- suppressWarnings(as.integer(log_read(pf, tries = 1L)))) && is.finite(x[1])) break; Sys.sleep(0.25) }
+      suppressWarnings(as.integer(log_read(pf))[1])
     } else NA_integer_), error = function(e) NA_integer_)
   .awake$pid <- if (length(r) && is.finite(r[1])) r[1] else NA_integer_
   invisible(is.finite(.awake$pid))
