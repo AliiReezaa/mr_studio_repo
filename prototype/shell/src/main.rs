@@ -59,9 +59,12 @@ fn show_error(handle: &AppHandle, loading_url: &Url, msg: &str) {
 /// trying and the window says why.
 fn supervise(handle: AppHandle, resource_dir: PathBuf, log_path: PathBuf, loading_url: Url) {
     let mut restarts: Vec<Instant> = Vec::new();
+    let theme_file = engine::window_theme_file(&log_path);
+    let mut theme_now = String::new();
     loop {
         std::thread::sleep(Duration::from_secs(1));
         if QUITTING.load(Ordering::SeqCst) { return; }
+        apply_window_theme(&handle, &theme_file, &mut theme_now);
         let ended = {
             let state = handle.state::<EngineState>();
             let mut guard = state.0.lock().unwrap();
@@ -84,6 +87,19 @@ fn supervise(handle: AppHandle, resource_dir: PathBuf, log_path: PathBuf, loadin
         restarts.push(Instant::now());
         engine::log_line(&log_path, "restarting the engine");
         if !launch(&handle, &resource_dir, &log_path, &loading_url) { return; }
+    }
+}
+
+/// Round 119 (I-360): the title bar followed the system's light or dark setting, so a dark app theme had a white title bar on
+/// Windows (and a light one a dark bar when the system was dark). The engine writes the app theme's look into a file; when it
+/// changes, the window takes it.
+fn apply_window_theme(handle: &AppHandle, path: &PathBuf, now: &mut String) {
+    let Ok(t) = std::fs::read_to_string(path) else { return };
+    let t = t.trim().to_string();
+    if t == *now { return; }
+    let theme = match t.as_str() { "dark" => tauri::Theme::Dark, "light" => tauri::Theme::Light, _ => return };
+    if let Some(w) = handle.get_webview_window("main") {
+        if w.set_theme(Some(theme)).is_ok() { *now = t; }
     }
 }
 

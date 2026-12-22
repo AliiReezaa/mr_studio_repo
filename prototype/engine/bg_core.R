@@ -42,12 +42,31 @@ diag_job_check <- function(timeout = 30, engine = getOption("mrgui.engine_dir", 
 }
 
 .bg_jobs_dir <- function(study_dir) file.path(study_dir, ".engine", "jobs")
-.bg_alive <- function(pid) {
+# Round 119 (I-345, Windows tester 21 Dec): a laptop shut down during a run; after the restart its job still counted as running, because
+# another program had been given the same process number, so Run stayed blocked ("still finishing in the background") with nothing running.
+# A job's process now counts only if it is an R process and the computer has not restarted since the job started.
+.bg_alive <- function(pid, started = NULL) {
   if (is.null(pid)) return(TRUE)   # starting
   pid <- as.integer(pid)
-  if (.Platform$OS.type == "windows") any(grepl(paste0(" ", pid, " "), suppressWarnings(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid))), stdout = TRUE, stderr = FALSE))))
-  else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L)
+  alive <- if (.Platform$OS.type == "windows") {
+    x <- suppressWarnings(tryCatch(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid)), "/FO", "CSV", "/NH"), stdout = TRUE, stderr = FALSE), error = function(e) character()))
+    x <- x[grepl(sprintf('^"[^"]*","%d"', pid), x)]
+    length(x) > 0L && grepl('^"(r|rterm|rscript)[.]exe"', tolower(x[1]))
+  } else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L)
+  if (!alive || is.null(started)) return(alive)
+  st <- as.POSIXct(as.character(started), format = "%Y-%m-%d %H:%M:%S"); bt <- .bg_boot_time()
+  !(length(st) == 1L && !is.na(st) && !is.na(bt) && bt > st)   # started before the last restart: that process is gone
 }
+#' When this computer last started (POSIXct, NA if unknown); read once per session.
+.bg_boot_time <- local({ cache <- NULL; function() {
+  if (!is.null(cache)) return(cache)
+  bt <- tryCatch({
+    if (.Platform$OS.type == "windows") { x <- suppressWarnings(system2("powershell", c("-NoProfile", "-NonInteractive", "-Command", shQuote("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss')")), stdout = TRUE, stderr = FALSE))
+      as.POSIXct(utils::tail(trimws(x[nzchar(trimws(x))]), 1L), format = "%Y-%m-%d %H:%M:%S") }
+    else if (file.exists("/proc/stat")) { b <- grep("^btime ", readLines("/proc/stat", warn = FALSE), value = TRUE); as.POSIXct(as.numeric(sub("^btime ", "", b[1])), origin = "1970-01-01") }
+    else { x <- suppressWarnings(system2("sysctl", c("-n", "kern.boottime"), stdout = TRUE, stderr = FALSE)); as.POSIXct(as.numeric(sub("^[^0-9]*([0-9]+).*$", "\\1", x[1])), origin = "1970-01-01") }
+  }, error = function(e) NA)
+  if (length(bt) != 1L) bt <- NA; cache <<- as.POSIXct(bt); cache } })
 # Round 119 (I-225): a job whose R process never started (build 80: a broken launcher) wrote no pid and no event, and its status stayed
 # "running" for ever, so the screen waited for ever ("Checking..."). A job without a pid after BG_START_S seconds, or whose log shows that
 # R could not start, has failed; so has one whose process ended without a result. Its status is then written as error, with the log tail.
@@ -56,7 +75,7 @@ BG_START_S <- 120
   x <- log_read(f); utils::tail(x[nzchar(trimws(x))], n) }
 .bg_dead <- function(job, s = .bg_status(job), now = Sys.time()) {
   if (!identical(s$state, "running")) return(FALSE)
-  if (!is.null(s$pid)) return(!.bg_alive(s$pid))
+  if (!is.null(s$pid)) return(!.bg_alive(s$pid, s$started))
   age <- as.numeric(difftime(now, as.POSIXct(s$started %||% "", format = "%Y-%m-%d %H:%M:%S"), units = "secs"))
   if (!(length(age) == 1L && is.finite(age) && age >= 0)) return(FALSE)   # a clock set back: wait for the pid
   # Round 119 (I-236): only messages that mean R could not start, and only after a short grace time; "ignoring environment value of
@@ -68,7 +87,7 @@ BG_GRACE_S <- 10
 #' of status.json: a job that wrote done and ended between the two reads was recorded as failed). TRUE when it was written.
 .bg_mark_dead <- function(job, s) {
   s2 <- .bg_status(job); if (!identical(s2$state, "running") || !identical(s2$pid, s$pid)) return(FALSE)
-  .bg_write_status(job, state = "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), reason = .bg_fail_msg(job, s)); TRUE }
+  .bg_write_status(job, state = "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), reason = .bg_fail_msg(job, s), interrupted = TRUE); TRUE }
 .bg_fail_msg <- function(job, s = .bg_status(job)) {
   sprintf("The background task (%s) stopped before it finished: its R process %s. What was saved is kept. %s",
           gsub("_", " ", s$t %||% "analysis"), if (is.null(s$pid)) "did not start" else "ended without a result",
@@ -96,6 +115,15 @@ bg_running <- function(study_dir) {
     TRUE }, TRUE)]
 }
 
+#' Round 119 (I-345): the pair runs of a study that were cut off (the computer shut down or restarted, or MR Studio was stopped) and not yet
+#' reported: when they started and the pair. Each is reported once, the next time the study is opened.
+bg_interrupted_runs <- function(study_dir) {
+  d <- .bg_jobs_dir(study_dir); if (!dir.exists(d)) return(list())
+  Filter(Negate(is.null), lapply(list.dirs(d, recursive = FALSE), function(x) { s <- .bg_status(x)
+    if (!identical(s$t, "run_pair") || !identical(s$state, "error") || !isTRUE(s$interrupted) || isTRUE(s$told)) return(NULL)
+    .bg_write_status(x, told = TRUE); a <- tryCatch(readRDS(file.path(x, "args.rds"))$a, error = function(e) list()); nm <- function(v) sub("^lib:", "", paste(unlist(v), collapse = " + "))
+    list(started = substr(s$started %||% "", 12, 16), day = substr(s$started %||% "", 1, 10), pair = if (length(a$ex)) sprintf("%s -> %s", nm(a$ex), nm(a$out)) else "", ex = a$ex, out = a$out) }))
+}
 #' Round 107: the pair-run jobs of a study still running but not started by this window (for example from before MR Studio was closed):
 #' the job folder, when it started and the pair it runs.
 bg_orphan_runs <- function(study_dir, watched = character()) {
@@ -151,7 +179,7 @@ bg_job_run <- function(engine, job) {
     h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE
-  }, error = function(e) { ev("error", msg = conditionMessage(e)); FALSE })
+  }, error = function(e) { ev("error", msg = conditionMessage(e), job_t = x$t %||% ""); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
   if (nzchar(x$act %||% "")) ev("live_end", act = x$act)
   .bg_write_status(job, state = if (isTRUE(ok)) "done" else "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   invisible(ok)

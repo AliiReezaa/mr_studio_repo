@@ -61,6 +61,12 @@ settings_read <- function() {
   if (!s$theme %in% SETTINGS_THEMES) s$theme <- "paper"
   s
 }
+# Round 119 (I-360): the desktop shell gives the window's title bar the app theme's light or dark look; it reads this file
+SETTINGS_DARK <- c("aurora", "graphite", "ocean")
+window_theme_note <- function(theme = settings_read()$theme) {
+  f <- Sys.getenv("MRGUI_WINDOW_THEME_FILE", ""); if (!nzchar(f)) return(invisible(FALSE))
+  tryCatch({ writeLines(if (theme %in% SETTINGS_DARK) "dark" else "light", f); invisible(TRUE) }, error = function(e) invisible(FALSE))
+}
 settings_set <- function(key, value) {
   if (!key %in% names(SETTINGS_DEFAULT)) stop("Unknown setting: ", key)
   if (!identical(class(value), class(SETTINGS_DEFAULT[[key]]))) stop("Wrong type for setting ", key)
@@ -72,6 +78,7 @@ settings_set <- function(key, value) {
   s <- settings_read(); s[[key]] <- value
   dir.create(settings_dir(), recursive = TRUE, showWarnings = FALSE)
   atomic_write_text(file.path(settings_dir(), "settings.json"), jsonlite::toJSON(s, auto_unbox = TRUE, pretty = TRUE))
+  if (identical(key, "theme")) window_theme_note(value)
   invisible(s)
 }
 
@@ -969,8 +976,12 @@ sample_check <- function(h) {
 #' path, or "" when the user cancels; stops with a message where no picker is available (then the path is typed as before).
 pick_folder <- function(start = "", purpose = "") {
   prompt <- if (identical(purpose, "verify")) "Choose the MR Studio package folder to check (or the folder a capsule was unpacked to)" else "Choose the folder for your MR Studio studies"
-  if (.Platform$OS.type == "windows") { p <- utils::choose.dir(default = if (nzchar(start) && dir.exists(start)) normalizePath(start, winslash = "\\") else "", caption = prompt)
-    return(if (is.na(p)) "" else normalizePath(p, winslash = "/", mustWork = FALSE)) }
+  if (.Platform$OS.type == "windows") { st <- if (nzchar(start) && dir.exists(start)) normalizePath(start, winslash = "\\") else ""
+    r <- tryCatch(.pick_folder_win(st, prompt), error = function(e) e)
+    if (!inherits(r, "error")) return(r)
+    p <- tryCatch(utils::choose.dir(default = st, caption = prompt), error = function(e) NA_character_)   # the earlier picker, kept as a fallback
+    if (length(p) == 1L && !is.na(p)) return(normalizePath(p, winslash = "/", mustWork = FALSE))
+    stop("The folder picker could not be opened (", conditionMessage(r), "); type the path instead.", call. = FALSE) }
   if (identical(Sys.info()[["sysname"]], "Darwin")) {
     loc <- if (nzchar(start) && dir.exists(start)) sprintf(" default location (POSIX file \"%s\")", gsub("[\"\\\\]", "", start)) else ""
     out <- suppressWarnings(system2("/usr/bin/osascript", c("-e", shQuote("activate"), "-e", shQuote(sprintf("POSIX path of (choose folder with prompt \"%s\"%s)", prompt, loc))), stdout = TRUE, stderr = TRUE, timeout = 600))
@@ -980,19 +991,59 @@ pick_folder <- function(start = "", purpose = "") {
     return(sub("/$", "", out[length(out)])) }
   stop("This system has no folder picker; type the path instead.")
 }
+#' Round 119 (I-374, Windows tester 21 Dec): Settings > Choose folder did nothing on Windows. The engine runs without a window
+#' (CREATE_NO_WINDOW), and utils::choose.dir from that process showed no dialog or showed it behind MR Studio. The Windows folder dialog
+#' is now opened by Windows PowerShell in its own STA process, owned by a hidden top-most form so it comes to the front; the start folder
+#' and the prompt go in environment variables (never into the command text) and the script is passed encoded. Returns "" on Cancel.
+.PICK_FOLDER_PS <- paste(
+  "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'",
+  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+  "Add-Type -AssemblyName System.Windows.Forms",
+  "[System.Windows.Forms.Application]::EnableVisualStyles()",
+  "$owner = New-Object System.Windows.Forms.Form",
+  "$owner.TopMost = $true; $owner.ShowInTaskbar = $false",
+  "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
+  "$d.Description = $env:MRS_PICK_PROMPT; $d.ShowNewFolderButton = $true",
+  "if ($env:MRS_PICK_START -and (Test-Path -LiteralPath $env:MRS_PICK_START -PathType Container)) { $d.SelectedPath = $env:MRS_PICK_START }",
+  "$res = $d.ShowDialog($owner)",
+  "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write('MRS_OK:' + $d.SelectedPath) } else { [Console]::Out.Write('MRS_CANCEL') }",
+  "$owner.Dispose()", sep = "\n")
+.pick_folder_win <- function(start, prompt) {
+  ps <- file.path(Sys.getenv("SystemRoot", "C:/Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+  if (!file.exists(ps)) stop("Windows PowerShell was not found", call. = FALSE)
+  enc <- gsub("[\r\n]", "", jsonlite::base64_enc(iconv(.PICK_FOLDER_PS, from = "UTF-8", to = "UTF-16LE", toRaw = TRUE)[[1]]))   # one line: base64_enc wraps at 76
+  old <- Sys.getenv(c("MRS_PICK_START", "MRS_PICK_PROMPT"), unset = NA)
+  on.exit(for (n in names(old)) if (is.na(old[[n]])) Sys.unsetenv(n) else do.call(Sys.setenv, stats::setNames(list(old[[n]]), n)), add = TRUE)
+  Sys.setenv(MRS_PICK_START = start, MRS_PICK_PROMPT = prompt)
+  out <- suppressWarnings(system2(ps, c("-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand", enc),
+                                  stdout = TRUE, stderr = FALSE, timeout = 600))
+  st <- attr(out, "status") %||% 0L; Encoding(out) <- "UTF-8"; out <- sub("^\ufeff", "", paste(out, collapse = ""))
+  if (identical(as.integer(st), 124L)) stop("the folder picker had no answer for 10 minutes", call. = FALSE)
+  if (grepl("MRS_CANCEL", out, fixed = TRUE)) return("")
+  if (!grepl("MRS_OK:", out, fixed = TRUE)) stop(sprintf("PowerShell ended with status %s", st), call. = FALSE)
+  p <- trimws(sub("^.*MRS_OK:", "", out)); if (!nzchar(p)) return("")
+  normalizePath(p, winslash = "/", mustWork = FALSE)
+}
 .with_user_env <- function(expr) {
   nm <- c("R_HOME", "R_SHARE_DIR", "R_INCLUDE_DIR", "R_DOC_DIR", "R_LIBS", "R_LIBS_SITE", "R_LIBS_USER", "R_ARCH", "R_PLATFORM", "R_PAPERSIZE", "R_ENVIRON", "R_PROFILE")
   old <- Sys.getenv(nm, unset = NA); on.exit({ for (n in nm) if (!is.na(old[[n]])) do.call(Sys.setenv, stats::setNames(list(old[[n]]), n)) }, add = TRUE)
   Sys.unsetenv(nm); force(expr)
 }
 
+#' Round 119 (I-387): whether a package is installed, without loading it. requireNamespace loads it into the engine, and on Windows a
+#' compiled package that fails to load ends the process (as in I-375), so the screen lost its engine when MR-APSS, CAUSE, MRlap, LHC-MR or
+#' LD score regression was started; the package itself is loaded only in the separate process that runs the method.
+.pkg_here <- function(p) nzchar(system.file(package = p))
 #' Open a folder in Finder or Explorer. Only paths inside the studies root are opened.
 open_in_file_manager <- function(path, root = studies_root()) {
   p <- normalizePath(path, winslash = "/", mustWork = TRUE)
   r <- normalizePath(root, winslash = "/", mustWork = FALSE)
   if (!startsWith(p, paste0(r, "/")) && !identical(p, r)) stop("Only study folders can be opened from here.")
-  if (.Platform$OS.type == "windows") utils::shell.exec(normalizePath(p))
-  else .open_or_stop(if (Sys.info()[["sysname"]] == "Darwin") "open" else "xdg-open", shQuote(p), "The folder")
+  # Round 119 (I-378): shell.exec lives in base on Windows, not utils, so "utils::shell.exec" stopped with an error and the folder never opened
+  if (.Platform$OS.type == "windows") {
+    r <- tryCatch(.with_user_env(get("shell.exec", envir = baseenv())(normalizePath(p, winslash = "\\"))), error = function(e) e)
+    if (inherits(r, "error")) stop(sprintf("The folder could not be opened (%s). Open it yourself from the file manager.", conditionMessage(r)), call. = FALSE)
+  } else .open_or_stop(if (Sys.info()[["sysname"]] == "Darwin") "open" else "xdg-open", shQuote(p), "The folder")
   invisible(TRUE)
 }
 #' Round 119 (I-239): open a file or folder with the system's opener and say so when it fails (it was started without waiting and its
@@ -1522,19 +1573,54 @@ folder_size_bytes <- function(path) {
   m <- conditionMessage(w)
   if (grepl("helpful for harmonisation", m, fixed = TRUE) && identical(trimws(sub("^.*helpful for harmonisation", "", m)), "eaf")) invokeRestart("muffleWarning")
 })
+# Round 119 (I-375, Windows tester 21 Dec): Settings > Run diagnostics stopped the whole engine and the app restarted it. The check loaded
+# every method package (GenomicSEM, MRlap, MRAPSS, cause, lhcMR, TwoSampleMR) and drew a Cairo PDF inside the engine, and on Windows a
+# compiled library that cannot be loaded ends the process (Mingw-w64 runtime failure), which no tryCatch can catch. Both now run in a
+# separate R process; when it stops while loading a package, that package is reported as the cause and the rest are checked in a new one.
+.diag_child_check <- function(pkgs, font = FALSE, timeout = 300) {
+  res <- list(pk = list(), font = NULL); left <- pkgs; tries <- 0L
+  repeat { tries <- tries + 1L
+    scr <- tempfile("mrs-diag-", fileext = ".R"); outf <- tempfile("mrs-diag-", fileext = ".txt"); on.exit(unlink(c(scr, outf)), add = TRUE)
+    txt <- c(sprintf(".libPaths(c(%s))", paste(sprintf("\"%s\"", gsub("\\\\", "/", .libPaths())), collapse = ", ")),
+      sprintf("pk <- c(%s)", paste(sprintf("\"%s\"", left), collapse = ", ")),
+      "for (p in pk) { cat(\"TRY\", p, \"\\n\"); flush(stdout()); ok <- tryCatch(suppressWarnings(suppressMessages(requireNamespace(p, quietly = TRUE))), error = function(e) FALSE)",
+      "  cat(\"PKG\", p, if (isTRUE(ok)) \"1\" else \"0\", \"\\n\"); flush(stdout()) }",
+      if (isTRUE(font) && !length(res$font)) c(paste0("diag_font_check <- ", paste(deparse(diag_font_check), collapse = "\n")),
+        "cat(\"TRY font\\n\"); flush(stdout()); fr <- tryCatch(diag_font_check(), error = function(e) list(ok = FALSE, detail = conditionMessage(e)))",
+        "cat(\"FONT\", if (isTRUE(fr$ok)) \"1\" else \"0\", gsub(\"[\\r\\n]+\", \" \", fr$detail), \"\\n\"); flush(stdout())"))
+    writeLines(txt, scr)
+    old <- Sys.getenv("RHOME", unset = NA); Sys.setenv(RHOME = R.home()); on.exit(if (is.na(old)) Sys.unsetenv("RHOME") else Sys.setenv(RHOME = old), add = TRUE)
+    st <- suppressWarnings(system2(default_rscript(), c("--vanilla", shQuote(scr)), stdout = outf, stderr = outf, timeout = timeout))
+    out <- if (file.exists(outf)) readLines(outf, warn = FALSE) else character()
+    for (l in grep("^PKG ", out, value = TRUE)) { w <- strsplit(l, " ", fixed = TRUE)[[1]]; res$pk[[w[2]]] <- list(ok = identical(w[3], "1")) }
+    fl <- grep("^FONT ", out, value = TRUE); if (length(fl)) res$font <- list(ok = startsWith(fl[1], "FONT 1"), detail = trimws(sub("^FONT [01] ", "", fl[1])))
+    done <- names(res$pk); tr <- sub("^TRY ", "", trimws(grep("^TRY ", out, value = TRUE)))
+    last <- if (length(tr)) tr[length(tr)] else NA_character_
+    stopped <- !identical(as.integer(st), 0L) && !is.na(last) && !(last %in% done) && !(identical(last, "font") && length(res$font))
+    if (!stopped) break
+    why <- paste(utils::tail(grep("^(TRY|PKG|FONT) ", out, value = TRUE, invert = TRUE), 3), collapse = " ")
+    msg <- sprintf("loading it stopped R%s", if (nzchar(why)) paste0(" (", why, ")") else if (identical(as.integer(st), 124L)) " (no answer for 5 minutes)" else sprintf(" (exit status %s)", st))
+    if (identical(last, "font")) { res$font <- list(ok = FALSE, detail = paste("drawing the test PDF", sub("^loading it ", "", msg))); break }
+    res$pk[[last]] <- list(ok = FALSE, crash = msg); left <- setdiff(left, names(res$pk))
+    if (!length(left) && (!isTRUE(font) || length(res$font))) break
+    if (tries >= 6L) break }
+  res }
 run_diagnostics <- function(root = studies_root(), net = FALSE, fast = FALSE, deep = FALSE) {   # Round 119 (I-272): deep = Settings, proves each part works
   # Round 119 (I-190): loading a namespace can print upstream warnings (GenomicSEM: 23 "replacing previous import"); they are not a fault here
-  has <- function(p) if (isTRUE(fast)) nzchar(system.file(package = p)) else suppressWarnings(requireNamespace(p, quietly = TRUE))
+  allp <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR", "TwoSampleMR")
+  kid <- if (isTRUE(fast)) NULL else tryCatch(.diag_child_check(allp, font = isTRUE(deep)), error = function(e) e)
+  has <- function(p) if (isTRUE(fast)) nzchar(system.file(package = p)) else if (is.list(kid) && !inherits(kid, "error") && !is.null(kid$pk[[p]])) isTRUE(kid$pk[[p]]$ok) else nzchar(system.file(package = p))
+  crash <- function(p) if (is.list(kid) && !inherits(kid, "error")) kid$pk[[p]]$crash else NULL
   chk <- function(name, expr) { r <- tryCatch(expr, error = function(e) list(ok = FALSE, detail = conditionMessage(e))); c(list(name = name), r) }
   Filter(Negate(is.null), list(
     chk("MR Studio", list(ok = TRUE, detail = paste("version", mrs_version_text()))),   # Round 101: with the build number
     chk("Genome-wide method packages", { pk <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR"); have <- vapply(pk, has, TRUE)   # Round 101
-      list(ok = all(have), detail = paste(vapply(pk, function(p) if (have[[p]]) paste(p, as.character(utils::packageVersion(p))) else paste(p, "missing"), ""), collapse = "; ")) }),
+      list(ok = all(have), detail = paste(vapply(pk, function(p) if (have[[p]]) paste(p, as.character(utils::packageVersion(p))) else if (!is.null(crash(p))) paste(p, crash(p)) else paste(p, "missing"), ""), collapse = "; ")) }),
     chk("R engine", list(ok = TRUE, detail = R.version.string)),
-    chk("TwoSampleMR package", list(ok = has("TwoSampleMR"), detail = if (has("TwoSampleMR")) paste("version", as.character(utils::packageVersion("TwoSampleMR"))) else "not installed")),
+    chk("TwoSampleMR package", list(ok = has("TwoSampleMR"), detail = if (has("TwoSampleMR")) paste("version", as.character(utils::packageVersion("TwoSampleMR"))) else crash("TwoSampleMR") %||% "not installed")),
     chk("Script runner (Rscript)", { r <- default_rscript(); list(ok = file.exists(r), detail = if (file.exists(r)) "found" else paste("missing:", r)) }),
     if (isTRUE(deep)) chk("Background tasks start", diag_job_check()),
-    if (isTRUE(deep)) chk("Figure fonts", diag_font_check()),
+    if (isTRUE(deep)) chk("Figure fonts", if (is.list(kid) && !inherits(kid, "error") && length(kid$font)) kid$font else list(ok = FALSE, detail = paste("the test R process did not run:", if (inherits(kid, "error")) conditionMessage(kid) else "no result"))),
     chk("Studies folder is writable", { dir.create(root, recursive = TRUE, showWarnings = FALSE); f <- tempfile(".mrstudio-check-", root); ok <- tryCatch({ writeLines("x", f); TRUE }, error = function(e) FALSE, warning = function(w) FALSE); unlink(f); list(ok = ok, detail = root) }),
     chk("Studies folder is not synchronised", { p <- study_path_problem(root); list(ok = is.null(p), detail = if (is.null(p)) "local folder" else p) }),
     chk("PLINK (clumping on this computer)", { v <- if (exists("plink_version")) plink_version() else NA_character_; list(ok = !is.na(v), detail = if (is.na(v)) "not found in this installation" else v) }),
@@ -1606,7 +1692,8 @@ ci_default_rows <- function(estimates, level = 0.95) {
 instrument_table <- function(exp_id, out_id, pthr = 5e-8, inp = NULL) {   # inp: the pair's own input (Round 75g: a mediation step has its own datasets)
   d <- (inp %||% pair_input(exp_id, out_id, pthr))$input$data; d <- d[d$mr_keep, ]
   w <- d$beta_x^2 / d$se_y^2
-  data.frame(id = d$variant_id, bx = d$beta_x, by = d$beta_y, ratio = d$beta_y / d$beta_x, share = w / sum(w), f = (d$beta_x / d$se_x)^2, stringsAsFactors = FALSE)
+  # Round 119 (I-355, Windows tester 21 Dec): rse, the first-order standard error of the ratio (se_y / |beta_x|), was shown as a column but never sent
+  data.frame(id = d$variant_id, bx = d$beta_x, by = d$beta_y, ratio = d$beta_y / d$beta_x, rse = d$se_y / abs(d$beta_x), share = w / sum(w), f = (d$beta_x / d$se_x)^2, stringsAsFactors = FALSE)
 }
 
 # Round 119 (I-119, L2): one rule for the methods a sensitivity set reruns, with the reason for each method left out, so the screen, the
@@ -1866,6 +1953,11 @@ mr_power_binary <- function(N = NULL, alpha = 0.05, K, OR, R2xz, power_target = 
   if (!is.finite(K) || K <= 0 || K >= 1) stop("K, the share of cases in the study (cases / all participants), must be between 0 and 1.", call. = FALSE)
   if (!is.finite(OR) || OR <= 0 || OR == 1) stop("The odds ratio must be positive and not 1.", call. = FALSE)
   b <- K * (OR / (1 + K * (OR - 1)) - 1); f0 <- K * (1 - K) - b^2
+  # Round 119 (I-361, Windows package 21 Dec): an odds ratio of 10 with 1.8% cases gave a negative variance, and the report said "power was
+  # NaN%" and "-205 participants". The mRnd formula holds only while the variance K(1 - K) - b^2 is positive; outside it the reason is given.
+  if (!is.finite(f0) || f0 <= 0) { s <- sqrt(K * (1 - K)); hi <- if (s > K) 1 + 1 / (s - K) else Inf; lo <- max(0, 1 - 1 / (s + K))
+    stop(sprintf("An odds ratio of %s is too large for this power calculation when %s of the outcome GWAS are cases: the formula of Brion et al. holds for odds ratios %sbelow %s. Enter an odds ratio in that range (for example 1.2 to 2).",
+                 format(OR), paste0(formatC(100 * K, digits = 3, format = "g"), "%"), if (lo > 0) sprintf("above %s and ", formatC(lo, digits = 3, format = "g")) else "", formatC(hi, digits = 3, format = "g")), call. = FALSE) }
   out <- list(calculator = "binary outcome")
   if (!is.null(N)) { ncp <- b^2 / (f0 / (N * R2xz)); out <- c(out, list(N = N, ncp = ncp, power = 1 - stats::pchisq(stats::qchisq(1 - alpha, 1), 1, ncp), f = 1 + N * R2xz / (1 - R2xz))) }
   if (!is.null(power_target)) out$n_needed <- ceiling((stats::qnorm(1 - alpha / 2) + stats::qnorm(power_target))^2 * f0 / (b^2 * R2xz))
@@ -1874,7 +1966,8 @@ mr_power_binary <- function(N = NULL, alpha = 0.05, K, OR, R2xz, power_target = 
 #' R2xz of a pair's instruments: the sum over the kept instruments of R2 = 2 beta^2 EAF (1 - EAF), else beta^2 / (beta^2 + N SE^2).
 pair_r2xz <- function(d) { fs <- instrument_f_stats(d); if (!is.null(fs$f_all$r2)) fs$f_all$r2 else NA_real_ }
 #' The Methods sentence and STROBE-MR item for a power calculation (pw from one of the three functions).
-power_text <- function(pw, alpha, effect_txt) sprintf("Statistical power was calculated as by Brion et al. (mRnd; %s) for %s at alpha %s: with N = %s and the variance of the exposure explained by the instruments R2 = %s, power was %.0f%% (non-centrality parameter %s)%s.",
+# Round 119 (I-361): a power that is not a number (saved before the check above) is never written as "NaN%"
+power_text <- function(pw, alpha, effect_txt) if (!is.finite(pw$power %||% NA_real_) || !is.finite(pw$ncp %||% NA_real_)) sprintf("Statistical power was not reported: the calculation for %s did not give a valid result (the hypothesised effect is outside the range the formula of Brion et al. allows).", effect_txt) else sprintf("Statistical power was calculated as by Brion et al. (mRnd; %s) for %s at alpha %s: with N = %s and the variance of the exposure explained by the instruments R2 = %s, power was %.0f%% (non-centrality parameter %s)%s.",
   pw$calculator, effect_txt, format(alpha), format(pw$N, big.mark = ","), formatC(pw$r2xz %||% NA_real_, digits = 3, format = "g"), 100 * pw$power, formatC(pw$ncp, digits = 3, format = "g"),
   if (!is.null(pw$n_needed)) sprintf("; %s participants would give the target power", format(pw$n_needed, big.mark = ",")) else "")
 #' Power of one pair, with N, R2xz and K filled from the pair; only the hypothesised effect (and for 2SLS beta_OLS) is asked.

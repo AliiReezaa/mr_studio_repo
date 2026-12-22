@@ -52,6 +52,7 @@ watch_parent <- function() {
 
 # The screen (see studio_core.R and app.R). Contracts v1.1 code is loaded once at start-up.
 source(file.path(args_dir, "studio_core.R"))
+window_theme_note()   # Round 119 (I-360): the window's title bar starts in the saved theme's light or dark look
 load_contracts(find_contracts_dir(args_dir))
 source(file.path(args_dir, "import_core.R"))
 source(file.path(args_dir, "liftover_core.R"))   # Round 77

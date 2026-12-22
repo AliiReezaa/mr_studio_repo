@@ -8,7 +8,8 @@ read_ui_file <- function(engine_dir, f) paste(readLines(file.path(engine_dir, "u
 mr_ui_for <- function(engine_dir) {
   css <- read_ui_file(engine_dir, "studio.css"); js <- read_ui_file(engine_dir, "studio.js")
   # Round 119 (I-165): Inter and JetBrains Mono ship with the app (ui/fonts, SIL OFL 1.1), served by the gate (gate.R): no outside request
-  options(mrstudio.fonts_dir = normalizePath(file.path(engine_dir, "ui", "fonts"), winslash = "/", mustWork = FALSE)); fonts <- tryCatch(read_ui_file(engine_dir, "fonts/fonts.css"), error = function(e) "")
+  options(mrstudio.fonts_dir = normalizePath(file.path(engine_dir, "ui", "fonts"), winslash = "/", mustWork = FALSE), mrstudio.plotly_js = system.file("htmlwidgets", "lib", "plotlyjs", "plotly-latest.min.js", package = "plotly"));   # Round 119 (I-346): served as /mrs-lib/plotly.min.js
+  fonts <- tryCatch(read_ui_file(engine_dir, "fonts/fonts.css"), error = function(e) "")
   function(req) tags$html(lang = "en",
     tags$head(tags$meta(charset = "utf-8"), tags$meta(name = "viewport", content = "width=device-width, initial-scale=1"), tags$title("MR Studio"),
       # the bundled fonts never hold up the first screen (font-display: swap; the system font is used until they are read)
@@ -206,9 +207,31 @@ BG_ACTIONS$compare_run <- function(h, a, ev) {   # Round 119 (I-152): read-only 
           ev("runs_compared", key = a$key %||% "", ok = TRUE, text = compare_text(r$cmp), svg = r$w$svg, counts = r$cmp$counts, settings = rows(r$cmp$settings_diff), datasets = rows(r$cmp$datasets),
              instruments = rows(r$cmp$instruments[r$cmp$instruments$change != "in both", , drop = FALSE]), estimates = rows(r$cmp$estimates), dir = r$w$dir, files = as.list(basename(r$w$files)))
         }
+BG_ACTIONS$pair_figs <- function(h, a, ev) {   # Round 109: the package's extra figures of one pair, drawn for the Results screen (same code as the package); Round 119 (I-344): a background job
+          r <- tryCatch({ req(h); pr <- Filter(function(x) identical(x$folder, a$folder), ui_state_get(h$con, "pairs") %||% list()); if (!length(pr)) stop("This pair has no saved results yet.")
+            mv <- isTRUE(pr[[1]]$mv); cx <- .ctx_display(if (mv) mv_context(h, pr[[1]]) else pair_context(h, pr[[1]]))   # Round 110: a multivariable pair too; Round 117 (I-56): trait names
+            td <- tempfile("figs-"); dir.create(file.path(td, "figures"), recursive = TRUE); on.exit(unlink(td, recursive = TRUE), add = TRUE); cl <- (cx$ce$ci_level %||% 0.95)[1]
+            xf <- if (mv) mv_extra_figures(cx, td, "P", 160, cl) else extra_figures(cx, td, "P", 160, cl)
+            # Round 119 (I-344): on Windows some figures were missing with no word. A figure without SVG is shown from its PNG; one that could not
+            # be drawn at all, or an interactive plot that failed, is listed with the reason, so Results can say so and offer to draw them again.
+            fl <- attr(xf, "failed") %||% list(); fl <- c(fl, if (length(xf) == 0L && nrow(cx$kept %||% data.frame()) >= 3L) list(list(key = "all", msg = "no figure could be drawn")))
+            itry <- function(key, expr) tryCatch(expr, error = function(e) { fl[[length(fl) + 1L]] <<- list(key = key, msg = conditionMessage(e)); list() })
+            fg <- lapply(xf, function(x) { s <- grep("[.]svg$", x$files, value = TRUE); pn <- grep("[.]png$", x$files, value = TRUE)
+              sv <- if (length(s)) tryCatch(paste(readLines(s[1], warn = FALSE, encoding = "UTF-8"), collapse = "\n"), error = function(e) "") else ""
+              png <- if (!nzchar(sv) && length(pn)) tryCatch(paste0("data:image/png;base64,", jsonlite::base64_enc(readBin(pn[1], "raw", file.info(pn[1])$size))), error = function(e) "") else ""
+              if (!nzchar(sv) && !nzchar(png)) fl[[length(fl) + 1L]] <<- list(key = x$key, msg = "the figure was drawn but could not be read back")
+              list(key = x$key, caption = x$caption, svg = sv, png = png) })
+            it <- c(itry("interactive_variants", interactive_pair_plots(cx, cl)), itry("interactive_scatter", interactive_figures(cx)))
+            for (x in fl) message(sprintf("Figure %s of %s was not drawn: %s", x$key, a$folder, x$msg))
+            list(figs = fg, inter = it, failed = fl) }, error = function(e) e)   # Round 119 (I-143): the five per-variant figures   # Round 110: the interactive mr_plot
+          if (inherits(r, "error")) ev("pair_figs", ok = FALSE, folder = a$folder, msg = conditionMessage(r)) else ev("pair_figs", ok = TRUE, folder = a$folder, figs = r$figs, inter = r$inter, failed = r$failed)
+        }
 BG_ACTIONS$grid_options <- function(h, a, ev) {   # Round 119 (I-147): what the robustness grid can vary for this pair, and the estimate of the time
-          req(h); p <- .grid_pair(h, a$folder); r <- tryCatch({ op <- grid_options(h, p); g <- grid_combos(op, a$sel %||% list()); if (isTRUE(op$custom_pthr)) op$values$pthr <- unique(c(op$values$pthr, g$pthr))   # a typed threshold stays on the list
-            list(op = op, g = g, est = grid_estimate(h, p, g, op), tb = grid_table(h, p, g)) }, error = function(e) e)
+          step <- function(k, what) ev("grid_options_step", folder = a$folder, seq = a$seq %||% 0, step = k, total = 3L, what = what)   # Round 119 (I-342): the card shows where reading the choices is
+          req(h); p <- .grid_pair(h, a$folder); r <- tryCatch({ step(1L, "reading the main analysis of this pair and its saved settings"); op <- grid_options(h, p)
+            step(2L, "counting the combinations and estimating the time"); g <- grid_combos(op, a$sel %||% list()); if (isTRUE(op$custom_pthr)) op$values$pthr <- unique(c(op$values$pthr, g$pthr))   # a typed threshold stays on the list
+            est <- grid_estimate(h, p, g, op); step(3L, "reading the combinations saved earlier and drawing the curve")
+            list(op = op, g = g, est = est, tb = grid_table(h, p, g)) }, error = function(e) e)
           if (inherits(r, "error")) return(ev("grid_options", folder = a$folder, seq = a$seq %||% 0, ok = FALSE, msg = conditionMessage(r)))
           ev("grid_options", folder = a$folder, seq = a$seq %||% 0, ok = TRUE, opt = r$op[c("main", "values", "why", "custom_pthr")], sel = lapply(stats::setNames(names(GRID_DIMS), names(GRID_DIMS)), function(k) as.list(unique(r$g[[k]]))), labels = GRID_DIMS, n = r$est$n, left = r$est$left, secs = r$est$secs, max = GRID_MAX, view = .grid_view(h, p, r$tb, r$op), stale = isTRUE(grid_read(h, p)$stale))
         }
@@ -302,6 +325,77 @@ BG_ACTIONS$mv_corr <- function(h, a, ev) {
   r <- tryCatch(mv_corr_compute(h, a$a, a$b, accept = a$accept), error = function(e) e)   # Round 116 (I-41)
   ev("mv_overlap", ov = mv_overlap_get(h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(h, a$pairs), conflicts = as.list(overlap_conflicts(h)), corr_key = .mvo_key(a$a, a$b), msg = if (inherits(r, "error")) conditionMessage(r) else "")
 }
+BG_ACTIONS$facts <- function(h, a, ev) {   # Round 119 (I-388): the Check step's reading and matching of every pair, in the background
+          pt <- .ui_pthr(a$pthr); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
+            .say(sprintf("Pair %d of %d, %s \u2192 %s: reading both datasets, %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), pthr_words(pt, p[[1]])), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
+            mi <- if (length(p) > 2 && !is.null(p[[3]])) mediation_pair_input(p[[3]], pt) else NULL   # Round 57: mediation steps
+            if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(h)) tryCatch(genes_cached(h$dir), error = function(e) list()) else list()) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
+          kept <- Filter(function(x) is.null(x$error), f); if (nzchar(a$rds %||% "")) saveRDS(kept, a$rds)
+          .say("Running the checks: instrument strength (F statistics), ancestry, sample overlap, units, palindromic variants, allele frequencies and the direction of effect", "Each check is shown with what it means; items marked REVIEW do not stop the study and are written into the limitations.")
+          ev("facts", sid = a$sid, facts = f, feas = feasibility(Filter(function(x) !isTRUE(x$mv), kept), run_params(a$params %||% list()), if (!is.null(h)) overlap_get(h) else list(), kind = a$kind))
+}
+BG_ACTIONS$med_prepare <- function(h, a, ev) {   # Round 72c: the mediators of a mediation study in both forms, and its multivariable sets, from OpenGWAS where needed; Round 119 (I-388): in the background
+          r <- tryCatch(c(mediation_prepare(a$x, unlist(a$ms), a$y, ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)), error = function(e) list(ok = FALSE, msg = conditionMessage(e)))
+          ev("med_ready", sid = a$sid, r = r)
+}
+BG_ACTIONS$mv_prepare <- function(h, a, ev) {   # Round 72c: multivariable sets from OpenGWAS downloads (no-op for imported full summary statistics); Round 119 (I-388): in the background
+          rows <- lapply(a$sets, function(q) tryCatch({ ex <- unlist(q[[1]]); out <- q[[2]]
+              rs <- lapply(ex, function(e) tryCatch(library_recipe(sub("^lib:", "", e)), error = function(z) NULL))
+              if (all(startsWith(ex, "lib:")) && all(vapply(rs, function(r) !is.null(r) && .is_ogw_instruments(r), TRUE))) {
+                r <- ogw_mv_build(ex, out, ogw_token_get(), isTRUE(settings_read()$offline)); list(ok = TRUE, note = if (isTRUE(r$reused)) sprintf("reused \"%s\" from the Data library (same exposure and outcome data)", r$name) else sprintf("prepared \"%s\": %d joint instruments (clumped on %s); every exposure and the outcome were looked up on OpenGWAS at all of them, so the exposure an outcome download was made for does not matter", r$name, r$ledger$final, r$ledger$clumped_where)) }
+              else list(ok = TRUE, note = "") }, error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
+          ev("mv_ready", sid = a$sid, rows = rows)
+}
+BG_ACTIONS$out_prepare <- function(h, a, ev) {   # Round 88: a two-sample study's outcome looked up again for each exposure it was not downloaded for (in the engine: the token stays in its memory); Round 119 (I-388): in the background
+          pref <- unique(unlist(lapply(a$pairs, `[[`, 2)))   # the study's own outcomes are preferred to older lookups in the library
+          rows <- lapply(a$pairs, function(q) tryCatch(c(pair_outcome_for(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline), prefer = pref), list(ok = TRUE)),
+                                                        error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
+          ev("out_ready", sid = a$sid, rows = rows)
+}
+BG_ACTIONS$bidir_prepare <- function(h, a, ev) {   # Round 72c: the reverse pairs of a bidirectional study, prepared from OpenGWAS where needed; Round 119 (I-388): in the background
+          rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)),
+                                                        error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
+          ev("bidir_ready", sid = a$sid, rows = rows)
+}
+BG_ACTIONS$ogw_check_exposure <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
+          r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server"), error = function(e) e)
+          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
+}
+BG_ACTIONS$ogw_check_outcome <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
+          r <- tryCatch(ogw_check_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), isTRUE(settings_read()$offline)), error = function(e) e)
+          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
+}
+BG_ACTIONS$ogw_dl_exposure <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
+          r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server", replace = as.character(a$replace %||% ""), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
+          if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
+          hidden_drop("library", r$trait)
+          ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
+}
+BG_ACTIONS$ogw_dl_outcome <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
+          r <- tryCatch(ogw_get_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), a$name, isTRUE(settings_read()$offline), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
+          if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
+          hidden_drop("library", r$trait)
+          ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
+}
+BG_ACTIONS$fullgwas_plan <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
+          r <- tryCatch(fullgwas_plan(a$id, ogw_token_get(), isTRUE(settings_read()$offline)), error = function(e) e)
+          if (inherits(r, "error")) ev("fullgwas_plan", ok = FALSE, id = a$id, msg = conditionMessage(r)) else ev("fullgwas_plan", ok = TRUE, id = a$id, plan = r)
+}
+BG_ACTIONS$outlier_lookup <- function(h, a, ev) {   # Round 49 (FR-106, FR-112): nearest gene (Ensembl) and other-trait associations (OpenGWAS) of the flagged variants; Round 119 (I-388): in the background
+          req(h)
+          ol <- ui_state_get(h$con, "outliers") %||% list(); j <- which(vapply(ol, function(x) identical(x$parent, a$folder), TRUE))
+          if (!length(j)) return(invisible())
+          own <- unlist(lapply(c(a$ex, a$out), function(id) if (startsWith(id %||% "", "lib:")) tryCatch(library_recipe(sub("^lib:", "", id))$source$id, error = function(e) NULL)))   # the pair's own GWAS are not "other" traits
+          lk <- tryCatch(outlier_lookup(ol[[j[1]]], ogw_token_get(), exclude = own, offline = isTRUE(settings_read()$offline)), error = function(e) e)
+          if (inherits(lk, "error")) { ev("outlier_lookup_done", ok = FALSE, parent = a$folder, msg = conditionMessage(lk)); return() }
+          ol[[j[1]]]$lookup <- list(rows = unname(lapply(seq_len(nrow(lk$rows)), function(i) as.list(lk$rows[i, , drop = FALSE]))), notes = as.list(lk$notes), date = lk$date, skipped = as.list(lk$skipped), sources = as.list(lk$sources))
+          ui_state_set(h$con, "outliers", ol); tryCatch(outlier_write_lookup(h$dir, a$folder, lk), error = function(e) NULL)
+          ev("outlier_lookup_done", ok = TRUE, parent = a$folder, res = ol[[j[1]]])
+}
+BG_ACTIONS$ogw_catalogue_update <- function(h, a, ev) {   # Round 119 (I-388): the catalogue download in the background
+          r <- tryCatch(ogw_catalogue_update(ogw_token_get(), isTRUE(settings_read()$offline)), error = function(e) e)
+          ev("ogw_cat", ok = !inherits(r, "error"), status = if (!inherits(r, "error")) r, msg = if (inherits(r, "error")) conditionMessage(r) else "")
+}
 BG_ACTIONS$ldsc <- function(h, a, ev) { t <- "ldsc"
           req(h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(h$con, "pairs") %||% list()); if (is.null(p)) return()
           res <- if (identical(t, "ldsc_get")) ldsc_pair_read(h, p) else {
@@ -348,6 +442,7 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
       rp <- if (isTRUE(r$reused)) NULL else tryCatch(pair_replay(h$dir, r$pair_folder), error = function(e) NULL)   # Round 91: the run's last line says how the replay check ended
       .say(if (isTRUE(r$reused)) "These results were already saved with the same data and settings, so they are reused" else if (is.null(rp)) "Saved. The replay check did not run" else
            switch(as.character(rp$status %||% ""), identical = sprintf("Replay check finished: all %s numbers identical to the first run. Saved.", format(rp$n_values_compared %||% NA, big.mark = ",")),
+                  failed = paste("Saved. The replay check could not finish:", rp$reason %||% paste0("the rerun of the scripts stopped (last line: ", utils::tail(c("none", trimws(rp$console_tail %||% character())), 1), "); see 07_replay_check.")),   # Round 119 (I-364)
                   sprintf("Replay check finished: %s (largest relative difference %s; see 07_replay_check). Saved.", gsub("_", " ", rp$status %||% "unknown"), format(signif(rp$max_rel_diff %||% NA, 2)))))
       pair_done(i = a$i, ok = TRUE, folder = r$pair_folder, reused = isTRUE(r$reused), payload = pair_payload(h$dir, r$pair_folder), left_out = if (length(r$left_out)) paste(sprintf("%s %s", vapply(names(r$left_out), .method_label, ""), sub("\\.?$", ".", r$left_out)), collapse = " ") else "")
 }
@@ -413,7 +508,13 @@ mr_server <- function(engine_dir) {
     evs <- function(study, t, ...) tryCatch(session$sendCustomMessage("ev", c(list(t = t), list(...), list(`_study` = study))), error = function(e) NULL)
     bg_tick <- function() {
       for (job in names(bg$jobs)) { j <- bg$jobs[[job]]
-        r <- tryCatch(bg_poll(job, j$at), error = function(e) list(lines = character(), at = j$at, done = TRUE))
+        # Round 119 (I-351, Windows tester 21 Dec): one failed read of a job's events (Windows can refuse it while the job writes) ended the
+        # watch: the screen said "Finished" after the first step, its result never came and the button stayed on "Screening...". A failed
+        # read is tried again at the next tick; only 50 failures in a row end the watch, with a message that says so.
+        r <- tryCatch(bg_poll(job, j$at), error = function(e) e)
+        if (inherits(r, "error")) { ne <- (j$errs %||% 0L) + 1L; bg$jobs[[job]]$errs <- ne; if (ne < 50L) next
+          r <- list(lines = as.character(jsonlite::toJSON(list(t = "error", msg = paste("MR Studio could not read the progress of a background task, so it stopped waiting for it. What it saved is kept. The reason:", conditionMessage(r)), job = job, job_t = tryCatch(.bg_status(job)$t %||% "", error = function(e) "")), auto_unbox = TRUE)), at = j$at, done = TRUE)
+        } else if (!is.null(j$errs)) bg$jobs[[job]]$errs <- NULL
         for (ln in r$lines) { if (!isTRUE(j$quiet)) tryCatch(session$sendCustomMessage("evraw", list(s = j$study, j = ln)), error = function(e) NULL); if (is.function(j$on_line)) tryCatch(j$on_line(ln), error = function(e) NULL) }
         if (isTRUE(r$done)) { bg$jobs[[job]] <- NULL; bg_studies(); if (is.function(j$on_done)) j$on_done(r) } else bg$jobs[[job]]$at <- r$at }
       if (length(bg$jobs)) later::later(bg_tick, BG_POLL_S); invisible()
@@ -425,7 +526,13 @@ mr_server <- function(engine_dir) {
     bg_studies <- function() tryCatch(studies_ev(), error = function(e) NULL)   # the list shows RUNNING while a job of a study runs
     # Round 119 (I-321): jobs that query OpenGWAS get the session's token in their own environment (never in a file); before, the screen job
     # said PheWAS needs a token although the session had one
-    BG_TOKEN_JOBS <- c("screen_run")
+    BG_TOKEN_JOBS <- c("screen_run", "facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup")   # Round 119 (I-388): the jobs moved out of the engine
+    .bg_tok_vars <- function() { tok <- ogw_token_get(); if (nzchar(tok %||% "")) list(MRGUI_OGW_JWT = tok) else list() }
+    # Round 119 (I-388): OpenGWAS checks and downloads for the Data library, which belong to no study, run in the background too: done in the
+    # engine they held it for up to 10 minutes, so the screen, a run's progress, the queue's next pair and every other request waited
+    bg_free <- function(t, a) { if (isTRUE(getOption("mrgui.bg_inline"))) { BG_ACTIONS[[t]](NULL, a, ev); return(ev("live_end", act = t)) }   # tests: an OpenGWAS stand-in lives in this process only
+      jd <- file.path(settings_dir(), "background"); dir.create(jd, recursive = TRUE, showWarnings = FALSE)
+      bg_watch(bg_start(jd, t, a, act = t, attach = FALSE, vars = .bg_tok_vars()), "") }
     bg_go <- function(t, a) { req(rv$h); tok <- if (t %in% BG_TOKEN_JOBS) ogw_token_get() else NULL
       bg_watch(bg_start(rv$h$dir, t, a, act = t, vars = if (nzchar(tok %||% "")) list(MRGUI_OGW_JWT = tok) else list()), study_id(rv$h$dir)) }
     ogw_ev <- function() { tryCatch(ogw_token_restore(), error = function(e) NULL); ev("ogw_state", token = ogw_token_state(), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline)) }
@@ -460,8 +567,9 @@ mr_server <- function(engine_dir) {
       # Round 107: a pair run left going when MR Studio was closed is watched quietly, and the screen says what is still finishing
       orph <- tryCatch(bg_orphan_runs(h$dir, names(bg$jobs)), error = function(e) list())
       for (o in orph) bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev("bg_finished", study = name))
+      intr <- tryCatch(bg_interrupted_runs(h$dir), error = function(e) list())   # Round 119 (I-345): after bg_orphan_runs, which marks the dead ones
       orph <- lapply(orph, function(o) o[c("started", "pair")])
-      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, pairs = pairs, notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
+      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
     }
 
     # Round 55: individual-level file for the MVMR covariances. Only its header is read here; the covariances are computed on request.
@@ -616,15 +724,10 @@ mr_server <- function(engine_dir) {
           # Round 119 (I-166): a large move of saved screens to their own tables runs in the background; the study stays usable meanwhile
           if (isTRUE(h$screen_move)) tryCatch(bg_go("screen_store_move", list()), error = function(e) NULL)
         },
-        facts = {
-          pt <- .ui_pthr(a$pthr); np <- length(a$pairs); ip <- 0L; f <- lapply(a$pairs, function(p) tryCatch({ ip <<- ip + 1L
-            .say(sprintf("Pair %d of %d, %s \u2192 %s: reading both datasets, %s and matching each one in the outcome", ip, np, paste(sub("^lib:", "", unlist(p[[1]])), collapse = " + "), sub("^lib:", "", p[[2]]), pthr_words(pt, p[[1]])), "Each instrument's effect on the exposure and on the outcome must refer to the same allele, so the alleles are aligned and ambiguous variants are handled before anything is estimated.")
-            mi <- if (length(p) > 2 && !is.null(p[[3]])) mediation_pair_input(p[[3]], pt) else NULL   # Round 57: mediation steps
-            if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(rv$h)) tryCatch(genes_cached(rv$h$dir), error = function(e) list()) else list()) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
-          rv$facts <- Filter(function(x) is.null(x$error), f)
-          .say("Running the checks: instrument strength (F statistics), ancestry, sample overlap, units, palindromic variants, allele frequencies and the direction of effect", "Each check is shown with what it means; items marked REVIEW do not stop the study and are written into the limitations.")
-          ev("facts", sid = a$sid, facts = f, feas = feasibility(Filter(function(x) !isTRUE(x$mv), rv$facts), run_params(a$params %||% list()), if (!is.null(rv$h)) overlap_get(rv$h) else list(), kind = a$kind))
-        },
+        facts = if (is.null(rv$h)) { rds <- tempfile("facts-", fileext = ".rds"); a$rds <- rds; BG_ACTIONS$facts(NULL, a, ev); rv$facts <- tryCatch(readRDS(rds), error = function(e) NULL); unlink(rds); ev("live_end", act = "facts") } else {   # Round 119 (I-388): a background job, so the engine stays free (runs, other studies, other checks)
+          rds <- tempfile("facts-", fileext = ".rds"); a$rds <- rds; dir0 <- rv$h$dir
+          bg_watch(bg_start(rv$h$dir, "facts", a, act = "facts", vars = .bg_tok_vars()), study_id(rv$h$dir), on_done = function(r) { f <- tryCatch(readRDS(rds), error = function(e) NULL); unlink(rds)
+            if (!is.null(f) && !is.null(isolate(rv$h)) && identical(isolate(rv$h)$dir, dir0)) rv$facts <- f }) },
         mediation = bg_go("mediation", a),
         bidir_cml = bg_go("bidir_cml", a),
         ldsc_status = ev("ldsc_ref", status = ldsc_status()),   # Round 64: LD scores and LD score regression
@@ -635,7 +738,7 @@ mr_server <- function(engine_dir) {
         ldsc_get = , ldsc = { if (identical(t, "ldsc")) return(bg_go("ldsc", a))
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
           res <- if (identical(t, "ldsc_get")) ldsc_pair_read(rv$h, p) else {
-            if (!requireNamespace("GenomicSEM", quietly = TRUE)) { ev("ldsc", folder = a$folder, rows = list(), msg = "GenomicSEM is not installed in this runtime."); return() }
+            if (!.pkg_here("GenomicSEM")) { ev("ldsc", folder = a$folder, rows = list(), msg = "GenomicSEM is not installed in this runtime."); return() }
             prev <- vapply(1:2, function(i) suppressWarnings(as.numeric(a$prev[[i]] %||% NA)), 0)
             tryCatch(ldsc_pair_run(rv$h, p, a$source, prev, accept = a$accept), error = function(e) e) }
           if (inherits(res, "error")) { ev("ldsc", folder = a$folder, rows = list(), msg = conditionMessage(res), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(rv$h, p, "ldsc")); return() }
@@ -643,28 +746,28 @@ mr_server <- function(engine_dir) {
         },
         mrapss_get = , mrapss_start = {   # Round 69: MR-APSS, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
-          r <- if (identical(t, "mrapss_start")) tryCatch({ if (!requireNamespace("MRAPSS", quietly = TRUE)) stop("MRAPSS is not installed in this runtime.", call. = FALSE); if (!requireNamespace("mvtnorm", quietly = TRUE)) stop("MR-APSS needs the package mvtnorm, which is not installed in this runtime. Install the latest MR Studio.", call. = FALSE); mrapss_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
+          r <- if (identical(t, "mrapss_start")) tryCatch({ if (!.pkg_here("MRAPSS")) stop("MRAPSS is not installed in this runtime.", call. = FALSE); if (!.pkg_here("mvtnorm")) stop("MR-APSS needs the package mvtnorm, which is not installed in this runtime. Install the latest MR Studio.", call. = FALSE); mrapss_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- mrapss_pair_read(rv$h, p)
           ev("mrapss", folder = a$folder, job = mrapss_job_read(rv$h, p), anc = .pair_ldref(p, "mrapss"), ldref = ldref_read(rv$h, p, "mrapss"), ldsc_official = ldsc_ref_status()$official, panel = !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), "EUR.bed")),
              msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrapss_text(res))
         },
         cause_get = , cause_start = {   # Round 70: CAUSE, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
-          r <- if (identical(t, "cause_start")) tryCatch({ if (!requireNamespace("cause", quietly = TRUE)) stop("cause is not installed in this runtime.", call. = FALSE); cause_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
+          r <- if (identical(t, "cause_start")) tryCatch({ if (!.pkg_here("cause")) stop("cause is not installed in this runtime.", call. = FALSE); cause_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- cause_pair_read(rv$h, p)
           ev("cause", folder = a$folder, job = cause_job_read(rv$h, p), anc = .pair_ldref(p, "cause"), ldref = ldref_read(rv$h, p, "cause"), panel = !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), "EUR.bed")),
              msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else cause_text(res), ties = if (is.null(res)) "" else paste(cause_ties_text(res), collapse = " "))   # Round 87
         },
         mrlap_get = , mrlap_start = {   # Round 68: MRlap, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
-          r <- if (identical(t, "mrlap_start")) tryCatch({ if (!requireNamespace("MRlap", quietly = TRUE)) stop("MRlap is not installed in this runtime.", call. = FALSE); mrlap_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
+          r <- if (identical(t, "mrlap_start")) tryCatch({ if (!.pkg_here("MRlap")) stop("MRlap is not installed in this runtime.", call. = FALSE); mrlap_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- mrlap_pair_read(rv$h, p)
           ev("mrlap", folder = a$folder, job = mrlap_job_read(rv$h, p), anc = .pair_ldref(p, "mrlap"), ldref = ldref_read(rv$h, p, "mrlap"), ldsc_official = ldsc_ref_status()$official, msg = if (inherits(r, "error")) conditionMessage(r) else "",
              rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrlap_text(res))
         },
         lhcmr_get = , lhcmr_fetch = , lhcmr_start = {   # Round 65: LHC-MR, run in a separate process (one to two hours)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
-          r <- tryCatch(switch(t, lhcmr_fetch = lhcmr_fetch_start(), lhcmr_start = { if (!requireNamespace("lhcMR", quietly = TRUE)) stop("lhcMR is not installed in this runtime.", call. = FALSE); w <- suppressWarnings(as.integer(a$workers %||% NA)); lhcmr_pair_start(rv$h, p, cores = if (is.na(w)) NULL else w) }, NULL), error = function(e) e)
+          r <- tryCatch(switch(t, lhcmr_fetch = lhcmr_fetch_start(), lhcmr_start = { if (!.pkg_here("lhcMR")) stop("lhcMR is not installed in this runtime.", call. = FALSE); w <- suppressWarnings(as.integer(a$workers %||% NA)); lhcmr_pair_start(rv$h, p, cores = if (is.na(w)) NULL else w) }, NULL), error = function(e) e)
           res <- lhcmr_pair_read(rv$h, p)
           op <- tryCatch(lhcmr_pair_options(p), error = function(e) NULL); mi <- if (is.null(op)) mem_info() else attr(op, "memory")   # Round 66: only safe settings
           ev("lhcmr", folder = a$folder, status = lhcmr_status(rv$h, p), anc = .pair_ldref(p, "lhcmr"), memory = mi, options = if (is.null(op) || !nrow(op)) list() else lapply(seq_len(nrow(op)), function(i) as.list(op[i, c("workers", "label", "memory_gb", "hours")])), msg = if (inherits(r, "error")) conditionMessage(r) else "",
@@ -700,17 +803,7 @@ mr_server <- function(engine_dir) {
  },
         run_sens = bg_go("run_sens", a),
         run_outliers = bg_go("run_outliers", a),
-        outlier_lookup = {   # Round 49 (FR-106, FR-112): nearest gene (Ensembl) and other-trait associations (OpenGWAS) of the flagged variants
-          req(rv$h)
-          ol <- ui_state_get(rv$h$con, "outliers") %||% list(); j <- which(vapply(ol, function(x) identical(x$parent, a$folder), TRUE))
-          if (!length(j)) return(invisible())
-          own <- unlist(lapply(c(a$ex, a$out), function(id) if (startsWith(id %||% "", "lib:")) tryCatch(library_recipe(sub("^lib:", "", id))$source$id, error = function(e) NULL)))   # the pair's own GWAS are not "other" traits
-          lk <- tryCatch(outlier_lookup(ol[[j[1]]], ogw_token_get(), exclude = own, offline = isTRUE(settings_read()$offline)), error = function(e) e)
-          if (inherits(lk, "error")) { ev("outlier_lookup_done", ok = FALSE, parent = a$folder, msg = conditionMessage(lk)); return() }
-          ol[[j[1]]]$lookup <- list(rows = unname(lapply(seq_len(nrow(lk$rows)), function(i) as.list(lk$rows[i, , drop = FALSE]))), notes = as.list(lk$notes), date = lk$date, skipped = as.list(lk$skipped), sources = as.list(lk$sources))
-          ui_state_set(rv$h$con, "outliers", ol); tryCatch(outlier_write_lookup(rv$h$dir, a$folder, lk), error = function(e) NULL)
-          ev("outlier_lookup_done", ok = TRUE, parent = a$folder, res = ol[[j[1]]])
-        },
+        outlier_lookup = bg_go("outlier_lookup", a),   # Round 119 (I-388): OpenGWAS PheWAS in the background
         outlier_choose = {   # FR-102: the analyst adopts another eligible set, or keeps all instruments; the choice is recorded beside the rule's
           req(rv$h)
           ol <- ui_state_get(rv$h$con, "outliers") %||% list(); j <- which(vapply(ol, function(x) identical(x$parent, a$folder), TRUE))
@@ -775,25 +868,10 @@ mr_server <- function(engine_dir) {
         build_package = bg_go("build_package", a),
         open_package = { req(rv$h); show_path(file.path(rv$h$dir, "05_publication", basename(as.character(a$folder %||% "")))) },
         open_folder = { req(rv$h); show_path(rv$h$dir) },
-        med_prepare = {   # Round 72c: the mediators of a mediation study in both forms, and its multivariable sets, from OpenGWAS where needed
-          r <- tryCatch(c(mediation_prepare(a$x, unlist(a$ms), a$y, ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)), error = function(e) list(ok = FALSE, msg = conditionMessage(e)))
-          ev("med_ready", sid = a$sid, r = r) },
-        mv_prepare = {   # Round 72c: multivariable sets from OpenGWAS downloads (no-op for imported full summary statistics)
-          rows <- lapply(a$sets, function(q) tryCatch({ ex <- unlist(q[[1]]); out <- q[[2]]
-              rs <- lapply(ex, function(e) tryCatch(library_recipe(sub("^lib:", "", e)), error = function(z) NULL))
-              if (all(startsWith(ex, "lib:")) && all(vapply(rs, function(r) !is.null(r) && .is_ogw_instruments(r), TRUE))) {
-                r <- ogw_mv_build(ex, out, ogw_token_get(), isTRUE(settings_read()$offline)); list(ok = TRUE, note = if (isTRUE(r$reused)) sprintf("reused \"%s\" from the Data library (same exposure and outcome data)", r$name) else sprintf("prepared \"%s\": %d joint instruments (clumped on %s); every exposure and the outcome were looked up on OpenGWAS at all of them, so the exposure an outcome download was made for does not matter", r$name, r$ledger$final, r$ledger$clumped_where)) }
-              else list(ok = TRUE, note = "") }, error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("mv_ready", sid = a$sid, rows = rows) },
-        out_prepare = {   # Round 88: a two-sample study's outcome looked up again for each exposure it was not downloaded for (in the engine: the token stays in its memory)
-          pref <- unique(unlist(lapply(a$pairs, `[[`, 2)))   # the study's own outcomes are preferred to older lookups in the library
-          rows <- lapply(a$pairs, function(q) tryCatch(c(pair_outcome_for(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline), prefer = pref), list(ok = TRUE)),
-                                                        error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("out_ready", sid = a$sid, rows = rows) },
-        bidir_prepare = {   # Round 72c: the reverse pairs of a bidirectional study, prepared from OpenGWAS where needed
-          rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)),
-                                                        error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("bidir_ready", sid = a$sid, rows = rows) },
+        med_prepare = bg_go("med_prepare", a),   # Round 119 (I-388): OpenGWAS work in the background, so the engine stays free
+        mv_prepare = bg_go("mv_prepare", a),   # Round 119 (I-388): OpenGWAS work in the background, so the engine stays free
+        out_prepare = bg_go("out_prepare", a),   # Round 119 (I-388): OpenGWAS work in the background, so the engine stays free
+        bidir_prepare = bg_go("bidir_prepare", a),   # Round 119 (I-388): OpenGWAS work in the background, so the engine stays free
         run_begin = { if (isTRUE(settings_read()$awake)) keep_awake_start()   # Round 72c
           if (!is.null(rv$h)) tryCatch(ui_state_set(rv$h$con, "det_off", as.list(as.character(unlist(a$det_off)))), error = function(e) NULL) },   # Round 118 (I-72): detectors the analyst turned off, for the report
         run_end = { keep_awake_stop()
@@ -841,15 +919,7 @@ mr_server <- function(engine_dir) {
         ogw_token_clear = { ogw_token_set(NULL); ogw_keychain_forget(); tryCatch(settings_set("ogw_remember", FALSE), error = function(e) NULL); ev("ogw_token", ok = TRUE, token = ogw_token_state(), msg = "Token forgotten: removed from memory and from the secure store.") },
         ogw_token_remember = { tok <- ogw_token_get(); ok <- !is.null(tok) && tryCatch({ if (isTRUE(a$on)) ogw_keychain_save(tok) else ogw_keychain_forget(); settings_set("ogw_remember", isTRUE(a$on)); TRUE }, error = function(e) FALSE)
           ev("ogw_token", ok = ok, token = ogw_token_state(), msg = if (!ok) "The secure store could not be used; the token stays in memory only." else if (isTRUE(a$on)) "Token remembered on this computer (secure store only)." else "Token no longer remembered; it stays in memory until you close MR Studio.") },
-        pair_figs = {   # Round 109: the package's extra figures of one pair, drawn for the Results screen (same code as the package)
-          r <- tryCatch({ req(rv$h); pr <- Filter(function(x) identical(x$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (!length(pr)) stop("This pair has no saved results yet.")
-            mv <- isTRUE(pr[[1]]$mv); cx <- .ctx_display(if (mv) mv_context(rv$h, pr[[1]]) else pair_context(rv$h, pr[[1]]))   # Round 110: a multivariable pair too; Round 117 (I-56): trait names
-            td <- tempfile("figs-"); dir.create(file.path(td, "figures"), recursive = TRUE); on.exit(unlink(td, recursive = TRUE), add = TRUE); cl <- (cx$ce$ci_level %||% 0.95)[1]
-            xf <- if (mv) mv_extra_figures(cx, td, "P", 160, cl) else extra_figures(cx, td, "P", 160, cl)
-            list(figs = lapply(xf, function(x) { s <- grep("[.]svg$", x$files, value = TRUE); list(key = x$key, caption = x$caption, svg = if (length(s)) paste(readLines(s[1], warn = FALSE, encoding = "UTF-8"), collapse = "\n") else "") }),
-                 inter = c(tryCatch(interactive_pair_plots(cx, cl), error = function(e) list()), tryCatch(interactive_figures(cx), error = function(e) list()))) }, error = function(e) e)   # Round 119 (I-143): the five per-variant figures   # Round 110: the interactive mr_plot
-          if (inherits(r, "error")) ev("pair_figs", ok = FALSE, folder = a$folder, msg = conditionMessage(r)) else ev("pair_figs", ok = TRUE, folder = a$folder, figs = r$figs, inter = r$inter, plotly_js = if (length(r$inter) && !isTRUE(a$have_plotly)) plotly_js_text() else NULL)
-        },
+        pair_figs = bg_go("pair_figs", a),   # Round 109; Round 119 (I-344): in the background, so a graphics device that fails hard cannot stop the engine (Windows: "Connection lost" while drawing)
         power = {   # Round 109: power of a pair (mRnd formulas), kept for the report
           r <- tryCatch(pair_power(a$ex, a$out, a$effect, as.numeric(a$alpha %||% 0.05), as.numeric(a$target %||% 0.8), as.numeric(a$bols %||% NA), .ui_pthr(a$pthr)), error = function(e) e)
           if (inherits(r, "error")) { ev("power_res", ok = FALSE, msg = conditionMessage(r)); return() }
@@ -860,10 +930,7 @@ mr_server <- function(engine_dir) {
           r <- tryCatch(ogw_token_test(ogw_token_get(), isTRUE(settings_read()$offline)), error = function(e) e)
           ev("ogw_token_tested", ok = !inherits(r, "error"), msg = if (inherits(r, "error")) conditionMessage(r) else "OpenGWAS accepted the token.")
         },
-        ogw_catalogue_update = {
-          r <- tryCatch(ogw_catalogue_update(ogw_token_get(), isTRUE(settings_read()$offline)), error = function(e) e)
-          ev("ogw_cat", ok = !inherits(r, "error"), status = if (!inherits(r, "error")) r, msg = if (inherits(r, "error")) conditionMessage(r) else "")
-        },
+        ogw_catalogue_update = bg_free("ogw_catalogue_update", a),   # Round 119 (I-388)
         ogw_search = {
           cat <- ogw_catalogue_read()
           if (is.null(cat)) { ev("ogw_results", q = a$q, total = 0L, rows = list(), nocat = TRUE); return() }
@@ -913,24 +980,10 @@ mr_server <- function(engine_dir) {
           d <- ogw_fuzzy(ogw_catalogue_read(), a$q %||% "", limit = 5L); ev("trait_sug", q = a$q, rows = unname(lapply(seq_len(nrow(d)), function(i) as.list(d[i, , drop = FALSE]))))
         },
         # Round 111: Check instruments, before anything is saved; the download that follows uses the same result
-        ogw_check_exposure = {
-          r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server"), error = function(e) e)
-          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
-        },
-        ogw_check_outcome = {
-          r <- tryCatch(ogw_check_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), isTRUE(settings_read()$offline)), error = function(e) e)
-          if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
-        },
-        ogw_dl_exposure = {
-          r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server", replace = as.character(a$replace %||% ""), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
-          if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
-          hidden_drop("library", r$trait)
-          ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
-        },
-        fullgwas_plan = {
-          r <- tryCatch(fullgwas_plan(a$id, ogw_token_get(), isTRUE(settings_read()$offline)), error = function(e) e)
-          if (inherits(r, "error")) ev("fullgwas_plan", ok = FALSE, id = a$id, msg = conditionMessage(r)) else ev("fullgwas_plan", ok = TRUE, id = a$id, plan = r)
-        },
+        ogw_check_exposure = bg_free("ogw_check_exposure", a),   # Round 119 (I-388)
+        ogw_check_outcome = bg_free("ogw_check_outcome", a),   # Round 119 (I-388)
+        ogw_dl_exposure = bg_free("ogw_dl_exposure", a),   # Round 119 (I-388)
+        fullgwas_plan = bg_free("fullgwas_plan", a),   # Round 119 (I-388)
         fullgwas_start = {
           r <- tryCatch(fullgwas_download_start(a$id, a$name, ogw_token_get(), !identical(a$keep, FALSE), isTRUE(settings_read()$offline)), error = function(e) e)
           ev("fullgwas_jobs", jobs = fullgwas_jobs(), msg = if (inherits(r, "error")) conditionMessage(r) else "", started = !inherits(r, "error"), id = a$id)
@@ -947,12 +1000,7 @@ mr_server <- function(engine_dir) {
           r <- tryCatch(vcf_import_start(rv$vcf$path, a$name, list(ancestry = a$ancestry, kind = a$kind, ncase = a$ncase, ncontrol = a$ncontrol, n = a$n, file_name = rv$vcf$name)), error = function(e) e)
           ev("fullgwas_jobs", jobs = fullgwas_jobs(), msg = if (inherits(r, "error")) conditionMessage(r) else "", vcf_started = !inherits(r, "error"))
         },
-        ogw_dl_outcome = {
-          r <- tryCatch(ogw_get_outcome(a$id, a$exposure, ogw_token_get(), !identical(a$proxies, FALSE), as.numeric(a$rsq), as.numeric(a$maf), a$name, isTRUE(settings_read()$offline), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
-          if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
-          hidden_drop("library", r$trait)
-          ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
-        },
+        ogw_dl_outcome = bg_free("ogw_dl_outcome", a),   # Round 119 (I-388)
         NULL))(), error = function(e) {
           if (identical(t, "set") && identical(a$key, "studies_root")) ev("set_err", key = "studies_root", msg = conditionMessage(e)) else fail(e)
         })

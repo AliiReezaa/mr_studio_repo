@@ -511,6 +511,11 @@ jobs:
         working-directory: prototype/shell
         run: cargo metadata --format-version 1 --locked | python ../ci/check_crate_licences.py
 
+      - name: Unit tests of the shell
+        # Round 119 (I-341): includes the PATH the shell gives the engine on Windows (the runtime's DLL folders first)
+        working-directory: prototype/shell
+        run: cargo test --locked
+
       - name: Build installers
         working-directory: prototype/shell
         run: |
@@ -552,6 +557,9 @@ jobs:
             RES="$MOVED/MR Studio.app/Contents/Resources"; RH="$RES/runtime/lib/R"
             BAD="$(grep -l -e "$GITHUB_WORKSPACE" -e "$RUNNER_TEMP/build_runtime" "$RH/bin/R" "$RH"/etc/ldpaths "$RH"/etc/Renviron "$RH"/etc/Makeconf 2>/dev/null || true)"
             if [[ -n "$BAD" ]]; then echo "the bundled R still names the build folder:"; echo "$BAD"; exit 1; fi
+            # Round 119 (I-341): the packages with compiled code load from the moved copy with a bare environment (as on a clean Mac)
+            env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \
+              "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_load.R
             env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \
               "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_jobs.R --args "$RES"
             # Round 119 (I-234): no text file of the final app may name a build folder (reviewed allowlist), and real work must run from the copy
@@ -566,6 +574,11 @@ jobs:
               if (-not $exe) { Write-Error "installed app not found"; exit 1 }
               # Round 119 (I-202): the app has no console window, so its smoke output is written to files and printed here
               $so = Join-Path $env:RUNNER_TEMP "smoke_out.txt"; $se = Join-Path $env:RUNNER_TEMP "smoke_err.txt"
+              # Round 119 (I-341): build-88 passed here while R could not start on the PC of a tester (libgcc_s_seh-1.dll not found): the
+              # PATH of this runner has the DLL folders of the runtime (set for the tests above) and the mingw64\bin of Git. The installed app and every
+              # R below now run with the PATH of a clean Windows PC only, plus, for R started directly, the folders the shell adds.
+              $runnerPath = $env:PATH; $cleanPath = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\Wbem;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+              $env:PATH = $cleanPath
               $p = Start-Process -FilePath $exe.FullName -Wait -PassThru -RedirectStandardOutput $so -RedirectStandardError $se
               Get-Content $so, $se -ErrorAction SilentlyContinue
               Start-Sleep -Seconds 3
@@ -573,11 +586,20 @@ jobs:
               if (Get-Process -Name Rterm -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$($exe.DirectoryName)*" }) { Write-Error "engine left running"; exit 1 }
               # Round 119 (I-224): start a background job from the installed app (not the build folder) exactly as the app does
               $res = $exe.DirectoryName; $rh = Join-Path $res "runtime\Lib\R"; $env:R_HOME = $rh
+              $rt = Join-Path $res "runtime"
+              $appPath = (@($rt, "$rt\Library\mingw-w64\bin", "$rt\Library\usr\bin", "$rt\Library\bin", "$rt\Scripts", "$rt\bin", "$rh\bin\x64") -join ";") + ";" + $cleanPath
+              $loadR = (Resolve-Path "prototype/ci/check_bundle_load.R").Path
+              $env:PATH = $appPath
+              # Round 119 (I-341): the packages with compiled code load with only these folders on PATH
+              & (Join-Path $rh "bin\x64\Rterm.exe") --vanilla --no-echo "--file=$loadR"
+              if ($LASTEXITCODE -ne 0) { Write-Error "I-341: a package does not load with the PATH of a clean PC"; exit 1 }
               & (Join-Path $rh "bin\x64\Rterm.exe") --vanilla --no-echo "--file=$((Resolve-Path "prototype/ci/check_bundle_jobs.R").Path)" --args $res
               if ($LASTEXITCODE -ne 0) { Write-Error "a background job could not start from the installed app"; exit 1 }
               # Round 119 (I-234): build-folder paths in the installed app, and real work (Run, replay, package, PLINK) from the installed app
+              $env:PATH = $runnerPath
               python (Resolve-Path "prototype/ci/check_build_paths.py").Path $res
               if ($LASTEXITCODE -ne 0) { Write-Error "the installed app names a build folder"; exit 1 }
+              $env:PATH = $appPath
               & (Join-Path $rh "bin\x64\Rterm.exe") --vanilla --no-echo "--file=$((Resolve-Path "prototype/ci/check_bundle_e2e.R").Path)" --args $res
               if ($LASTEXITCODE -ne 0) { Write-Error "the end-to-end test failed in the installed app"; exit 1 }
               exit $p.ExitCode'

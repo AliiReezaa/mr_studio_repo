@@ -40,6 +40,24 @@ fn r_binary(r_home: &Path) -> PathBuf {
     else { r_home.join("bin").join("exec").join("R") }
 }
 
+/// Round 119 (I-341): the folders of the Windows runtime that hold the DLLs R and the compiled packages need (libgcc_s_seh-1.dll
+/// and the other conda-forge libraries are in Library\bin, not beside Rterm.exe), in the order conda activation puts them on PATH.
+/// Windows looks for a DLL only beside the program, in the system folders and on PATH, so without them R did not start on a
+/// clean PC (build-88, a tester: "libgcc_s_seh-1.dll was not found"). The runtime is two levels above R_HOME (runtime\Lib\R).
+fn runtime_dll_dirs(r_home: &Path) -> Vec<PathBuf> {
+    let rt = r_home.parent().and_then(Path::parent).map(Path::to_path_buf).unwrap_or_else(|| r_home.to_path_buf());
+    vec![rt.clone(), rt.join("Library").join("mingw-w64").join("bin"), rt.join("Library").join("usr").join("bin"),
+         rt.join("Library").join("bin"), rt.join("Scripts"), rt.join("bin"), r_home.join("bin").join("x64")]
+}
+
+/// PATH for the engine: the runtime's folders first, then the user's PATH as it was. Every R the engine starts inherits it.
+fn engine_path(r_home: &Path, old: Option<std::ffi::OsString>, sep: &str) -> std::ffi::OsString {
+    let mut out = std::ffi::OsString::new();
+    for (i, d) in runtime_dll_dirs(r_home).iter().enumerate() { if i > 0 { out.push(sep); } out.push(d.as_os_str()); }
+    if let Some(o) = old.filter(|o| !o.is_empty()) { out.push(sep); out.push(o); }
+    out
+}
+
 /// `notify` receives (title, body) for every notification line the engine prints after its ready line (Round 72e).
 pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duration, notify: Box<dyn Fn(String, String) + Send>) -> Result<Engine, String> {
     let secret = random_hex(32)?;
@@ -65,11 +83,15 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
         .env("MKL_NUM_THREADS", "1")
         .env("MKL_THREADING_LAYER", "SEQUENTIAL") // Round 119 (I-181): MKL on Windows threads through TBB otherwise
         .env("MKL_CBWR", "COMPATIBLE") // Round 119 (I-182): one MKL code path on every CPU and for any memory alignment
+        .env("MRGUI_WINDOW_THEME_FILE", window_theme_file(log_path)) // Round 119 (I-360): the engine writes "dark" or "light" here for the title bar
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(log.try_clone().map_err(|e| format!("cannot open log: {e}"))?));
     if !cfg!(windows) {
         cmd.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8"); // contracts C10.1
+    }
+    if cfg!(windows) {
+        cmd.env("PATH", engine_path(r_home, std::env::var_os("PATH"), ";")); // Round 119 (I-341)
     }
     #[cfg(windows)]
     {
@@ -201,4 +223,34 @@ fn kill_with_shell(child: &Child) -> Result<(), String> {
         // `job` is intentionally never closed: closing happens when the shell exits.
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Round 119 (I-341): the engine's PATH starts with the runtime's DLL folders and keeps the user's PATH after them
+    #[test]
+    fn engine_path_puts_the_runtime_first() {
+        let rh = Path::new("C").join("MR Studio").join("runtime").join("Lib").join("R");
+        let rt = Path::new("C").join("MR Studio").join("runtime");
+        let p = engine_path(&rh, Some("C:\\Windows\\System32;C:\\Windows".into()), ";").into_string().unwrap();
+        let parts: Vec<&str> = p.split(';').collect();
+        let want: Vec<PathBuf> = vec![rt.clone(), rt.join("Library").join("mingw-w64").join("bin"), rt.join("Library").join("usr").join("bin"),
+            rt.join("Library").join("bin"), rt.join("Scripts"), rt.join("bin"), rh.join("bin").join("x64")];
+        assert_eq!(parts.len(), 9);
+        for (a, b) in parts.iter().zip(want.iter()) { assert_eq!(Path::new(a), b.as_path()); }
+        assert_eq!(&parts[7..], &["C:\\Windows\\System32", "C:\\Windows"]);
+        assert!(parts.contains(&rt.join("Library").join("bin").to_str().unwrap()));
+        let q = engine_path(&rh, None, ";").into_string().unwrap();
+        assert_eq!(q.split(';').count(), 7);
+        assert!(!q.ends_with(';'));
+        assert_eq!(engine_path(&rh, Some("".into()), ";"), engine_path(&rh, None, ";"));
+    }
+}
+
+/// Round 119 (I-360): the file where the engine writes "dark" or "light" for the app's theme, beside engine.log; the shell reads it and
+/// gives the window (title bar included) the same light or dark look, on Windows and macOS
+pub fn window_theme_file(log_path: &Path) -> PathBuf {
+    log_path.with_file_name("window_theme.txt")
 }

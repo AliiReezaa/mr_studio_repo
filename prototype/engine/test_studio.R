@@ -560,7 +560,9 @@ shiny::testServer(mr_server(args_dir), {
   session$setInputs(act = list(t = "ogw_token_save", token = "not a token", nonce = 1)); expect("server: a text that is not a token is not stored", is.null(ogw_token_get()))
   session$setInputs(act = list(t = "ogw_token_save", token = paste0(" ", tok_ok, " "), nonce = 2)); expect("server: a pasted token is kept in memory only", identical(ogw_token_get(), tok_ok))
   session$setInputs(act = list(t = "ogw_search", q = "heart", pop = "", min_n = 0, mr_only = TRUE, kind = "any", nonce = 3)); expect("server: searching the saved catalogue does not crash", TRUE)
+  op_inl <- options(mrgui.bg_inline = TRUE)   # Round 119 (I-388): the download runs in this process, where the OpenGWAS stand-in is
   session$setInputs(act = list(t = "ogw_dl_exposure", id = "sim-eas-1", p = 5e-8, r2 = 0.001, kb = 10000, pop = "EAS", name = "EAS exposure", nonce = 4)); expect("server: a download through the screen's action saves the dataset", dir.exists(file.path(library_dir(), "EAS exposure")))
+  options(op_inl)
   session$setInputs(act = list(t = "ogw_token_clear", nonce = 5)); expect("server: removing the token clears it", is.null(ogw_token_get()))
 })
 scan_for_token <- function(dirs) { fs <- unlist(lapply(dirs, function(d) list.files(d, recursive = TRUE, full.names = TRUE, all.files = TRUE))); fs <- fs[file.info(fs)$size > 0 & !file.info(fs)$isdir]; any(vapply(fs, function(f) { x <- readBin(f, "raw", file.size(f)); length(grepRaw(charToRaw(substr(tok_ok, 1, 40)), x, fixed = TRUE)) > 0L }, TRUE)) }   # Round 119 (I-189): bytes, so binary files (sqlite, parquet) are searched too
@@ -2056,7 +2058,7 @@ local({
          regexpr("sqliteSetBusyHandler", runner) < regexpr("journal_mode=WAL", runner))
   app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); bodies <- paste(vapply(BG_ACTIONS, function(f) paste(deparse(f), collapse = "\n"), ""), collapse = "\n")
   expect("Round 83: the run of every kind of study (one pair at a time), the sensitivity, tie and outlier reanalyses, mediation, bidirectional MR-cML, LD score regression and the publication package run in the background; a run stays with its own study",
-         setequal(names(BG_ACTIONS), c("run_pair", "run_sens", "run_outliers", "run_ties", "run_harm", "mediation", "bidir_cml", "build_package", "ldsc", "mv_corr", "validate", "screen_store_move", "genes_lookup", "verify_run", "compare_list", "compare_run", "grid_options", "grid_run", "reviewer_check", "prior_check", "pop_closest", "screen_run", "scale_convert", "diag_ping")) &&
+         setequal(names(BG_ACTIONS), c("run_pair", "run_sens", "run_outliers", "run_ties", "run_harm", "mediation", "bidir_cml", "build_package", "ldsc", "mv_corr", "validate", "screen_store_move", "genes_lookup", "verify_run", "compare_list", "compare_run", "grid_options", "grid_run", "reviewer_check", "prior_check", "pop_closest", "screen_run", "scale_convert", "diag_ping", "facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup", "ogw_check_exposure", "ogw_check_outcome", "ogw_dl_exposure", "ogw_dl_outcome", "fullgwas_plan", "ogw_catalogue_update", "pair_figs")) &&
          all(vapply(c("mediation", "bidir_cml", "run_sens", "run_outliers", "run_ties", "run_harm", "build_package"), function(k) grepl(sprintf('%s = bg_go("%s", a)', k, k), app, fixed = TRUE), TRUE)) &&
          grepl('if (identical(t, "ldsc")) return(bg_go("ldsc", a))', app, fixed = TRUE) && grepl('bg_start(rq$dir, "run_pair", a, act = "run_all")', app, fixed = TRUE) &&
          grepl("rq$dir <- rv$h$dir", app, fixed = TRUE) && grepl("A run is already going on in", app, fixed = TRUE) && !grepl("rv$h", bodies, fixed = TRUE) && !grepl("(?<![a-z_])run_one\\(", app, perl = TRUE))
@@ -2217,7 +2219,7 @@ local({
          grepl("was downloaded from OpenGWAS only for the instruments of \"BMI\"", d) && grepl("choose the outcome's complete GWAS or import it", d) && identical(e$out, "lib:My CHD"))
   app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   expect("Round 88: the engine prepares a two-sample study's outcomes on request, the study's own outcomes preferred",
-         grepl("out_prepare = {", app, fixed = TRUE) && grepl("prefer = pref", app, fixed = TRUE) && grepl('ev("out_ready", sid = a$sid, rows = rows)', app, fixed = TRUE))
+         grepl("BG_ACTIONS$out_prepare <- function(h, a, ev)", app, fixed = TRUE) && grepl("prefer = pref", app, fixed = TRUE) && grepl('ev("out_ready", sid = a$sid, rows = rows)', app, fixed = TRUE))
   if (nzchar(Sys.which("node"))) {
     f <- tempfile(fileext = ".js"); on.exit(unlink(f), add = TRUE)
     writeLines(c(sprintf("const src = require('fs').readFileSync(%s, 'utf8');", deparse(normalizePath(file.path(args_dir, "ui", "studio.js")))),
@@ -2331,7 +2333,7 @@ local({
       "global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, methods: ['ivw_mre', 'presso'], pairs: [{ folder: 'P01' }], payloads: { P01: { variants: Array.from({ length: 300 }, () => ({ keep: true })) } } };",
       "eval([line('fp'), line('pEq'), line('fcol'), cst('DETECTORS')].join('\\n').replace(/^const /gm, 'var ').replace(/;\\s*const /g, '; var '));",
       "var METHODS = [{ id: 'ivw_mre', built: true }, { id: 'presso', built: true }, { id: 'radial', built: true }, { id: 'radegger', built: true }, { id: 'lasso', built: true }]; var minInst = () => null; var pairFact = () => null; global.localStorage = { getItem: () => null, setItem: () => 0 };",
-      "eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('replayOver') + grab('estPairSecs') + grab('hms') + grab('etaParts') + grab('detMissing') + grab('vLive'));",   # Round 113: the estimate uses each method's learned speed
+      "eval(grab('pairKK') + grab('pairMethods') + grab('methodBase') + cst('CAL_KEY') + grab('calLoad') + grab('calRate') + grab('methodSecs') + grab('replayOver') + grab('estPairSecs') + grab('hms') + grab('etaParts') + grab('detMissing') + grab('quietTxt') + grab('vLive')); var IC_OK = '+', IC_NO = 'x', IC_SUB = '>';",   # Round 113: the estimate uses each method's learned speed
       "S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 5 of 7: MR-PRESSO', t: 0 }, { msg: 'MR-PRESSO is still running (45 s so far)', t: 1 }, { msg: 'Replay check finished: all 940 numbers identical to the first run. Saved.', t: 2 }] };",
       "const box = vLive('Running the analysis.', '', false, 'run'); S.run = { state: 'done', times: [870], tStart: 1000, tEnd: 871000 };",
       "const dm = detMissing(1), est = estPairSecs(['ivw_mre', 'presso'], S.pairs[0]);",
@@ -2818,18 +2820,20 @@ local({
 # ---- Round 107: quitting MR Studio during a run (scenario A walkthrough on build-56) ----
 local({
   if (!exists("bg_orphan_runs")) source(file.path(args_dir, "bg_core.R"))
-  st <- tempfile("r107-"); mk <- function(nm, state, t = "run_pair") { j <- file.path(.bg_jobs_dir(st), nm); dir.create(j, recursive = TRUE)
+  # Round 119 (I-345): a job counts as running only if it started after the computer last started, so the start time is now
+  t107 <- format(Sys.time(), "%Y-%m-%d %H:%M:%S"); st <- tempfile("r107-"); mk <- function(nm, state, t = "run_pair") { j <- file.path(.bg_jobs_dir(st), nm); dir.create(j, recursive = TRUE)
     saveRDS(list(t = t, a = list(ex = "lib:LDL", out = "lib:CHD"), act = "run_all"), file.path(j, "args.rds"))
-    .bg_write_status(j, state = state, t = t, started = "2026-11-25 17:52:09", pid = Sys.getpid()); normalizePath(j, winslash = "/") }
+    .bg_write_status(j, state = state, t = t, started = t107, pid = Sys.getpid()); normalizePath(j, winslash = "/") }
   run <- mk("run_pair_a", "running"); mk("run_pair_b", "done"); mk("build_package_c", "running", "build_package")
   o <- bg_orphan_runs(st)
   expect("Round 107: a pair run still going from before MR Studio was closed is found, with its pair and start time; finished jobs and other kinds are not",
-    length(o) == 1L && identical(o[[1]]$pair, "LDL -> CHD") && identical(o[[1]]$started, "17:52"))
+    length(o) == 1L && identical(o[[1]]$pair, "LDL -> CHD") && identical(o[[1]]$started, substr(t107, 12, 16)))
   expect("Round 107: a run this window already watches is not reported again", !length(bg_orphan_runs(st, watched = vapply(o, `[[`, "", "job"))))
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 107: opening the study says what is still finishing and that the rest must be run again; a new run is refused until it ends; its end is announced",
     grepl("bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev(\"bg_finished\", study = name))", ap, fixed = TRUE) &&
-    grepl("is still finishing in the background. Wait until it ends", ap, fixed = TRUE) && grepl("An analysis is still finishing", js, fixed = TRUE) &&
+    grepl("is still finishing in the background. Wait until it ends", ap, fixed = TRUE) && grepl("if (!S.run && orphanBusy()) return vOrphan();", js, fixed = TRUE) &&   # Round 119 (I-383): the Run page shows it instead of a dialog
+   
     grepl("case 'bg_finished'", js, fixed = TRUE) && grepl("If you close MR Studio, the pair being calculated still finishes", js, fixed = TRUE))
 })
 
@@ -3032,7 +3036,7 @@ expect("Round 109: Results shows the package's further figures of a pair, drawn 
   pr <- ui_state_get(h109f$con, "pairs")[[1]]; cx <- pair_context(h109f, pr); td <- tempfile("figs-"); dir.create(file.path(td, "figures"), recursive = TRUE)
   xf <- extra_figures(cx, td, "P", 160); keys <- vapply(xf, `[[`, "", "key"); sv <- vapply(xf, function(x) { s <- grep("[.]svg$", x$files, value = TRUE); if (length(s)) paste(readLines(s[1], warn = FALSE), collapse = "") else "" }, "")
   all(c("mr_forest_variants", "mr_funnel", "mr_plot", "mode_density", "mregger", "mregger_simex", "knigge_mr_plot", "knigge_forest", "knigge_funnel_ivw", "knigge_funnel_egger") %in% keys) && all(grepl("<svg", sv, fixed = TRUE)) &&
-    grepl("function figsSection(pair)", js, fixed = TRUE) && grepl("case 'pair_figs'", js, fixed = TRUE) && grepl("pair_figs = {", ap, fixed = TRUE) })
+    grepl("function figsSection(pair)", js, fixed = TRUE) && grepl("case 'pair_figs'", js, fixed = TRUE) && grepl('pair_figs = bg_go("pair_figs", a)', ap, fixed = TRUE) && grepl("BG_ACTIONS$pair_figs <- function(h, a, ev)", ap, fixed = TRUE) })   # Round 119 (I-344): a background job
 # ---- Round 109: the figures script of each pair reproduces the shipped figures ----
 expect("Round 109: each pair gets 05_figures/make_figures.R (in the capsule), and running it redraws the pair's figures identical to the package", {
   pk <- build_package(h109f, c("figs", "capsule"), 140); pr <- ui_state_get(h109f$con, "pairs")[[1]]; fd <- file.path(h109f$dir, "03_pairs", pr$folder, "05_figures")
@@ -3050,13 +3054,14 @@ expect("Round 109: each pair gets 05_figures/make_figures.R (in the capsule), an
   if (!all(ck)) cat("  failed checks:", names(ck)[!ck], "| shipped only:", setdiff(shipped, redrawn), "| redrawn only:", setdiff(redrawn, shipped), "| status:", attr(o, "status") %||% 0L, "\n")
   all(ck) })
 # ---- Round 109a: R's cached text height is cleared before every figure device (labels were sometimes drawn about 11 px off) ----
+# Round 119 (I-344): three more devices (svglite, ragg, plain png) are tried when the first SVG or PNG fails; each clears the cached height too
 expect("Round 109a: the cached height of M is cleared before each figure device and the report PDF, without leaving a device open", {
   fw <- paste(deparse(.fig_write), collapse = "\n"); pw <- paste(deparse(pdf_write), collapse = "\n")
   n0 <- length(grDevices::dev.list()); cur <- grDevices::dev.cur(); .fig_metric_reset(); same_dev <- identical(grDevices::dev.cur(), cur) && length(grDevices::dev.list()) == n0
   td <- tempfile("mreset-"); dir.create(td); est <- data.frame(label = c("IVW", "MR-Egger", "Weighted median"), estimate = c(0.3, 0.2, 0.25), ci_lower = c(0.2, 0.05, 0.15), ci_upper = c(0.4, 0.35, 0.35), col = c("#2b3fc7", "#c0392b", "#16a085"), ratio = FALSE, unit = "beta", stringsAsFactors = FALSE)
   f1 <- .fig_write(file.path(td, "a"), 140, 50, function() .draw_forest(est)); f2 <- .fig_write(file.path(td, "b"), 140, 50, function() .draw_forest(est))
   p1 <- grep("[.]png$", f1, value = TRUE); p2 <- grep("[.]png$", f2, value = TRUE)
-  lengths(regmatches(fw, gregexpr(".fig_metric_reset()", fw, fixed = TRUE))) == (3L + grepl("FIG_OPTS$tiff", fw, fixed = TRUE)) && grepl(".fig_metric_reset()", pw, fixed = TRUE) && same_dev &&
+  lengths(regmatches(fw, gregexpr(".fig_metric_reset()", fw, fixed = TRUE))) == (6L + grepl("FIG_OPTS$tiff", fw, fixed = TRUE)) && grepl(".fig_metric_reset()", pw, fixed = TRUE) && same_dev &&
     length(p1) == 1L && identical(unname(tools::md5sum(p1)), unname(tools::md5sum(p2))) })
 # ---- Round 110: F statistics on the exposure's scale (item 3) ----
 expect("Round 110: the variance-explained F statistics follow the exposure's scale (SD, unknown, other unit, binary; OpenGWAS unit forms such as SD (mg/dL))", {
@@ -3090,7 +3095,7 @@ expect("Round 110: Results gets the interactive mr_plot (plotly JSON, variant on
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   identical(iu[[1]]$key, "mr_plot_interactive") && identical(im[[1]]$key, "mvmr_plot_interactive") && length(ju$data) >= 2L && length(jm$data) >= 2L && length(grDevices::dev.list()) == n0 &&
     nchar(plotly_js_text() %||% "") > 1e6 && grepl("function drawPly()", js, fixed = TRUE) && grepl("have_plotly: !!window.Plotly", js, fixed = TRUE) && !grepl("!pair.folder || pair.mv) return", js, fixed = TRUE) &&
-    grepl("figsSection(pair) + hetOptions(pay, 'mv')", js, fixed = TRUE) && grepl("mv_extra_figures(cx, td, \"P\", 160, cl)", ap, fixed = TRUE) && grepl("tryCatch(interactive_figures(cx), error = function(e) list())", ap, fixed = TRUE) })
+    grepl("figsSection(pair) + hetOptions(pay, 'mv')", js, fixed = TRUE) && grepl("mv_extra_figures(cx, td, \"P\", 160, cl)", ap, fixed = TRUE) && grepl('itry("interactive_scatter", interactive_figures(cx))', ap, fixed = TRUE) })   # Round 119 (I-344): a failed figure is named with its reason
 expect("Round 110: drawing the package's figures writes no Rplots.pdf (mr_forest prints its plot itself) and leaves the current device current", {
   td <- tempfile("quiet-"); dir.create(file.path(td, "figures"), recursive = TRUE); wd <- getwd(); setwd(td)
   grDevices::pdf(NULL); mine <- grDevices::dev.cur(); n0 <- length(grDevices::dev.list())
@@ -3189,7 +3194,7 @@ expect("Round 111: the outcome check gives found, direct, proxy and missing coun
 expect("Round 111: the window checks first and offers the download only for the settings that were checked", {
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   all(vapply(c("'ogw_check_exposure', 'ogw_check_outcome',", "ogw_check_exposure: 'ogw', ogw_check_outcome: 'ogw'", "if (ogwFresh(P) && P.check.ok) {", "if (m.sig === ogwSig(P)) { P.check =", ": 'Check instruments')", "case 'ogw_checked':", "case 'ogw_hist':", ".slice(-6); } } }", "ogwCheckBox(P) + ogwHist(P)", "overall F '"), grepl, TRUE, js, fixed = TRUE)) &&
-    grepl("ogw_check_exposure = {", ap, fixed = TRUE) && grepl("ogw_check_outcome = {", ap, fixed = TRUE) })
+    grepl("BG_ACTIONS$ogw_check_exposure <- function", ap, fixed = TRUE) && grepl("BG_ACTIONS$ogw_check_outcome <- function", ap, fixed = TRUE) })
 unlink(root111, recursive = TRUE)
 # Round 112: instrument record on reopening, diagnostics-only outlier detectors, CLR, MR-Clust and failed methods on Results, GRAPPLE minimum
 if (nzchar(Sys.which("node"))) expect("Round 112: a pair's instrument record survives reopening the study (ties, harmonisation and allele-frequency cards), Cook's distance and Studentized residuals count as run from their diagnostics, and Results names CLR, MR-Clust and the methods that did not finish", {
@@ -3234,10 +3239,10 @@ const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.sli
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {}, pairs: [], payloads: {}, sens: [] }; global.METHODS = [{ id: 'ivw_mre' }, { id: 'presso' }, { id: 'egger' }]; global.minInst = () => null; global.pairFact = () => null;
 const store = {}; global.localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
-eval(cst('esc') + cst('fxDig') + cst('fx') + cst('mmss') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox') + grab('seP') + grab('sensDone') + grab('notRunText'));
+eval(cst('esc') + cst('fxDig') + cst('fx') + cst('mmss') + cst('IC_') + cst('IC_OK') + grab('quietTxt') + grab('vLive') + grab('causal') + grab('curPair') + grab('curPay') + cst('SENS_NAME') + grab('sensBox') + grab('seP') + cst('PAL_NAME') + grab('plainLbl') + grab('sensDone') + grab('notRunText'));
 // 1 the log marks a method that did not finish with a cross, on its own line and on the line that started it
 S.lives.run = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Method 1 of 2: GRAPPLE', t: 0, done: 1000 }, { msg: 'GRAPPLE did not finish: it needs 8 or more variants; this pair has 7 (1 of 2). To run it, get more instruments.', t: 1000, done: 2000 }, { msg: 'Method 2 of 2: MR-Egger', t: 2000, done: 3000 }, { msg: 'MR-Egger finished in 1 s (2 of 2)', t: 3000, done: 4000 }] };
-const h = vLive('x', '', false, 'run'), crosses = (h.match(/\u2717/g) || []).length, checks = (h.match(/\u2713/g) || []).length;
+const h = vLive('x', '', false, 'run'), crosses = (h.match(/data-ic="no"/g) || []).length, checks = (h.match(/data-ic="ok"/g) || []).length;
 const log = crosses === 2 && checks === 2;
 // 2 only the pressed button's section shows the run; the result appears there with the comparison pointer and the failed methods
 S.pairs = [{ folder: 'P01' }]; S.rp = 0; S.payloads.P01 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.151, ci_lower: -1.058, ci_upper: 1.36 }] };
@@ -3332,7 +3337,7 @@ const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.sli
 global.S = { lives: {}, _pin: {}, _top: {}, pairs: [{ folder: 'P01' }], rp: 0, payloads: {}, sens: [] }; let renders = 0, sent = [];
 global.render = () => { renders++; }; global.setTimeout = (fn) => { if (fn === global.render) fn(); return 0; }; global.clearTimeout = () => {}; global.document = { getElementById: () => null };
 global.Shiny = { setInputValue: (k, v) => { sent.push(v); } }; global.localStorage = { getItem: () => null, setItem: () => {} };
-eval([arr('LIVE_START'), cst('LIVE_GROUP').replace(/\r?\n/g, ' '), grab('liveOpen'), grab('liveTick'), grab('liveFollow'), cst('mmss'), cst('esc'), cst('fxDig') + cst('fx'), grab('vLive'), grab('causal'), grab('curPair'), grab('curPay'), cst('SENS_NAME'), grab('sensBox'), grab('seP'), grab('sensDone') + cst('SENS_WHY') + grab('notRunText'), cst('send'), cst('CAL_KEY'), grab('calLoad'), grab('calSave'), grab('calInit')].join('\n').replace(/(^|\n)const /g, '$1var '));
+eval([arr('LIVE_START'), cst('LIVE_GROUP').replace(/\r?\n/g, ' '), grab('liveOpen'), grab('liveTick'), grab('liveFollow'), cst('mmss'), cst('esc'), cst('fxDig') + cst('fx'), cst('IC_'), cst('IC_OK'), grab('quietTxt'), grab('vLive'), grab('causal'), grab('curPair'), grab('curPay'), cst('SENS_NAME'), grab('sensBox'), grab('seP'), cst('PAL_NAME'), grab('plainLbl'), grab('sensDone') + cst('SENS_WHY') + grab('notRunText'), cst('send'), cst('CAL_KEY'), grab('calLoad'), grab('calSave'), grab('calInit')].join('\n').replace(/(^|\n)const /g, '$1var '));
 // 1 fresh box, drawn at once
 S.lives.sens = { open: false, t0: 0, end: 1000, typed: 0, lines: [{ msg: 'Replay check: finished Simple mode (32 of 32)', t: 0, done: 1000 }] };
 S.sensBusy = 'harm1'; send('run_harm', {}); const fresh = S.lives.sens.open === true && S.lives.sens.lines.length === 0 && renders === 1 && sent[0].t === 'run_harm';
@@ -3341,8 +3346,8 @@ const box = sensBox(['harm1', 'harm3']), scroll = /WORKING/.test(box) && /max-he
 S.payloads.P05 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.153, ci_lower: -1.08, ci_upper: 1.386, n_ivs_used: 7 }] };
 S.payloads.P06 = { estimates: [{ method: 'ivw_mre', estimand: 'causal_effect', estimate: 0.151, ci_lower: -1.058, ci_upper: 1.36, n_ivs_used: 7 }] };
 S.sensLast = { 'ties|P01': { kind: 'ties', ok: true, folder: 'P05', label: 'VitD [ties: strongest]', not_run: [{ method: 'presso', name: 'MR-PRESSO', why: 'detector' }] }, 'harm1|P01': { kind: 'harm1', ok: true, folder: 'P06', label: 'VitD [harmonisation: action 1]' }, 'harm3|P09': { kind: 'harm3', ok: true, folder: 'P06', label: 'other pair' } };
-S.sensBusy = 'harm3'; const busyHarm = /WORKING/.test(sensBox(['harm1', 'harm3'])), tiesKept = /Done: VitD \[ties: strongest\]/.test(sensBox(['ties'])) && /Not rerun in this set: MR-PRESSO \(outlier detector/.test(sensBox(['ties']));
-S.sensBusy = false; const hb = sensBox(['harm1', 'harm3']), own = /action 1\]/.test(hb) && !/other pair/.test(hb) && !/not repeated/.test(hb);
+S.sensBusy = 'harm3'; const busyHarm = /WORKING/.test(sensBox(['harm1', 'harm3'])), tiesKept = /Done: VitD \(sensitivity analysis: ties, strongest variant kept\)/.test(sensBox(['ties'])) && /Not rerun in this set: MR-PRESSO \(outlier detector/.test(sensBox(['ties']));
+S.sensBusy = false; const hb = sensBox(['harm1', 'harm3']), own = /sensitivity analysis: all palindromic variants kept\)/.test(hb) && !/other pair/.test(hb) && !/not repeated/.test(hb);
 // 3 the speeds from the engine are used and saved back
 S._cal = null; calInit({ r: { presso: 2.5, bad: -1 }, seen: ['a|1|2'] }); const seeded = S._cal.r.presso === 2.5 && !S._cal.r.bad && S._cal.seen[0] === 'a|1|2';
 sent = []; calSave(); const saved = sent.length === 1 && sent[0].t === 'speed_save' && sent[0].r.presso === 2.5 && sent[0].seen[0] === 'a|1|2';
@@ -3782,11 +3787,11 @@ expect("Round 118 (I-87): SVG figures state their size in points on every cairo 
   grepl(' width="[0-9.]+pt"', x[k]) && grepl(' height="[0-9.]+pt"', x[k]) && !grepl("geom_errorbarh", rep, fixed = TRUE) && !grepl("exactly as in the publication package", rep, fixed = TRUE) })
 if (nzchar(Sys.which("node"))) expect("Round 118 (I-88, I-89): Run shows the time elapsed (mm:ss, h:mm:ss) and the total at the end; a running job always has a live line and says when R has been quiet for a minute", {
   o <- r118_node(r"---(global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, run: { state: 'running', tStart: Date.now() - 3725000 }, sensBusy: null };
-eval(grab('hms') + grab('etaParts') + grab('vLive'));
+var IC_OK = '+', IC_NO = 'x', IC_SUB = '>'; eval(grab('hms') + grab('etaParts') + grab('quietTxt') + grab('vLive'));
 const a = etaParts(); S.run = { state: 'done', tStart: 1000, tEnd: 96000 }; const b = etaParts();
 S.run = { state: 'running', tStart: Date.now() }; S.lives.run = { open: false, t0: Date.now() - 200000, typed: 0, lines: [{ msg: 'Method 2 of 3: MR-PRESSO', t: Date.now() - 125000 }] };
 const box = vLive('Running the analysis.', '', false, 'run');
-console.log([a[0] === '1:02:05', b[1] === 'The run took 01:35.', hms(59) === '00:59', /live-dot/.test(box), /no news from R for 2 min/.test(box), /data-a="run_stop"/.test(box), !/>DONE</.test(box)].join(' '));)---")
+console.log([a[0] === '1:02:05', b[1] === 'The run took 01:35.', hms(59) === '00:59', /live-dot/.test(box), /taking a while \(2 min so far\)/.test(box), /data-a="run_stop"/.test(box), !/>DONE</.test(box)].join(' '));)---")
   ok <- identical(o, paste(rep("true", 7), collapse = " ")); if (!ok) message(paste(o, collapse = "\n")); ok })
 expect("Round 118 (I-91): live boxes describe the result in the future tense until it is done",
   grepl("When the run finishes, its row will be added to the Comparison table below.", js118, fixed = TRUE) && grepl("The comparison will appear here when it is done.", js118, fixed = TRUE) &&
@@ -3820,7 +3825,7 @@ console.log(instPhrase({ mv: false })); console.log(instPhrase({ mv: true }));)-
   identical(o, c("the 157 to 166 instruments of the single-exposure pairs", "the 140 instruments of the multivariable set")) &&
     grepl("'single-exposure pairs ' + r(one) + '; multivariable set, lowest per-exposure mean F ' + r(mv)", js118, fixed = TRUE) && grepl("x.exposure + ' \u2192 ' + x.outcome + ': ' + (x.gpop_x || x.anc_x) + '/'", js118, fixed = TRUE) })
 if (nzchar(Sys.which("node"))) expect("Round 118 (I-100): chosen methods come first in their own group, in the order chosen; the side panel numbers them and shows options and SIMEX added by itself; Home counts what was chosen", {
-  o <- r118_node(r"---(global.S = { loo: true, steiger: true, facts: [{ i2gx: 0.8 }] }; global.METHODS = [];
+  o <- r118_node(r"---(global.S = { loo: true, steiger: true, facts: [{ i2gx: 0.8 }] }; global.METHODS = []; global.looState = () => ({ st: 'ok' }); global.steigerState = () => ({ st: 'ok' }); global.IC_OK = '+'; global.IC_NO = 'x'; global.IC_SUB = '>';
 eval(grab('selFirst') + grab('selList'));
 const all = [{ id: 'mvivw', mv: true, short: 'MVMR-IVW' }, { id: 'ivw_mre', short: 'IVW' }, { id: 'egger', short: 'MR-Egger' }, { id: 'wm', short: 'Weighted median' }, { id: 'mode', short: 'Weighted mode' }, { id: 'mvegger', mv: true, short: 'MVMR-Egger' }];
 console.log(selFirst(all, ['wm', 'mvegger', 'ivw_mre']).map((m) => m.id).join(','));
@@ -4056,7 +4061,7 @@ pay127 <- list(estimates = list(list(method = "ivw_mre", estimand = "causal_effe
 pay127b <- list(estimates = list(list(method = "ivw_mre", estimand = "causal_effect", estimate = -0.05, ci_lower = -0.2, ci_upper = 0.1, p = 0.5, scale = "beta")), variants = lapply(1:3, function(i) list(keep = TRUE)))
 pf127 <- pal_facts(list(p = list(folder = "P01", exName = "X", outName = "Y"), pay = pay127, ledger = list(pal_table = tb127, harmonise_action = 2), harm_sens = list(list(action = 3, kind = "harm3", pay = pay127b))))
 expect("Round 119 I-127F: the package gets the palindromic table, the comparison rows with change and a sentence saying the conclusion changes", nrow(pf127$table) == 4L && nrow(pf127$rows) == 2L && isTRUE(pf127$rows$direction_changes[2]) && grepl("-125% from the primary", pf127$results, fixed = TRUE) &&
-  grepl("changed the direction or the significance", pf127$results) && grepl("action 3", pf127$rows$set[2]) && grepl("0.42", PAL_METHODS_TEXT))
+  grepl("changed the direction or the significance", pf127$results) && identical(pf127$rows$set[2], "No palindromic variants") && grepl("0.42", PAL_METHODS_TEXT))
 tf127 <- tempfile(fileext = ".pdf"); grDevices::pdf(tf127); ok127 <- tryCatch({ draw_pal_forest(pf127$rows); .draw_scatter(data.frame(bx = c(.1, .2), by = c(.02, .05), sy = .01, pal = c(TRUE, FALSE)), list(list(name = "IVW", col = "blue", lty = 1, a = 0, b = .2)), "x", "y"); TRUE }, error = function(e) FALSE); grDevices::dev.off()
 expect("Round 119 I-127D: the forest of the sets and the scatter with the palindromic marker draw; legends name the orange triangles", ok127 && is_pal("A", "T") && !is_pal("A", "G") && grepl("orange triangles", .pal_leg(list(kept = data.frame(pal = c(TRUE, FALSE))))))
 expect("Round 119 I-127A, C: the Check card and table, the Palindromic variants card with one compare button and options, the plain set names", grepl("'What happened to the variants'", js119, fixed = TRUE) && grepl("function vPal()", js119, fixed = TRUE) && grepl("Compare with and without palindromic variants", js119, fixed = TRUE) &&
@@ -4181,7 +4186,7 @@ if (nzchar(Sys.which("node"))) {
     "global.sensFor = () => [{ kind: 'harm3', action: 3, folder: 's1' }, { kind: 'harm2', action: 2, folder: 's2' }, { kind: 'outlier', folder: 's2' }]; eval(src.slice(src.indexOf('const fxDig = '), src.indexOf('\\n', src.indexOf('const fx = '))) + grab('seP') + grab('palLabel') + grab('palCompare'));",
     "const pc = palCompare({ folder: 'P', ledger: { harmonise_action: 1 } }, { variants: vv(30), estimates: [e('ivw_mre', 0.2, 0.1, 0.3)] });",
     "console.log([(pc.match(/<rect /g) || []).length, pc.indexOf('IVW (90% CI)') > 0, pc.indexOf('90% CI (dashed: primary)') > 0, pc.indexOf('direction changes') > 0, pc.indexOf('(n=26)') > 0].join(' '));",
-    "console.log([(a.match(/<rect /g) || []).length, a.indexOf('(n=26)') > 0, a.indexOf('stroke-dasharray') > 0, b === '', c.indexOf('stroke-dasharray') < 0, c.indexOf('1.65 (n=3)') > 0, c.indexOf('>1.00<') > 0, /NaN/.test(a + c)].join(' '));"), f157)
+    "console.log([(a.match(/<rect /g) || []).length, a.indexOf('(n=26)') > 0, a.indexOf('stroke-dasharray') > 0, b === '', c.indexOf('stroke-dasharray') < 0, c.indexOf('1.65 (n=3)') > 0, c.indexOf('>1<') > 0, /NaN/.test(a + c)].join(' '));"), f157)
   r157 <- tryCatch(suppressWarnings(system2("node", f157, stdout = TRUE)), error = function(e) character()); unlink(f157); r157 <- c(r157, "", "")[1:2]; o157 <- strsplit(r157[2], " ")[[1]]
   expect("Round 119 I-157: the comparison card itself (three sets: primary, none, ambiguous dropped) draws one plot row per set, uses the chosen 90% level in the table and the plot, and says when the direction changes; other sensitivity sets stay out", identical(strsplit(r157[1], " ")[[1]], c("3", "true", "true", "true", "true")))
   expect("Round 119 I-157: the palindromic comparison draws a forest plot on screen (one row per set with its estimate, CI and variants, the primary as the dashed line only when present; a missing estimate is left out, not drawn at 0; odds ratios on a log axis; none for a single set)", identical(o157, c("2", "true", "true", "true", "true", "true", "true", "false")) &&
@@ -4517,6 +4522,251 @@ expect("Round 119 I-147: a typed P threshold is used only where the pair is clum
 expect("Round 119 I-147 wiring: options and runs in the background worker one combination at a time, a stop file, resumable, the Results card with counts, time and the curve; capsule and scripts include 05_grid",
   grepl("BG_ACTIONS$grid_run <- function(h, a, ev)", app119, fixed = TRUE) && grepl("if (file.exists(sf)) { stopped <- TRUE; break }", app119, fixed = TRUE) && grepl("figsSection(pair) + gridBlock(pair) +", js119, fixed = TRUE) &&
   grepl("if (m.seq !== G.seq) break;", js119, fixed = TRUE) && grepl("\"04_across_pairs\", \"05_grid\")", paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
+# Round 119 I-342 (Windows tester, 21 Dec): the grid card said only "Reading the choices..." with no sign of progress or what the user may do
+local({ js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  steps <- regmatches(ap, gregexpr("step\\(([0-9])L, \"", ap))[[1]]
+  expect("Round 119 I-342: reading the grid choices sends three numbered steps from its background task, in order, before the answer",
+    identical(steps, c("step(1L, \"", "step(2L, \"", "step(3L, \"")) && grepl("ev(\"grid_options_step\", folder = a$folder, seq = a$seq %||% 0, step = k, total = 3L, what = what)", ap, fixed = TRUE) &&
+    regexpr("step(3L,", ap, fixed = TRUE) < regexpr("ev(\"grid_options\", folder = a$folder, seq = a$seq %||% 0, ok = TRUE", ap, fixed = TRUE))
+  expect("Round 119 I-342: the grid card shows a moving sign, the step with its percentage, the time so far and that the page can be left; no bare Reading the choices line",
+    !grepl(">Reading the choices", js, fixed = TRUE) && grepl("if (!O) return head + gridWait(G) + '</section>';", js, fixed = TRUE) &&
+    grepl("case 'grid_options_step': { const G = gridState(m.folder); if (m.seq !== G.seq) break; G.step = m; G.heard = Date.now();", js, fixed = TRUE) &&
+    grepl("'% done)'", js, fixed = TRUE) && grepl("You can leave this page or keep working", js, fixed = TRUE) && grepl("class=\"mrs-spin\"", js, fixed = TRUE) &&
+    grepl("@keyframes mrsSpin", js, fixed = TRUE) && grepl("data-since=", js, fixed = TRUE) && grepl("G.since = Date.now(); render(); send('grid_run'", js, fixed = TRUE) &&
+    grepl("You can leave this page, look at other results or work on another study", js, fixed = TRUE) && grepl("if (Date.now() - G.heard < 180000) { setTimeout(chk, 15000); return; }", js, fixed = TRUE)) })
+# Round 119 I-343 (Windows tester, 21 Dec): a detector's Select button looked the same before and after the click
+local({ js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-343: the detector Select buttons show the set in use (filled, aria-pressed, Selected n, where it went) and a second click clears it",
+    grepl("function selBtn(act, v, ids, extra) { const on = ids.length > 0 && sameSet(S.sel, ids);", js, fixed = TRUE) && grepl("aria-pressed=\"' + on + '\"", js, fixed = TRUE) &&
+    grepl(" Selected ' : 'Select ') + ids.length", js, fixed = TRUE) && grepl("Ticked in the variant list above, under Chosen to leave out; \"Run without these\" there reruns without them.", js, fixed = TRUE) &&
+    grepl("selBtn('sel_agree', j, ids.filter((x) => A.cnt[x].length >= j))", js, fixed = TRUE) && grepl("selBtn('sel_flag', d[0], inSet, ", js, fixed = TRUE) &&
+    !grepl("data-a=\"sel_agree\" data-v=\"' + j + '\" style=", js, fixed = TRUE) && !grepl("data-a=\"sel_flag\" data-v=\"' + d[0] + '\" style=", js, fixed = TRUE) &&
+    grepl("if (sameSet(S.sel, ids)) { S.sel = []; S.selWhy = null; render(); break; } S.sel = ids;", js, fixed = TRUE) && grepl("if (ids.length && sameSet(S.sel, ids)) { S.sel = []; S.selWhy = null; render(); break; }", js, fixed = TRUE)) })
+# Round 119 I-344 (Windows tester, 21 Dec): figures missing after Show more figures, with no error; drawing crashed the engine
+local({ js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-344: figures are drawn in a background task, each failure is kept with its reason, PNG and SVG have fallbacks, and the screen names what failed with a retry",
+    grepl("pair_figs = bg_go(\"pair_figs\", a),", ap, fixed = TRUE) && grepl("BG_ACTIONS$pair_figs <- function(h, a, ev)", ap, fixed = TRUE) &&
+    grepl("attr(out, \"failed\") <- fails", rc, fixed = TRUE) && grepl("attr(out, \"err\") <- errs", rc, fixed = TRUE) && grepl(".fig_fail_note <- function(cx, fl)", rc, fixed = TRUE) &&
+    grepl("ftry <- function(key, expr) tryCatch(expr, error = function(e)", rc, fixed = TRUE) && !grepl("mr_funnel(k), error = function(e) NULL)", rc, fixed = TRUE) &&
+    grepl("The figures could not be drawn: ", js, fixed = TRUE) && grepl("function figRetry()", js, fixed = TRUE) && grepl("function figFailed(F)", js, fixed = TRUE)) })
+# Round 119 I-345 (Windows tester, 21 Dec): after a shutdown mid-run, the run was never reported and Run analysis stayed blocked
+local({ if (!exists("bg_interrupted_runs")) source(file.path(args_dir, "bg_core.R"))
+  st <- tempfile("intr-"); j <- file.path(st, ".engine", "jobs", "j1"); dir.create(j, recursive = TRUE)
+  saveRDS(list(t = "run_pair", a = list(ex = "lib:expA", out = "outB")), file.path(j, "args.rds"))
+  .bg_write_status(j, state = "error", t = "run_pair", started = "2026-12-21 10:15:42", interrupted = TRUE)
+  r1 <- tryCatch(bg_interrupted_runs(st), error = function(e) NULL); r2 <- tryCatch(bg_interrupted_runs(st), error = function(e) NULL)
+  bc <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-345: an interrupted pair run is reported once (pair, start time, day), and a process started before the last restart counts as stopped",
+    length(r1) == 1L && identical(r1[[1]]$pair, "expA -> outB") && identical(r1[[1]]$started, "10:15") && identical(r1[[1]]$day, "2026-12-21") && !length(r2) &&
+    grepl(".bg_alive(s$pid, s$started)", bc, fixed = TRUE) && grepl("interrupted = TRUE", bc, fixed = TRUE) && grepl(".bg_boot_time <- local({ cache <- NULL; function() {", bc, fixed = TRUE) &&
+    !isTRUE(tryCatch(.bg_alive(Sys.getpid(), "2000-01-01 00:00:00"), error = function(e) TRUE)) && isTRUE(.bg_alive(Sys.getpid())))
+  expect("Round 119 I-345: opening the study says the last run was interrupted, what is kept and how to finish, with a button to Methods",
+    grepl("interrupted = intr, pairs = pairs,", ap, fixed = TRUE) && grepl("title: 'The last run was interrupted'", js, fixed = TRUE) &&
+    grepl("case 'intr_methods': S.dialog = null; go('methods'); break;", js, fixed = TRUE) && grepl("{ label: 'Go to Methods', a: 'intr_methods', primary: true }", js, fixed = TRUE)) })
+# Round 119 I-346 to I-359 (Windows tester, 21 Dec): screen and wording fixes from the Windows screenshots
+local({ js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); gt <- paste(readLines(file.path(args_dir, "gate.R"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-346: plotly.js is served as a file behind the gate checks and loaded with a script tag; each box says loading or why it failed, never blank",
+    grepl("identical(req$PATH_INFO %||% \"\", \"/mrs-lib/plotly.min.js\")", gt, fixed = TRUE) && regexpr("if (!cookie_ok(req)) return(.forbidden())", gt, fixed = TRUE) < regexpr("/mrs-lib/plotly.min.js", gt, fixed = TRUE) &&
+    grepl("mrstudio.plotly_js = system.file(", ap, fixed = TRUE) && grepl("sc.src = 'mrs-lib/plotly.min.js'", js, fixed = TRUE) && !grepl("m.plotly_js", js, fixed = TRUE) &&
+    grepl("The interactive figures could not be loaded on this computer", js, fixed = TRUE) && grepl("Loading the interactive figure", js, fixed = TRUE))
+  expect("Round 119 I-347: no check mark, cross or hook arrow characters are left in the screens; inline icons are used instead",
+    {rw <- readBin(file.path(args_dir, "ui", "studio.js"), "raw", file.size(file.path(args_dir, "ui", "studio.js"))); !length(grepRaw(as.raw(c(0xe2, 0x9c, 0x93)), rw, fixed = TRUE)) && !length(grepRaw(as.raw(c(0xe2, 0x9c, 0x97)), rw, fixed = TRUE)) && !length(grepRaw(as.raw(c(0xe2, 0x86, 0xb3)), rw, fixed = TRUE))} && grepl("const IC_OK = IC_(", js, fixed = TRUE) && grepl("(on ? IC_OK + ' Selected ' : 'Select ')", js, fixed = TRUE))
+  expect("Round 119 I-348: first start has four real steps: Welcome, Look and feel (theme cards), Tools and data, Ready (sample study or new study)",
+    grepl("const st = Math.min(4, Math.max(1, Number(S.setupStep) || 1));", js, fixed = TRUE) && grepl(">Welcome to MR Studio</h1>", js, fixed = TRUE) &&
+    grepl("head('Choose how MR Studio looks'", js, fixed = TRUE) && grepl("head('You are ready'", js, fixed = TRUE) && grepl("case 'setup_go': S.setupStep = Number(v) || 1;", js, fixed = TRUE) &&
+    grepl("big('setup_sample', 'Try the sample study'", js, fixed = TRUE) && grepl("case 'setup_sample':", js, fixed = TRUE) && grepl("case 'setup_new':", js, fixed = TRUE))
+  expect("Round 119 I-349 and I-351: folders are shown with the system's own separator and compared whatever the separator",
+    grepl("function nativePath(p) {", js, fixed = TRUE) && !grepl("esc(S.root)", js, fixed = TRUE) && grepl("function sameDir(a, b) {", js, fixed = TRUE) && !grepl("S.study.dir !== m.dir", js, fixed = TRUE))
+  expect("Round 119 I-350: the Steiger and leave-one-out switches have a left-aligned label and a badge that stays on one line",
+    grepl("<span style=\"flex:0 1 auto;min-width:0;text-align:left\">Direction test (Steiger)</span><span class=\"mono\" style=\"flex:none;white-space:nowrap;", js, fixed = TRUE) &&
+    grepl("<span style=\"flex:0 1 auto;min-width:0;text-align:left\">Leave-one-out</span><span class=\"mono\" style=\"flex:none;white-space:nowrap;", js, fixed = TRUE))
+  expect("Round 119 I-351: one failed read of a background task's progress no longer ends the watch, and repeated (i of n) steps update one line",
+    grepl("r <- tryCatch(bg_poll(job, j$at), error = function(e) e)", ap, fixed = TRUE) && grepl("if (ne < 50L) next", ap, fixed = TRUE) &&
+    !grepl("error = function(e) list(lines = character(), at = j$at, done = TRUE))", ap, fixed = TRUE) && grepl("if (last && pre(msg) && pre(msg) === pre(last.msg))", js, fixed = TRUE))
+  expect("Round 119 I-352: each Look up option stays on one line",
+    grepl("map((q) => '<label style=\"display:inline-flex;gap:4px;align-items:center;margin-right:12px;white-space:nowrap\"><input type=\"radio\" ", js, fixed = TRUE))
+  expect("Round 119 I-353: a binary outcome on the log odds ratio scale is not reported as having no unit",
+    grepl("!lor && !unitOf([].concat(pair.out)[0]) ? 'outcome' : ''", js, fixed = TRUE))
+  expect("Round 119 I-355 and I-356: the instrument table header lines up with its rows, and the scatter plot fills its card, centred",
+    grepl("padding:0 13px 8px;font-size:11px", js, fixed = TRUE) && !grepl("flex:0 0 64px;text-align:right\">Ratio SE", js, fixed = TRUE) &&
+    grepl("style=\"display:block;width:100%;max-width:680px;height:auto;min-width:300px\">", js, fixed = TRUE) && !grepl("aria-label=\"Scatter plot of variant effects with fitted lines\" style=\"margin-left:8px\"", js, fixed = TRUE))
+  expect("Round 119 I-357: the comparison forest plot has an axis line with round ticks (odds ratios on the log scale)",
+    grepl("[0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3, 4, 5, 10, 20, 50, 100, 200, 500, 1000].map(Math.log)", js, fixed = TRUE) && !grepl("[lo, 0, hi].sort((a, b) => a - b).forEach", js, fixed = TRUE))
+  expect("Round 119 I-358 and I-359: sensitivity labels are said in words on screen, and Q on df stays on one line",
+    grepl("function plainLbl(t) {", js, fixed = TRUE) && grepl("'Done: ' + (plainLbl(R.label) ||", js, fixed = TRUE) && grepl("'Done: ' + (plainLbl(m.rec.label) ||", js, fixed = TRUE) &&
+    !grepl("' on ' + q.df + ' df'", js, fixed = TRUE) && !grepl("' on ' + dg.df + ' df'", js, fixed = TRUE)) })
+# Round 119 I-361 to I-373 (Windows sample-study package, 21 Dec): report text, package list, checksums, replay and figure fixes
+local({ src <- function(f) paste(deparse(f), collapse = "\n"); ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE)); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  e361 <- err_of(mr_power_binary(N = 300000, K = 0.0178, OR = 10, R2xz = 0.01)); pw <- tryCatch(mr_power_binary(N = 300000, K = 0.0178, OR = 1.5, R2xz = 0.01), error = function(e) NULL)
+  ex("Round 119 I-361: an odds ratio outside the range of the binary power formula is refused with the range, a valid one gives power, and a NaN power is not reported as a percentage",
+    grepl("too large for this power calculation", e361, fixed = TRUE) && grepl("Enter an odds ratio in that range", e361, fixed = TRUE) && !is.null(pw) && is.finite(pw$power) && pw$power > 0 && pw$power < 1 &&
+    grepl("^Statistical power was not reported", power_text(list(power = NaN, ncp = -8000), 0.05, "an odds ratio of 10")))
+  ex("Round 119 I-362: a GitHub package installed from a pinned checkout (no Remote fields) is listed with the pinned commit and its repository",
+    grepl("GitHub (the commit MR Studio pins)", src(r_package_list), fixed = TRUE) && grepl("is.null(ds$RemoteSha) && !is.null(pins[[p]])", src(r_package_list), fixed = TRUE) &&
+    identical(PKG_REPOS[["MRPRESSO"]], "rondolab/MR-PRESSO") && identical(PKG_REPOS[["RadialMR"]], "WSpiller/RadialMR"))
+  ex("Round 119 I-363: stored sensitivity-set labels are said in words in the deviations and comparisons",
+    identical(plain_set_label("Main [harmonisation: action 1]"), "Main (sensitivity analysis: all palindromic variants kept)") && identical(plain_set_label("Main [without 1]"), "Main (sensitivity analysis: 1 variant left out)") &&
+    !grepl("[", plain_set_label("Main [ties: strongest]"), fixed = TRUE))
+  rc <- tryCatch(src(replay_check), error = function(e) "")
+  ex("Round 119 I-364: a replay that stops on a Windows DLL loading error is started again and then says it is a loading failure; the Methods and the run line say failed in words",
+    grepl("pseudo relocation|Mingw-w64 runtime failure", rc, fixed = TRUE) && grepl("tries < 3L", rc, fixed = TRUE) && grepl("This is not a difference in the results.", rc, fixed = TRUE) &&
+    grepl("failed = paste(\"Saved. The replay check could not finish:\"", app, fixed = TRUE) && identical(.replay_words("identical"), "identical to the first run") &&
+    identical(.replay_words(c("identical", "failed")), "identical to the first run for 1 of 2 pairs; not completed (the rerun stopped before the numbers could be compared; see 07_replay_check) for 1 of 2 pairs"))
+  td <- file.path(tempfile("sums-")); dir.create(td); writeLines(c("a", "b"), file.path(td, "x.txt"))
+  sw <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  ex("Round 119 I-365: SHA256SUMS.txt of the package is written with LF line ends on every system",
+    grepl('writeBin(charToRaw(enc2utf8(paste0(paste(sprintf("%s  %s", vapply(file.path(pk, fs), sha256_file, ""), fs), collapse = "\\n"), "\\n"))), file.path(pk, "SHA256SUMS.txt"))', sw, fixed = TRUE) &&
+    !grepl('fs), file.path(pk, "SHA256SUMS.txt"), useBytes = TRUE)', sw, fixed = TRUE))
+  df <- tryCatch(src(.draw_forest), error = function(e) ""); dp <- tryCatch(src(draw_pal_forest), error = function(e) "")
+  ex("Round 119 I-366 and I-370: odds-ratio axes label each tick with its own digits (1, 2, 200, not 1.0, 2.0, 200.0) and the axis line spans the plot",
+    grepl("drop0trailing = TRUE", df, fixed = TRUE) && grepl("xaxt = if (rt)", df, fixed = TRUE) && grepl(".axis_full()", df, fixed = TRUE) &&
+    grepl(".axis_full()", src(.draw_loo), fixed = TRUE) && grepl(".axis_full()", dp, fixed = TRUE) && grepl("drop0trailing = TRUE", dp, fixed = TRUE))
+  ex("Round 119 I-367: the graphical abstract title wraps onto a second line instead of being cut",
+    grepl("ttl <- strwrap(ttl0, 68L)", src(graphical_abstract_fig), fixed = TRUE) && !grepl("ttl <- cut(ttl0, 68L)", src(graphical_abstract_fig), fixed = TRUE))
+  ex("Round 119 I-368: the palindromic figure fits its left margin to the labels and its rows carry no action codes",
+    grepl("graphics::par(mai = mi, new = TRUE)", dp, fixed = TRUE) && grepl("units = \"inches\"", dp, fixed = TRUE) && !grepl("(action 1)", src(pal_facts), fixed = TRUE))
+  ex("Round 119 I-369: the scatter legend columns are as wide as the longest key", grepl("text.width = 1.15 * max(graphics::strwidth(", src(.draw_scatter), fixed = TRUE))
+  ex("Round 119 I-371: with no variant flagged by Q the key has no empty Flagged item and says the lines after Q filtering are the same",
+    grepl("Kept (no variant flagged)", sw, fixed = TRUE) && grepl("(no variant flagged: same line)", sw, fixed = TRUE))
+  ex("Round 119 I-372: trait names inside a summary sentence start in lower case unless they are names or abbreviations",
+    identical(.trait_mid("Sleeplessness / insomnia"), "sleeplessness / insomnia") && identical(.trait_mid("Alzheimer disease"), "Alzheimer disease") &&
+    identical(.trait_mid("BMI"), "BMI") && identical(.trait_mid("Type 2 diabetes"), "type 2 diabetes") && !grepl("Clumping not done on this computer", sw, fixed = TRUE))
+  set.seed(3); n <- 45; dm <- data.frame(id = paste0("rs", 1:n), chr = sample(1:22, n, TRUE), pos = runif(n, 1e6, 1e8), p = 10^-c(44, runif(n - 1, 7.4, 16)), kept = TRUE,
+    gene = c("MEIS1", paste0("RP11-", 1:(n - 1), "C20.2")), stringsAsFactors = FALSE)
+  gx <- function(ch, ps) 60 + (ch - 1 + ps / 1e8) * 30; lp <- -log10(dm$p); gy <- function(v) 400 - v * 7; ly <- gy(-log10(5e-8))
+  lb <- tryCatch(manhattan_labels(dm, gx, gy, lp, 50, 740, 20, 400, line_y = ly), error = function(e) data.frame(x = numeric(), y = numeric(), gene = character())); h <- 6 * 1.3
+  hit <- vapply(seq_len(nrow(lb)), function(j) { w <- .manh_lab_w(lb$gene[j], 6); any(abs(gx(dm$chr, dm$pos) - lb$x[j]) < w / 2 + 3 & abs(gy(lp) - lb$y[j]) < h / 2 + 3) || abs(ly - lb$y[j]) < h / 2 }, TRUE)
+  ex("Round 119 I-373: gene labels of the instrument map cover no point and no P line", nrow(lb) > 3L && !any(hit)) })
+# Round 119 I-374 (Windows tester, 21 Dec): Settings > Choose folder opened no dialog on Windows (engine without a window, utils::choose.dir)
+local({ ok374 <- tryCatch({ pf <- paste(deparse(pick_folder), collapse = "\n"); pw <- paste(deparse(.pick_folder_win), collapse = "\n")
+    enc <- gsub("[\r\n]", "", jsonlite::base64_enc(iconv(.PICK_FOLDER_PS, from = "UTF-8", to = "UTF-16LE", toRaw = TRUE)[[1]]))
+    regexpr(".pick_folder_win(st, prompt)", pf, fixed = TRUE) < regexpr("utils::choose.dir(", pf, fixed = TRUE) && grepl("FolderBrowserDialog", .PICK_FOLDER_PS, fixed = TRUE) &&
+      grepl("$owner.TopMost = $true", .PICK_FOLDER_PS, fixed = TRUE) && grepl("$env:MRS_PICK_START", .PICK_FOLDER_PS, fixed = TRUE) && grepl("\"-STA\"", pw, fixed = TRUE) &&
+      grepl("\"-EncodedCommand\"", pw, fixed = TRUE) && !grepl("\n", enc, fixed = TRUE) && nchar(enc) < 7000L &&
+      identical(iconv(list(jsonlite::base64_dec(enc)), from = "UTF-16LE", to = "UTF-8"), .PICK_FOLDER_PS) }, error = function(e) FALSE)
+  expect("Round 119 I-374: on Windows the folder picker is the system dialog opened in front by PowerShell (start folder and prompt passed outside the command), with choose.dir as the fallback", isTRUE(ok374)) })
+# Round 119 I-375 to I-377 (Windows tester, 21 Dec): Run diagnostics stopped the engine; source links wrapped; dialogs opened at their bottom
+local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE)); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  allp <- c("GenomicSEM", "MRlap", "MRAPSS", "mvtnorm", "cause", "lhcMR", "TwoSampleMR"); before <- loadedNamespaces()
+  d375 <- tryCatch(run_diagnostics(tempfile("r375-")), error = function(e) NULL); newly <- setdiff(intersect(allp, loadedNamespaces()), before)
+  ex("Round 119 I-375: the diagnostics load the method packages in a separate R process, never in the engine",
+    !is.null(d375) && !length(newly) && grepl(".diag_child_check(allp, font = isTRUE(deep))", paste(deparse(run_diagnostics), collapse = "\n"), fixed = TRUE) &&
+    !grepl("else suppressWarnings(requireNamespace(p, quietly = TRUE))", paste(deparse(run_diagnostics), collapse = "\n"), fixed = TRUE))
+  k375 <- tryCatch({ cl <- tempfile("crashlib-"); pk <- file.path(tempfile("crashpkg-"), "mrsCrashTest"); dir.create(file.path(pk, "R"), recursive = TRUE); dir.create(cl)
+    writeLines(c("Package: mrsCrashTest", "Version: 0.1", "Title: Crash test", "Description: Ends R on load.", "License: MIT", "Author: t", "Maintainer: t <t@example.org>"), file.path(pk, "DESCRIPTION"))
+    writeLines("export()", file.path(pk, "NAMESPACE")); writeLines(".onLoad <- function(lib, pkg) { cat('Mingw-w64 runtime failure: test\\n', file = stderr()); tools::pskill(Sys.getpid(), tools::SIGKILL) }", file.path(pk, "R", "zzz.R"))
+    system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "--no-test-load", "-l", shQuote(cl), shQuote(pk)), stdout = FALSE, stderr = FALSE)
+    op <- .libPaths(); .libPaths(c(cl, op)); on.exit(.libPaths(op)); .diag_child_check(c("jsonlite", "mrsCrashTest", "digest"), font = TRUE) }, error = function(e) NULL)
+  ex("Round 119 I-375: a package whose loading ends R is named as the cause, the other packages and the font test are still checked, and this R keeps running",
+    !is.null(k375) && isTRUE(k375$pk$jsonlite$ok) && isTRUE(k375$pk$digest$ok) && identical(k375$pk$mrsCrashTest$ok, FALSE) && grepl("^loading it stopped R", k375$pk$mrsCrashTest$crash) && is.logical(k375$font$ok))
+  ex("Round 119 I-376: the data-source links above the exposure and outcome lists stay on one line",
+    grepl('<div class="mrs-srcl" style="display:flex;flex-wrap:nowrap;gap:10px;padding:0 4px;margin-top:-4px;white-space:nowrap">', js, fixed = TRUE) &&
+    grepl("cursor:pointer;white-space:nowrap;flex:0 0 auto\">' + lab + '</button>'", js, fixed = TRUE) && grepl("<section style=\"flex:1 1 330px;min-width:0;", js, fixed = TRUE))
+  ex("Round 119 I-377: a dialog opens at its top; focusing its main button does not scroll it (OpenGWAS download settings)",
+    grepl("if (f) f.focus({ preventScroll: true }); }", js, fixed = TRUE) && grepl("if (opening) { const dl = modal.querySelector('[role=\"dialog\"]') || modal; dl.scrollTop = 0; }", js, fixed = TRUE) &&
+    !grepl("if (f) f.focus(); } modalOpen = true; }", js, fixed = TRUE)) })
+# Round 119 I-378 to I-385 (Windows tester, 22 Dec): package folder, deviation notes, build progress, quiet note, studies folder, runs left going, scrolling, instrument map
+local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE)); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  ofm <- paste(deparse(open_in_file_manager), collapse = "\n")
+  ex("Round 119 I-378: the package folder opens on Windows with base shell.exec (utils has none), and a failure says so",
+    !grepl("utils::shell.exec", ofm, fixed = TRUE) && grepl("get(\"shell.exec\", envir = baseenv())", ofm, fixed = TRUE) && grepl("could not be opened", ofm, fixed = TRUE))
+  ex("Round 119 I-379: each deviation says what happened with an example reason, the section explains itself, and a reason saved under the old label is still found",
+    grepl("function devKind|const devKind = ", js) && grepl("const devIntro = gl(", js, fixed = TRUE) && grepl("e.g. to check that the result does not depend on how palindromic variants were handled", js, fixed = TRUE) &&
+    grepl("No reason saved yet: the report will say", js, fixed = TRUE) && grepl("alt = paste(\"sensitivity set\", s$label", paste(deparse(deviation_rows), collapse = "\n"), fixed = TRUE))
+  o380 <- r118_node(r"---(global.esc = (x) => String(x); global.mmss = (ms) => String(Math.round(ms / 1000)); global.S = { lives: {}, lab: null };
+eval(grab('pkgSteps') + grab('pkgProgress'));
+const st = pkgSteps(['figs', 'tables', 'refs', 'strobe', 'scripts']); S.pkgSteps = st; S.pkgBusy = true;
+S.lives.publish = { open: true, t0: Date.now() - 5000, lines: [{ msg: 'Drawing the figures: forest', t: 1 }, { msg: 'Building the supplement workbook: estimates', t: 2 }] };
+const a = pkgProgress(); S.pkgBusy = false; S.pkg = { ok: true }; S.lives.publish.open = false; S.lives.publish.end = Date.now(); const b = pkgProgress();
+S.pkg = { ok: false, msg: 'x' }; const c = pkgProgress();
+console.log([st.length === 4, /Step 2 of 4: Building the supplement workbook/.test(a), /BUILDING/.test(a), /role="progressbar"/.test(a), /DONE/.test(b) && /100%/.test(b), /STOPPED/.test(c) && /at step 2 of 4/.test(c)].join(' '));)---")
+  ex("Round 119 I-380: under Build package the build shows its step of how many, a bar and the time, then Done (100%) or Stopped with the step it stopped at",
+    identical(o380, paste(rep("true", 6), collapse = " ")) && grepl("pkgProgress() + '</aside></div>'", js, fixed = TRUE))
+  ex("Round 119 I-381: a long step no longer says 'no news from R'; it says the step is long, that this is normal, and Stop on Run",
+    !grepl("Still working, no news from R", js, fixed = TRUE) && grepl("function quietTxt(m, g)", js, fixed = TRUE) && grepl("If you think it is stuck, press Stop.", js, fixed = TRUE))
+  ex("Round 119 I-382: the studies folder can be chosen in the first-run setup and in Settings with the same control, and a picked folder is saved at once",
+    lengths(regmatches(js, gregexpr("folderCtl()", js, fixed = TRUE))) >= 3L && grepl("if (fe) fe.value = m.path; S.folderErr = null; send('set', { key: 'studies_root', value: m.path });", js, fixed = TRUE))
+  ex("Round 119 I-383: a run left going from before MR Studio was closed opens Run, which shows it, Run analysis waits for it, and its end opens the study again so Results is not locked",
+    grepl("function vOrphan()", js, fixed = TRUE) && grepl("if (!S.run && orphanBusy()) return vOrphan();", js, fixed = TRUE) && grepl("A run is in progress</button>", js, fixed = TRUE) &&
+    grepl("if (orphanBusy()) { go('run'); break; }", js, fixed = TRUE) && grepl("openStudy(m.study, 'results')", js, fixed = TRUE) && !grepl("title: 'An analysis is still finishing'", js, fixed = TRUE))
+  ex("Round 119 I-384: redraws keep every scrolled panel where it was (all elements counted the same way), and focusing a field never scrolls",
+    grepl("seen[key] = (seen[key] || 0) + 1; if (e.scrollTop > 0 || e.scrollLeft > 0) k.sc[", js, fixed = TRUE) && lengths(regmatches(js, gregexpr(".focus()", js, fixed = TRUE))) == 3L)
+  set.seed(3); n <- 120; d <- data.frame(id = paste0("rs", 1:n), chr = rep(1:22, length.out = n), pos = 1e6, p = 10^-(7.4 + stats::rexp(n, 1 / 5)), kept = TRUE, gene = "", stringsAsFactors = FALSE); d$p[1] <- 1e-200
+  f1 <- manhattan_fig(d); d2 <- d; d2$p[1] <- 1e-12; f2 <- manhattan_fig(d2)
+  rects <- function(f) sum(vapply(f$items, function(it) identical(it$t, "rect") && identical(it$fill, "#f1f4f8"), TRUE)); txt <- function(f) unlist(lapply(f$items, function(it) if (identical(it$t, "text")) it$s))
+  y1 <- f1$items[[which(vapply(f1$items, function(it) identical(it$t, "pts"), TRUE))[1]]]$y; ord <- order(d$p)
+  ex("Round 119 I-385: the instrument map breaks its axis when one variant is far stronger, so the others fill most of the height; chromosome bands; crowded chromosome labels left out",
+    rects(f1) == 11L && "200" %in% txt(f1) && !("19" %in% txt(f1)) && "22" %in% txt(f1) && (max(y1) - y1[ord[2]]) > 0.5 * (220 - 34 - 22) && !("200" %in% txt(f2)) &&
+    grepl('fill="none"|stroke="none"', fig_svg(f1)))
+})
+# Round 119 I-386 (Windows tester, 22 Dec): the Steiger switch was drawn on beside NOT POSSIBLE
+local({ js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 119 I-386: a direction test or leave-one-out that cannot run is drawn switched off and is not listed as selected",
+    grepl("on = !!S.steiger && ss.st !== 'locked'", js, fixed = TRUE) && grepl("on = !!S.loo && ls.st !== 'locked'", js, fixed = TRUE) && grepl("S.steiger && steigerState().st !== 'locked' ? sub(", js, fixed = TRUE)) })
+# Round 119 I-387 (22 Dec): starting MR-APSS, CAUSE, MRlap, LHC-MR or LD score regression loaded the package into the engine to check it
+local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE)); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  pk <- Find(function(p) nzchar(system.file(package = p)) && !p %in% loadedNamespaces(), c("MASS", "boot", "class", "codetools", "nnet", "spatial"))
+  ex("Round 119 I-387: the engine checks that a method package is installed without loading it (a compiled package that fails to load ends the engine on Windows)",
+    !grepl("requireNamespace\\(\"(MRAPSS|cause|MRlap|lhcMR|mvtnorm)\"", ap) && grepl(".pkg_here(\"MRAPSS\")", ap, fixed = TRUE) && grepl(".pkg_here(\"GenomicSEM\")", ap, fixed = TRUE) &&
+    !is.null(pk) && isTRUE(.pkg_here(pk)) && !pk %in% loadedNamespaces() && !.pkg_here("noSuchPackage123")) })
+# Round 119 I-388 to I-391 (22 Dec): long work done in the engine itself (the Check step, OpenGWAS checks and downloads, preparing
+# mediators, multivariable sets, reverse pairs and outcomes, variant lookups, the catalogue update) held it, so a run's progress, its next
+# pair and every click waited; a failed task ended every progress box; a run of another study could be started from Methods
+local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE)); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  mv <- c("facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup", "ogw_check_exposure", "ogw_check_outcome", "ogw_dl_exposure", "ogw_dl_outcome", "fullgwas_plan", "ogw_catalogue_update")
+  ex("Round 119 I-388: every long OpenGWAS or checking task is a background job, so the engine stays free while it works",
+    all(vapply(mv, function(t) is.function(BG_ACTIONS[[t]]), TRUE)) &&
+    all(vapply(setdiff(mv, "facts"), function(t) grepl(sprintf("        %s = bg_(go|free)\\(\"%s\", a\\)", t, t), ap), TRUE)) &&
+    grepl("bg_start(rv$h$dir, \"facts\", a, act = \"facts\", vars = .bg_tok_vars())", ap, fixed = TRUE) &&
+    all(vapply(setdiff(mv, c("ogw_check_exposure", "ogw_check_outcome", "ogw_dl_exposure", "ogw_dl_outcome", "fullgwas_plan", "ogw_catalogue_update", "pair_figs")), function(t) grepl(sprintf("\"%s\"", t), regmatches(ap, regexpr("BG_TOKEN_JOBS <- c\\([^)]*\\)", ap)), fixed = TRUE), TRUE)))
+  # a real background job without a study: its answer and its end reach the screen, the engine is not used
+  cfg <- tempfile("cfg-"); dir.create(cfg); old <- Sys.getenv("MRGUI_CONFIG_DIR", unset = NA); Sys.setenv(MRGUI_CONFIG_DIR = cfg)
+  on.exit(if (is.na(old)) Sys.unsetenv("MRGUI_CONFIG_DIR") else Sys.setenv(MRGUI_CONFIG_DIR = old), add = TRUE)
+  settings_set("offline", TRUE); jd <- file.path(cfg, "background"); dir.create(jd)
+  job <- bg_start(jd, "fullgwas_plan", list(id = "ieu-a-7"), act = "fullgwas_plan", attach = FALSE); at <- 0; got <- character()
+  for (k in 1:600) { r <- bg_poll(job, at); got <- c(got, r$lines); at <- r$at; if (isTRUE(r$done)) break; Sys.sleep(0.2) }
+  evs <- lapply(got, jsonlite::fromJSON)
+  ex("Round 119 I-388: an OpenGWAS task started without a study runs in its own process and sends its answer and its end",
+    any(vapply(evs, function(e) identical(e$t, "fullgwas_plan") && identical(e$ok, FALSE) && grepl("ffline", e$msg %||% ""), TRUE)) &&
+    any(vapply(evs, function(e) identical(e$t, "live_end") && identical(e$act, "fullgwas_plan"), TRUE)))
+  bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n")
+  ex("Round 119 I-389: a failed background task names itself, and the screen ends only the wait of that task (a run carries on)",
+    grepl('ev("error", msg = conditionMessage(e), job_t = x$t %||% "")', bg, fixed = TRUE) && grepl("if (m.job_t && JOB_END[m.job_t]) {", js, fixed = TRUE) &&
+    all(vapply(mv, function(t) grepl(paste0("\n  ", t, ": ("), js, fixed = TRUE), TRUE)) && grepl("!(g === 'run' && S.run && S.run.state === 'running')", js, fixed = TRUE))
+  o <- r118_node(paste("var S = { study: { name: 'B' }, parked: { A: { run: { state: 'running' } }, C: { run: { state: 'done' } } } };",
+    "eval(grab('otherRun')); eval(grab('busyWhy'));", "console.log(otherRun()); console.log(busyWhy());",
+    "S.study = { name: 'A' }; console.log('[' + otherRun() + ']'); S.run = { state: 'running' }; console.log(busyWhy());", sep = "\n"))
+  ex("Round 119 I-390: a run of another study is found, so Run analysis is greyed out with its reason instead of failing",
+    length(o) >= 4 && o[1] == "A" && grepl('"A" is running', o[2]) && o[3] == "[]" && grepl("An analysis is running", o[4]) &&
+    grepl("if (otherRun()) { S.notice = { kind: 'err', msg: 'The study", js, fixed = TRUE) && grepl("Another run is in progress</button>", js, fixed = TRUE))
+  ex("Round 119 I-391: controls greyed out while something runs say why, next to them and as a tooltip",
+    grepl("const BZ = ' disabled data-busy=\"1\"';", js, fixed = TRUE) && grepl("try { markBusy(r); } catch (e) { }", js, fixed = TRUE) &&
+    lengths(regmatches(js, gregexpr("? BZ :", js, fixed = TRUE))) >= 14 && !grepl("(S.sensBusy ? 'disabled' : '')", js, fixed = TRUE))
+})
+# Round 119 I-360 (Windows tester, 21 Dec): the title bar followed the system's light or dark setting, not the app theme
+local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE))
+  cfg <- tempfile("cfg-"); dir.create(cfg); wt <- file.path(cfg, "window_theme.txt")
+  old <- Sys.getenv(c("MRGUI_CONFIG_DIR", "MRGUI_WINDOW_THEME_FILE"), unset = NA); Sys.setenv(MRGUI_CONFIG_DIR = cfg, MRGUI_WINDOW_THEME_FILE = wt)
+  on.exit(for (k in names(old)) if (is.na(old[[k]])) Sys.unsetenv(k) else do.call(Sys.setenv, as.list(old[k])), add = TRUE)
+  a <- { settings_set("theme", "graphite"); readLines(wt) }; b <- { settings_set("theme", "sage"); readLines(wt) }
+  Sys.setenv(MRGUI_WINDOW_THEME_FILE = ""); n <- window_theme_note("ocean")
+  sh <- paste(readLines(file.path(args_dir, "..", "shell", "src", "main.rs"), warn = FALSE), collapse = "\n"); en <- paste(readLines(file.path(args_dir, "..", "shell", "src", "engine.rs"), warn = FALSE), collapse = "\n")
+  mn <- paste(readLines(file.path(args_dir, "main.R"), warn = FALSE), collapse = "\n")
+  ex("Round 119 I-360: the engine tells the shell whether the app theme is dark or light, and the window's title bar takes it",
+    identical(a, "dark") && identical(b, "light") && isFALSE(n) && grepl("\nwindow_theme_note()", mn, fixed = TRUE) &&
+    grepl(".env(\"MRGUI_WINDOW_THEME_FILE\", window_theme_file(log_path))", en, fixed = TRUE) && grepl("w.set_theme(Some(theme))", sh, fixed = TRUE) &&
+    grepl("apply_window_theme(&handle, &theme_file, &mut theme_now);", sh, fixed = TRUE))
+})
+# Round 119 I-355 (Windows tester, 21 Dec): the Ratio SE column of the instrument table was empty
+local({ it355 <- tryCatch(instrument_table("expA", "outA"), error = function(e) data.frame())
+  expect("Round 119 I-355: the instrument table sends the ratio standard error (se_y / |beta_x|)", "rse" %in% names(it355) && all(is.finite(it355$rse)) && all(it355$rse > 0)) })
+# Round 119 I-354 (Windows tester, 21 Dec): the check in RStudio said DIFFERENCES FOUND for SE, CI and P while the estimates were identical, with no reason
+local({ v <- VERIFY_SCRIPT_TEXT
+  expect("Round 119 I-354: the check script names the R and package versions that differ from MR Studio's and says when only SE, CI or P differ",
+    isTRUE(tryCatch({ parse(text = v); TRUE }, error = function(e) FALSE)) && grepl("The estimates themselves match. Only standard errors, confidence intervals or P values differ.", v, fixed = TRUE) &&
+    grepl("Why: this R is not set up like the R MR Studio used:", v, fixed = TRUE) && grepl("badcol <- c(badcol, nm)", v, fixed = TRUE) &&
+    grepl("The R and package versions match the ones MR Studio used, so these differences are not expected.", v, fixed = TRUE)) })
 expect("Round 119 I-147 watcher fix: STROBE-MR item 8 points to the robustness grid when the package has one", grepl("if (any(grepl(\"robustness grid, or multiverse analysis\", txt$methods %||% character(), fixed = TRUE))) \" A robustness grid over instrument-selection choices is in the Methods and the Robustness grid sheet.\"", paste(readLines(file.path(args_dir, "strobe_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl("robustness grid, or multiverse analysis", paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
 # Round 119 I-152: read-only comparison of two runs (settings, datasets, instruments, estimates with the change, figure, workbook)
 local({
@@ -4657,7 +4907,7 @@ local({
     identical(gsub('<g data-snp="[^"]*" data-a="selvar" data-v="[^"]*" style="cursor:pointer;pointer-events:all"><title>[^<]*</title>(<circle[^>]*/>)</g>', "\\1", s1), s0))
 })
 expect("Round 119 I-143 wiring: Results receives the interactive per-variant figures; a click on a plotly point, the Check scatter or the Manhattan selects the variant; the panel shows its values and every table row with its data-snp is highlighted",
-  grepl("inter = c(tryCatch(interactive_pair_plots(cx, cl)", app119, fixed = TRUE) && grepl("if (x.select && el.on) { el.on('plotly_click'", js119, fixed = TRUE) && grepl("pz = isFinite(z) ? 2 * normTail(z) : NaN", js119, fixed = TRUE) && grepl("'selected.marker.color': '#d69e2e'", js119, fixed = TRUE) && grepl("markSelVar();", js119, fixed = TRUE) &&
+  grepl('it <- c(itry("interactive_variants", interactive_pair_plots(cx, cl))', app119, fixed = TRUE) && grepl("if (x.select && el.on) { el.on('plotly_click'", js119, fixed = TRUE) && grepl("pz = isFinite(z) ? 2 * normTail(z) : NaN", js119, fixed = TRUE) && grepl("'selected.marker.color': '#d69e2e'", js119, fixed = TRUE) && grepl("markSelVar();", js119, fixed = TRUE) &&
   grepl("selVarPanel(S.payloads[pair.folder])", js119, fixed = TRUE) && grepl("data-a=\"selvar\" data-v=\"' + esc(p[4])", js119, fixed = TRUE) && grepl("<tr data-snp=\"' + esc(r.variant_id)", js119, fixed = TRUE) &&
   grepl("p$ledger$threshold %||% pthr, hover = TRUE))", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
 local({ d <- manhattan_data(list(list(id = "rs1", bx = 0.2, sx = 0.02, by = 0.05, sy = 0.01, keep = TRUE), list(id = "rs2", bx = 0.1, sx = 0.02, by = 0.02, sy = 0.01, keep = TRUE)), list(rs1 = "1:1000", rs2 = "2:2000"))
@@ -4680,7 +4930,7 @@ local({
   expect("Round 119 I-155: the plain-language summary uses fixed wording: a clear association is 'consistent with' and never proof, an odds ratio is read as a higher risk, a null result is never 'no effect', checks are named in plain words with 'and', several questions and simulated data are flagged, and no banned word appears",
     any(grepl("people whose genetic variants are linked to higher LDL (ieu-a-300) tended to have a higher risk of CHD (ieu-a-7) (odds ratio 1.600; 95% confidence interval 1.400 to 1.800)", s1, fixed = TRUE)) &&
     any(grepl("does not show that changing LDL (ieu-a-300) would change CHD (ieu-a-7)", s1, fixed = TRUE)) && any(grepl("raised questions about the consistency between variants, so", s1, fixed = TRUE)) &&
-    any(grepl("found no clear evidence that BMI (ieu-a-2) affects Height (ieu-a-89)", s2, fixed = TRUE)) && any(grepl("This does not show that there is no effect", s2, fixed = TRUE)) &&
+    any(grepl("found no clear evidence that BMI (ieu-a-2) affects height (ieu-a-89)", s2, fixed = TRUE)) && any(grepl("This does not show that there is no effect", s2, fixed = TRUE)) &&
     any(grepl("The study asked 2 questions", s2, fixed = TRUE)) && grepl("^These results use simulated data", s2[1]) && !any(vapply(PLAIN_BANNED, function(w) grepl(w, all, fixed = TRUE), TRUE)) && .plain_and(c("a", "b", "c")) == "a, b and c")
   g <- graphical_abstract_fig(list(mkcx("LDL (ieu-a-300)", "CHD (ieu-a-7)", log(1.6), log(1.4), log(1.8), 1e-12, "log_or")), rvc, NULL); sv <- fig_svg(g)
   expect("Round 119 I-155: the graphical abstract is one panel with a title from the dataset names, the main estimate (odds ratio scale for a binary outcome), the key checks with their status and a caution line",
@@ -5199,8 +5449,8 @@ local({
   DBI::dbExecute(con, "INSERT INTO ui_state VALUES ('screen', '{\"a.b\":\"x\"}', 'x')"); r <- screen_state_light(con, "a.b"); DBI::dbDisconnect(con)
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   expect("Round 119 watcher fixes: screen events of another study are ignored, a choice saved before its screen was loaded is not stored without it, an unreadable saved screen says so instead of loading for ever, and an unreadable state reads as no screen",
-    is.null(r) && grepl("case 'screen_full': { if (!S.study || (m.dir && S.study.dir !== m.dir)) break;", js, fixed = TRUE) && grepl("The saved associations of this screen could not be read. Run the screen again.", js, fixed = TRUE) &&
-    grepl("if (m.dir && (!S.study || S.study.dir !== m.dir)) break; if (m.ok && m.data && !(m.res_kept && !((S.scrRes || {})[m.folder] || {}).res))", js, fixed = TRUE) &&
+    is.null(r) && grepl("case 'screen_full': { if (!S.study || (m.dir && !sameDir(S.study.dir, m.dir))) break;", js, fixed = TRUE) && grepl("The saved associations of this screen could not be read. Run the screen again.", js, fixed = TRUE) &&
+    grepl("if (m.dir && (!S.study || !sameDir(S.study.dir, m.dir))) break; if (m.ok && m.data && !(m.res_kept && !((S.scrRes || {})[m.folder] || {}).res))", js, fixed = TRUE) &&
     lengths(regmatches(ap, gregexpr("folder = k, dir = rv$h$dir, data = x[setdiff(names(x), \"res\")], res_kept = TRUE", ap, fixed = TRUE))) == 2L && grepl("ev(\"screen\", ok = TRUE, folder = key, dir = h$dir, data = sc[[key]]", ap, fixed = TRUE) && grepl("ev(\"screen\", ok = FALSE, folder = key, dir = h$dir,", ap, fixed = TRUE) && grepl("ev(\"screen_full\", folder = a$key, dir = rv$h$dir,", ap, fixed = TRUE))
 })
 local({
@@ -5737,7 +5987,7 @@ local({
     tryCatch(.no_eaf_warning({ warning("The following columns are not present but are helpful for harmonisation\n", c("eaf", "samplesize"), collapse = "\n"); 7 }), warning = function(w) "shown"),
     tryCatch(.no_eaf_warning({ warning("eaf column is not numeric. Coercing..."); 7 }), warning = function(w) "shown"))
   expect("Round 119 I-190 to I-200: namespace load warnings kept out of the diagnostics, the mediation script skips a weighted median that did not run, a pair without a SNP ledger is skipped quietly, a non-numeric sample size reads unknown, the analysis plan ends with a newline, the density panels and weights give no warnings with the same figures, only the eaf warning is muffled, and the comparison study closes its read connection",
-    grepl("suppressWarnings(requireNamespace(p, quietly = TRUE))", sc, fixed = TRUE) &&
+    grepl("suppressWarnings(suppressMessages(requireNamespace(p, quietly = TRUE)))", sc, fixed = TRUE) &&
     wm_found && grepl("aw <- if (file.exists(file.path(\\\"03_pairs\\\", m$xm, \\\"04_tables\\\", \\\"wm_estimates.csv\\\"))) tryCatch(one(", mc, fixed = TRUE) &&
     grepl("fl <- snp_flow(cx$ledger, nrow(cx$kept)); if (is.null(fl)) return(NULL); data.frame(", rc, fixed = TRUE) &&
     grepl("nv <- suppressWarnings(as.numeric(r$facts$n %||% NA)); if (length(nv) == 1L && is.finite(nv)) format(nv, big.mark = \",\") else \"unknown\"", sc, fixed = TRUE) &&
@@ -5956,7 +6206,7 @@ if (nzchar(Sys.which("node"))) local({
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
 const real = { S: { study: { name: 'I-223' }, q: '', kind: 'basic', pop: 'EUR', ex: [], out: [], med: [], cat: { exposures: [{ id: 'lib:A', name: 'Insomnia' }], outcomes: [{ id: 'lib:B', name: 'Alzheimer disease' }] } },
-  esc: (s) => String(s), frame: (a, b, m) => m, sent: [], JSON: JSON, Object: Object, Number: Number, String: String, Array: Array, Math: Math, isFinite: isFinite, KINDS: [], STEPS: [], IC: {}, LIVE_START: [], document: { getElementById: () => null } };
+  esc: (s) => String(s), frame: (a, b, m) => m, sent: [], JSON: JSON, Object: Object, Number: Number, String: String, Array: Array, Math: Math, isFinite: isFinite, KINDS: [], STEPS: [], IC: {}, LIVE_START: [], document: { getElementById: () => null }, nativePath: (p) => String(p || '') };
 real.send = (t, p) => real.sent.push(t);
 const env = new Proxy(real, { has: (o, k) => typeof k === 'string' && ['fns', 'code', 'eval', 'dagNames', 'priorArgs', 'priorAuto', 'priorBlock', 'vData', 'vQuestion'].indexOf(k) < 0, get: (o, k) => k in o ? o[k] : (typeof k === 'string' && k in globalThis) ? globalThis[k] : (k === Symbol.unscopables ? undefined : (...x) => '') });
 const code = grab('dagNames') + grab('priorArgs') + grab('priorAuto') + grab('priorBlock') + grab('vData') + grab('vQuestion') + '; [vData, vQuestion]';
@@ -6027,7 +6277,7 @@ try { eval(grab('detKeys') + grab('detState') + grab('detRestore'));
   const m = detState(before); const after = page([det('Instrument screen', false), det('Instrument map Insomnia', false), det('Instrument map Insomnia', false), det('A toggled one', false, true)]);
   detRestore(after, m); out.det = after.querySelectorAll().map((d) => d.open);
 } catch (e) { out.det = 'missing'; }
-eval(grab('liveTick') + grab('vLive'));
+var IC_OK = '+', IC_NO = 'x', IC_SUB = '>'; eval(grab('liveTick') + grab('quietTxt') + grab('vLive'));
 const realNow = Date.now; let t = 1000000; Date.now = () => t;
 vLive('Checking', null, false, 'valid'); const t0 = S.lives.valid && S.lives.valid.t0; t += 65000; const h2 = vLive('Checking', null, false, 'valid');
 out.kept = !!S.lives.valid && S.lives.valid.t0 === t0; out.elapsed = /id="live_all_valid">65</.test(h2);
@@ -6250,7 +6500,7 @@ console.log(JSON.stringify(out));
   expect("Round 119 I-245 card: the Home card names the sensitivity sets apart from the pairs", grepl("(s.sens ? ' ", js, fixed = TRUE) && grepl("' sensitivity set' + (s.sens === 1 ? '' : 's')", js, fixed = TRUE))
   expect("Round 119 I-248: the in-app scatter plot has tick values and both axis titles", grepl("const TX = niceTicks(0, xm), TY = niceTicks(ymin, ymax)", js, fixed = TRUE) && grepl(">Variant effect on the exposure, ' + esc(pr.exName || '')", js, fixed = TRUE) && grepl(">Effect on the outcome, ' + esc(pr.outName || '')", js, fixed = TRUE))   # Round 119 (I-330): the role named before the alias
   expect("Round 119 I-251, I-254: the grid choices and the list of runs show a failure (the job's error) or a 3-minute timeout instead of waiting for ever; the run list says Loading and explains an empty list",
-    grepl("if (!on && jt === 'grid_options' && G.open && !G.opt) G.msg =", js, fixed = TRUE) && grepl("The choices of the grid did not arrive within 3 minutes.", js, fixed = TRUE) &&
+    grepl("if (!on && jt === 'grid_options' && G.open && !G.opt) G.msg =", js, fixed = TRUE) && grepl("The choices of the grid did not arrive: no news from its background task for 3 minutes.", js, fixed = TRUE) &&
       grepl("if (jt === 'compare_list' && S.cr && !on) { S.cr.loading = false;", js, fixed = TRUE) && grepl("The list of runs did not arrive within 3 minutes.", js, fixed = TRUE) &&
       grepl("Loading the runs", js, fixed = TRUE) && grepl("so there is nothing to compare. Run a sensitivity set or another pair first", js, fixed = TRUE) && grepl("C.loading = false; C.runs = m.ok", js, fixed = TRUE))
   expect("Round 119 I-253: the clicked card (or the first one on screen) keeps its place across a render, set after the plotly figures are drawn",
@@ -6477,7 +6727,7 @@ expect("Round 119 I-285/I-286 (walk-through): a plan written on Publish records 
     o <- jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE), collapse = ""))
     nrow(dv) >= 1L && grepl("IVW (multiplicative random effects)", dv$planned[1], fixed = TRUE) && !grepl("ivw_mre", dv$done[1], fixed = TRUE) && grepl("Weighted median", dv$done[1], fixed = TRUE) &&
       identical(sort(o[[1]]), c("egger", "ivw_mre", "loo")) && identical(o[[2]], "loo") &&
-      grepl("send('protocol_write', { pairs: S.pairs.map((p, i) => planSpec(i)) })", js, fixed = TRUE) && grepl("'. Planned: ' + esc(d.planned) + '. Done: '", js, fixed = TRUE) })
+      grepl("send('protocol_write', { pairs: S.pairs.map((p, i) => planSpec(i)) })", js, fixed = TRUE) && grepl("In the plan: ' + esc(d.planned) + '. In the study: ' + esc(d.done)", js, fixed = TRUE) })   # Round 119 (I-379): worded for a first-time user
 expect("Round 119 I-283/I-284 (walk-through): the leave-one-out tile takes a full row, and Results names the sensitivity sets of the pair with their IVW estimates",
   grepl("looTile(pay, tile).replace('<div style=\"', '<div style=\"grid-column:1 / -1;') + '</div>' + sensNote(pair);", js119, fixed = TRUE) &&
   grepl("function sensNote(pair) {", js119, fixed = TRUE) && grepl("Sensitivity sets of this pair (", js119, fixed = TRUE) && grepl("Compare them in Review instruments", js119, fixed = TRUE))
@@ -6819,6 +7069,7 @@ expect("Round 119 I-324: in the Trait, Catalogue and Source views each group say
 local({
   # Round 119 (I-318): the instrument Manhattan in the standard publication layout, on screen and in the files
   set.seed(318); n <- 300; d <- data.frame(id = paste0("rs", 1:n), chr = sample(1:22, n, TRUE), pos = runif(n, 1e6, 4.5e7), p = 10^-runif(n, 8, 40), kept = runif(n) > 0.1, gene = paste0("GENE", 1:n), stringsAsFactors = FALSE)
+  # Round 119 (I-385): chromosome labels that would touch their neighbour are left out, so the rest stay in order, each once; facts runs as a background job (h, not rv$h)
   f <- manhattan_fig(d, thr = 5e-6); it <- f$items; H <- f$h; tx <- Filter(function(i) i$t == "text", it)
   chl <- vapply(Filter(function(i) abs(i$y - (H - 34 + 9)) < 0.01, tx), `[[`, "", "s")
   gl <- Filter(function(i) isTRUE(i$italic) && grepl("^GENE", i$s), tx); bx <- t(vapply(gl, function(i) { w <- .manh_lab_w(i$s, i$size); h <- i$size * 1.3; c(i$x - w / 2, i$y - h / 2, i$x + w / 2, i$y + h / 2) }, numeric(4)))
@@ -6828,13 +7079,13 @@ local({
   pt <- Filter(function(i) i$t == "pts" && length(i$x) == n, it)[[1]]; alt <- all(pt$col[d$kept] == ifelse(d$chr[d$kept] %% 2 == 1, "#2b6cb0", "#63a4e0"))
   sv <- fig_svg(f); fl <- fig_write_spec(tempfile("manh"), f)
   expect("Round 119 I-318: the Manhattan has chromosomes 1 to 22 labelled once in order, alternating blues, an italic P in the -log10 P-value axis, whole-number ticks, a red dashed line at 5e-8 and a grey one at the instrument threshold, and italic nearest-gene labels (black kept, red removed), one per variant, that never overlap; the same drawing goes to the files",
-    identical(chl, as.character(1:22)) && alt && length(ln) == 2L && any(vapply(ln, function(i) i$col == "#d62728", TRUE)) && any(vapply(ln, function(i) i$col == "#7f7f7f", TRUE)) &&
+    all(chl %in% as.character(1:22)) && !is.unsorted(as.integer(chl)) && !anyDuplicated(chl) && all(c("1", "22") %in% chl) && length(chl) >= 18L && alt && length(ln) == 2L && any(vapply(ln, function(i) i$col == "#d62728", TRUE)) && any(vapply(ln, function(i) i$col == "#7f7f7f", TRUE)) &&
       length(gl) >= 10 && !ov && !anyDuplicated(gid) && col_ok && grepl('<tspan font-style="italic">P</tspan>-value', sv, fixed = TRUE) && grepl('font-style="italic">GENE', sv) &&
       all(vapply(Filter(function(i) i$t == "text" && i$adj == 1, tx), function(i) { v <- suppressWarnings(as.numeric(i$s)); is.finite(v) && v == round(v) }, TRUE)) &&
       length(fl) >= 2 && all(file.exists(fl)) && all(file.size(fl) > 1000) && identical(.fig_plotmath("plain"), "plain") && is.call(.fig_plotmath("-log10 <i>P</i>-value")))
   f2 <- manhattan_fig(d); expect("Round 119 I-318: with the instrument threshold at 5e-8 only the red genome-wide line is drawn, and the study genes reach the screen's Manhattan",
     length(Filter(function(i) i$t == "line" && isTRUE(i$dash) && length(i$x) == 2 && diff(range(i$x)) > 300, f2$items)) == 1L &&
-      grepl("pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(rv$h)) tryCatch(genes_cached(rv$h$dir)", paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) &&
+      grepl("pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(h)) tryCatch(genes_cached(h$dir)", paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) &&
       grepl("manhattan_data(v, p$ledger$pos, genes)", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
 })
 local({
@@ -6877,7 +7128,7 @@ local({
   expect("Round 119 I-321: the screen job gets the session's OpenGWAS token in its own environment only (taken into memory and removed at once, never in a file, the engine's environment unchanged); the form says before Screen when PheWAS will be skipped",
     identical(tk, "aaa.bbb.ccc") && gone && identical(Sys.getenv("MRGUI_OGW_JWT", ""), "") && identical(out, "TRUE") &&
       grepl("if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)", bg, fixed = TRUE) && grepl('log = file.path(job, "job.log"), vars = vars)', bg, fixed = TRUE) &&
-      !grepl("saveRDS\\([^)]*jwt|saveRDS\\([^)]*tok", bg) && grepl('BG_TOKEN_JOBS <- c("screen_run")', app, fixed = TRUE) && grepl("list(MRGUI_OGW_JWT = tok)", app, fixed = TRUE) &&
+      !grepl("saveRDS\\([^)]*jwt|saveRDS\\([^)]*tok", bg) && grepl('BG_TOKEN_JOBS <- c("screen_run", "facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup")', app, fixed = TRUE) && grepl("list(MRGUI_OGW_JWT = tok)", app, fixed = TRUE) &&
       grepl("No OpenGWAS token in this session, so OpenGWAS PheWAS will be skipped.", js, fixed = TRUE))
 })
 local({
@@ -6898,7 +7149,7 @@ local({
   expect("Round 119 I-328: the primary card shows SE, P and the model next to the estimate and flags a missing unit; the heterogeneity card gives Q with its df and the MR-Egger intercept with SE; leave-one-out names the variant with the largest effect of omission apart from the one with the highest weight and points to the plot on the screen",
     !is.null(o) && grepl("Largest effect of omission: rs1; highest IVW weight: rs2 (90.0% of the weight), a different variant.", o$w, fixed = TRUE) &&
       grepl("SE ' + fx(iv.se, 3) + (lor ? ' (of log OR)' : '') + ' ", js, fixed = TRUE) && grepl(" P ' + pEq(iv.p) + (lor ? ' ", js, fixed = TRUE) && grepl("Model: ' + esc(MODEL_TXT[iv.method] || MSHORT(iv.method))", js, fixed = TRUE) &&
-      grepl("(the saved scale field is empty), so the size of this estimate cannot be read in natural units", js, fixed = TRUE) && grepl("' on ' + dg.df + ' df'", js, fixed = TRUE) &&
+      grepl("(the saved scale field is empty), so the size of this estimate cannot be read in natural units", js, fixed = TRUE) && grepl("'\\u00a0on\\u00a0' + dg.df + '\\u00a0df'", js, fixed = TRUE) &&
       grepl("'MR-Egger intercept ' + fx(ic.estimate, 4) + ' (SE ' + fx(ic.se, 4) + '), P '", js, fixed = TRUE) && grepl("The leave-one-out plot is on this screen", js, fixed = TRUE))
 })
 local({
@@ -7094,5 +7345,28 @@ local({
       grepl('log = log_read(file.path(job, "job.log"))', e2e, fixed = TRUE) && !grepl('readLines(file.path(job, "job.log")', e2e, fixed = TRUE) &&
       grepl("x <- log_read(f); utils::tail", src("bg_core.R"), fixed = TRUE) && grepl("x <- log_read(log); utils::tail", src("resource_core.R"), fixed = TRUE) &&
       grepl("paste(log_read(lg), collapse", src("cause_core.R"), fixed = TRUE) && grepl("log_read(t0, n = 1L)[1]", src("lhcmr_core.R"), fixed = TRUE) && grepl("as.integer(log_read(pf))[1]", src("resource_core.R"), fixed = TRUE))
+})
+local({
+  # Round 119 (I-341): build-88 on a clean Windows PC: "libgcc_s_seh-1.dll was not found", R did not start and the window stayed blank.
+  # The conda-forge DLLs are in runtime\Library\bin, which only the CI runner had on PATH. The shell now starts the engine with the
+  # runtime's DLL folders first on PATH (as conda activation does), and CI runs the installed app and its R with a clean PATH.
+  rd <- normalizePath(file.path(args_dir, "..", "..")); rdl <- function(...) paste(readLines(file.path(rd, ...), warn = FALSE), collapse = "\n")
+  en <- rdl("prototype", "shell", "src", "engine.rs"); wf <- rdl(".github", "workflows", "prototype.yml"); ld <- rdl("prototype", "ci", "check_bundle_load.R")
+  dirs <- regmatches(en, regexpr("vec!\\[rt\\.clone\\(\\)[^;]*;", en))
+  order_ok <- length(dirs) == 1L && {
+    k <- vapply(c('rt.clone()', 'join("mingw-w64").join("bin")', 'join("usr").join("bin")', 'rt.join("Library").join("bin")', 'rt.join("Scripts")', 'rt.join("bin")', 'r_home.join("bin").join("x64")'),
+                function(x) regexpr(x, dirs, fixed = TRUE)[1], 1); all(k > 0) && !is.unsorted(k) }
+  i <- regexpr("powershell -NoProfile -Command '\n", wf, fixed = TRUE); j <- regexpr("exit $p.ExitCode'", wf, fixed = TRUE)
+  ps <- substr(wf, i + attr(i, "match.length"), j - 1L)
+  st <- regexpr("$env:PATH = $cleanPath", ps, fixed = TRUE); sp <- regexpr("$p = Start-Process -FilePath $exe.FullName", ps, fixed = TRUE)
+  expect("Round 119 I-341: on Windows the shell starts the engine with the runtime's DLL folders (runtime, Library\\mingw-w64\\bin, Library\\usr\\bin, Library\\bin, Scripts, bin, R's bin\\x64) before the user's PATH; CI runs the installed app and its R with the PATH of a clean PC and checks that the compiled packages load, on Windows and macOS; the shell's unit tests run in CI",
+    order_ok && grepl("fn runtime_dll_dirs(r_home: &Path) -> Vec<PathBuf>", en, fixed = TRUE) &&
+      grepl('if cfg!(windows) {\n        cmd.env("PATH", engine_path(r_home, std::env::var_os("PATH"), ";"));', en, fixed = TRUE) &&
+      grepl("fn engine_path_puts_the_runtime_first()", en, fixed = TRUE) &&
+      grepl("- name: Unit tests of the shell\n", wf, fixed = TRUE) && grepl("run: cargo test --locked\n", wf, fixed = TRUE) &&
+      st > 0 && sp > st && !grepl("Library", regmatches(ps, regexpr("\\$cleanPath = \"[^\"]*\"", ps)), fixed = TRUE) &&
+      grepl('"$rt\\Library\\bin"', ps, fixed = TRUE) && grepl('--no-echo "--file=$loadR"', ps, fixed = TRUE) && !grepl("'", ps, fixed = TRUE) &&
+      grepl("--file=prototype/ci/check_bundle_load.R\n", wf, fixed = TRUE) &&
+      grepl('"MendelianRandomization", "TwoSampleMR"', ld, fixed = TRUE) && grepl("quit(status = 1)", ld, fixed = TRUE))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

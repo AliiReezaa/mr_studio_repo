@@ -81,6 +81,12 @@ install_gate <- function(secret, login_token, port, lab = NULL, install = TRUE) 
       if (!nzchar(d) || !grepl("^[a-z-]+[.]woff2$", f) || !file.exists(file.path(d, f))) return(shiny::httpResponse(404L, "text/plain", "Not found"))
       return(shiny::httpResponse(200L, "font/woff2", readBin(file.path(d, f), "raw", file.size(file.path(d, f))), headers = list(`Cache-Control` = "private, max-age=86400")))
     }
+    # Round 119 (I-346): plotly.js of the R package plotly, for the interactive figures, as a file behind the same checks (it was sent as a
+    # 3.5 MB string over the websocket, and on Windows the figures stayed blank when it did not arrive)
+    if (identical(req$PATH_INFO %||% "", "/mrs-lib/plotly.min.js")) {
+      f <- getOption("mrstudio.plotly_js", ""); if (!nzchar(f) || !file.exists(f)) return(shiny::httpResponse(404L, "text/plain", "Not found"))
+      return(shiny::httpResponse(200L, "text/javascript; charset=utf-8", readBin(f, "raw", file.size(f)), headers = list(`Cache-Control` = "private, max-age=86400")))
+    }
     if (!is.null(lab) && startsWith(req$PATH_INFO %||% "", "/lab/")) {
       h <- getOption("mrstudio.lab_route"); if (!is.function(h)) return(shiny::httpResponse(404L, "text/plain", "Not found"))
       return(tryCatch(h(req), error = function(e) shiny::httpResponse(404L, "text/plain", "Not found")))

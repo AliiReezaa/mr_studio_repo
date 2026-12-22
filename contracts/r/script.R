@@ -208,7 +208,7 @@ local({
   tol <- 1e-8
   rd <- function(p) utils::read.csv(p, stringsAsFactors = FALSE)
   files <- list.files(file.path(here, "04_tables"), pattern = "_(estimates|diagnostics)\\.csv$")
-  worst <- 0; n <- 0L; bad <- character(); headline <- list()
+  worst <- 0; n <- 0L; bad <- character(); badcol <- character(); headline <- list()
   for (f in files) {
     pa <- file.path(here, "04_tables", f); pb <- file.path(run, "04_tables", f)
     if (!file.exists(pb)) { bad <- c(bad, paste0(f, " (not produced by this run)")); next }
@@ -223,7 +223,7 @@ local({
           dif <- abs(x[k] - y[k])
           d <- dif / pmax(abs(x[k]), abs(y[k]), 1e-300); d[dif <= 1e-14] <- 0
           worst <- max(worst, d); n <- n + sum(k)
-          if (any(d > tol)) bad <- c(bad, sprintf("%s, column %s (relative difference %.2e)", f, nm, max(d)))
+          if (any(d > tol)) { bad <- c(bad, sprintf("%s, column %s (relative difference %.2e)", f, nm, max(d))); badcol <- c(badcol, nm) }
         }
       } else if (!identical(as.character(x), as.character(y))) {
         bad <- c(bad, paste0(f, ", column ", nm, " (text differs)"))
@@ -255,6 +255,33 @@ local({
   } else {
     say("RESULT: DIFFERENCES FOUND. These do not match the results saved by MR Studio:")
     say(paste0("  - ", bad))
+    # Round 119 (I-354, Windows tester 21 Dec): the estimates matched but the SE, CI and P of the mode and radial methods did not, and the
+    # result gave no reason. The R and package versions of this R are now compared with the ones MR Studio used, and the cause is named.
+    vd <- character()
+    con <- list.files(file.path(here, "03_console"), pattern = "[.]txt$", full.names = TRUE)
+    rv <- unique(unlist(lapply(con, function(x) grep("^R version [0-9]", readLines(x, warn = FALSE), value = TRUE))))
+    if (length(rv) && !identical(sub("^(R version \\S+).*$", "\\1", rv[1]), sub("^(R version \\S+).*$", "\\1", R.version.string)))
+      vd <- c(vd, paste0("R: MR Studio used ", sub("^R version (\\S+).*$", "\\1", rv[1]), ", this R is ", sub("^R version (\\S+).*$", "\\1", R.version.string)))
+    for (p in names(pins)) {
+      iv <- as.character(utils::packageVersion(p)); sha <- utils::packageDescription(p)$RemoteSha
+      if (p %in% names(cran)) { if (!identical(iv, cran[[p]])) vd <- c(vd, paste0(p, ": MR Studio used version ", cran[[p]], ", this R has ", iv)) }
+      else if (is.null(sha) || !(startsWith(sha, pins[[p]]) || startsWith(pins[[p]], sha)))
+        vd <- c(vd, paste0(p, ": MR Studio used commit ", pins[[p]], ", this R has version ", iv, if (is.null(sha)) " (installed without a commit record, for example from CRAN)" else paste0(" (commit ", substr(sha, 1, 7), ")")))
+    }
+    est_ok <- !any(badcol %in% c("estimate", "b", "beta"))
+    say("")
+    if (est_ok) say("The estimates themselves match. Only standard errors, confidence intervals or P values differ.")
+    if (length(vd)) {
+      say("Why: this R is not set up like the R MR Studio used:")
+      say(paste0("  - ", vd))
+      say("Standard errors from resampling (bootstrap; for example the mode and median estimators) and some P value formulas")
+      say("depend on the R and package versions, so they can differ slightly while the estimates are the same. This does not")
+      say("mean that a result is wrong. To reproduce every number exactly, install the versions MR Studio used (R_PACKAGES.csv")
+      say("in the publication package lists them; for packages from GitHub: remotes::install_github(\"owner/repo@commit\")).")
+    } else {
+      say("The R and package versions match the ones MR Studio used, so these differences are not expected.")
+      say("Please send us this folder: ", run)
+    }
   }
   say("")
   say("This run is saved in: ", run)
@@ -406,6 +433,17 @@ replay_check <- function(pair_dir, method_ids, stored, rscript = default_rscript
   for (d in c("01_data", "02_scripts")) file.copy(file.path(pair_dir, d), tmp, recursive = TRUE)
   dir.create(file.path(tmp, "03_console")); dir.create(file.path(tmp, "04_tables"))   # outputs start empty
   run <- run_in_dir(tmp, run_pair_script(tmp, rscript, "replay_console.txt"))
+  # Round 119 (I-364, Windows package 21 Dec): a fresh R on Windows stopped in 06_cook.R with "Mingw-w64 runtime failure: 32 bit pseudo
+  # relocation ... out of range" while loading a compiled package; the same scripts had run in the analysis. Where Windows places the DLLs
+  # changes with every process, so this can happen in one process and not the next: the replay is started again (at most twice more) from
+  # empty outputs, and if it still stops so, the result says it is a loading failure on this computer, not a difference in the numbers.
+  dll_fail <- function(r) any(grepl("pseudo relocation|Mingw-w64 runtime failure", as.character(r$console)))
+  tries <- 1L
+  while (run$status != 0L && dll_fail(run) && tries < 3L) {
+    tries <- tries + 1L
+    for (d in c("03_console", "04_tables")) { unlink(file.path(tmp, d), recursive = TRUE); dir.create(file.path(tmp, d)) }
+    run <- run_in_dir(tmp, run_pair_script(tmp, rscript, "replay_console.txt"))
+  }
   # Round 70c: a method that failed in the run fails again in the replay; only the methods compared must have finished.
   # A compared method fails the replay if its script is listed as failed (even when it wrote its tables first) or wrote nothing.
   ff <- file.path(tmp, "03_console", "failed_scripts.txt")
@@ -414,7 +452,8 @@ replay_check <- function(pair_dir, method_ids, stored, rscript = default_rscript
   if (run$status != 0L && !(length(method_ids) && all(have) && file.exists(ff) && !any(method_ids %in% failed_ids))) return(list(status = "failed", checked_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
                                     r_version = paste(R.version$major, R.version$minor, sep = "."), os = os_family_id(),
                                     max_rel_diff = NA_real_, tolerance = 10^-(same_machine_digits - 1L),
-                                    n_values_compared = 0L, console_tail = utils::tail(run$console, 15)))
+                                    n_values_compared = 0L, console_tail = utils::tail(run$console, 15), tries = tries,
+                                    reason = if (dll_fail(run)) "A compiled R package could not be loaded by a new R process on this computer (Windows DLL error: pseudo relocation out of range), so the scripts stopped before the numbers could be compared. This is not a difference in the results. Use Check again; if it keeps failing, please send us the log." else NULL))
   worst <- 0; n <- 0L
   for (id in method_ids) {
     now <- read_method_results(tmp, id)
