@@ -4654,7 +4654,8 @@ local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE))
     !grepl("else suppressWarnings(requireNamespace(p, quietly = TRUE))", paste(deparse(run_diagnostics), collapse = "\n"), fixed = TRUE))
   k375 <- tryCatch({ cl <- tempfile("crashlib-"); pk <- file.path(tempfile("crashpkg-"), "mrsCrashTest"); dir.create(file.path(pk, "R"), recursive = TRUE); dir.create(cl)
     writeLines(c("Package: mrsCrashTest", "Version: 0.1", "Title: Crash test", "Description: Ends R on load.", "License: MIT", "Author: t", "Maintainer: t <t@example.org>"), file.path(pk, "DESCRIPTION"))
-    writeLines("export()", file.path(pk, "NAMESPACE")); writeLines(".onLoad <- function(lib, pkg) { cat('Mingw-w64 runtime failure: test\\n', file = stderr()); tools::pskill(Sys.getpid(), tools::SIGKILL) }", file.path(pk, "R", "zzz.R"))
+    writeLines("export()", file.path(pk, "NAMESPACE")); writeLines(".onLoad <- function(lib, pkg) { cat('Mingw-w64 runtime failure: test\\n', file = stderr()); quit(save = 'no', status = 3, runLast = FALSE) }", file.path(pk, "R", "zzz.R"))
+    # Round 119 (I-394): the load hook ends R with quit(status = 3); tools::SIGKILL is NA on Windows, so pskill did nothing there and the package loaded
     # Round 119 (I-393): installed with R's own installer (the same on every system), and checked, so a failed install is not taken for a failed check
     suppressWarnings(utils::install.packages(pk, lib = cl, repos = NULL, type = "source", INSTALL_opts = "--no-test-load", quiet = TRUE))
     if (!file.exists(file.path(cl, "mrsCrashTest", "DESCRIPTION"))) stop("the crash-test package did not install")
