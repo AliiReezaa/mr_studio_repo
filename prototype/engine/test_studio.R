@@ -4655,10 +4655,17 @@ local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE))
   k375 <- tryCatch({ cl <- tempfile("crashlib-"); pk <- file.path(tempfile("crashpkg-"), "mrsCrashTest"); dir.create(file.path(pk, "R"), recursive = TRUE); dir.create(cl)
     writeLines(c("Package: mrsCrashTest", "Version: 0.1", "Title: Crash test", "Description: Ends R on load.", "License: MIT", "Author: t", "Maintainer: t <t@example.org>"), file.path(pk, "DESCRIPTION"))
     writeLines("export()", file.path(pk, "NAMESPACE")); writeLines(".onLoad <- function(lib, pkg) { cat('Mingw-w64 runtime failure: test\\n', file = stderr()); tools::pskill(Sys.getpid(), tools::SIGKILL) }", file.path(pk, "R", "zzz.R"))
-    system2(file.path(R.home("bin"), "R"), c("CMD", "INSTALL", "--no-test-load", "-l", shQuote(cl), shQuote(pk)), stdout = FALSE, stderr = FALSE)
-    op <- .libPaths(); .libPaths(c(cl, op)); on.exit(.libPaths(op)); .diag_child_check(c("jsonlite", "mrsCrashTest", "digest"), font = TRUE) }, error = function(e) NULL)
-  ex("Round 119 I-375: a package whose loading ends R is named as the cause, the other packages and the font test are still checked, and this R keeps running",
-    !is.null(k375) && isTRUE(k375$pk$jsonlite$ok) && isTRUE(k375$pk$digest$ok) && identical(k375$pk$mrsCrashTest$ok, FALSE) && grepl("^loading it stopped R", k375$pk$mrsCrashTest$crash) && is.logical(k375$font$ok))
+    # Round 119 (I-393): installed with R's own installer (the same on every system), and checked, so a failed install is not taken for a failed check
+    suppressWarnings(utils::install.packages(pk, lib = cl, repos = NULL, type = "source", INSTALL_opts = "--no-test-load", quiet = TRUE))
+    if (!file.exists(file.path(cl, "mrsCrashTest", "DESCRIPTION"))) stop("the crash-test package did not install")
+    op <- .libPaths(); .libPaths(c(cl, op)); on.exit(.libPaths(op)); .diag_child_check(c("jsonlite", "mrsCrashTest", "digest"), font = TRUE) }, error = function(e) list(err = conditionMessage(e)))
+  ok375 <- is.null(k375$err) && isTRUE(k375$pk$jsonlite$ok) && isTRUE(k375$pk$digest$ok) && identical(k375$pk$mrsCrashTest$ok, FALSE) && grepl("^loading it stopped R", k375$pk$mrsCrashTest$crash %||% "") && is.logical(k375$font$ok)
+  if (!ok375) cat("I-375 check saw:", gsub("[\r\n]+", " ", paste(utils::capture.output(str(k375)), collapse = " ")), "\n")
+  ex("Round 119 I-375: a package whose loading ends R is named as the cause, the other packages and the font test are still checked, and this R keeps running", ok375)
+  dcc <- paste(deparse(.diag_child_check), collapse = "\n")
+  ex("Round 119 I-393 (Windows CI, build of 015966e): the diagnostics child writes each step to a file of its own, so a crash is found from that file alone, not from the console streams or the exit status",
+    grepl("mk <- function(...) cat(..., ", dcc, fixed = TRUE) && grepl("stdout = outf, stderr = errf", dcc, fixed = TRUE) && !grepl("stdout = outf, stderr = outf", dcc, fixed = TRUE) &&
+    !grepl("identical(as.integer(st), 0L) &&", dcc, fixed = TRUE) && grepl("readLines(mf, warn = FALSE)", dcc, fixed = TRUE))
   ex("Round 119 I-376: the data-source links above the exposure and outcome lists stay on one line",
     grepl('<div class="mrs-srcl" style="display:flex;flex-wrap:nowrap;gap:10px;padding:0 4px;margin-top:-4px;white-space:nowrap">', js, fixed = TRUE) &&
     grepl("cursor:pointer;white-space:nowrap;flex:0 0 auto\">' + lab + '</button>'", js, fixed = TRUE) && grepl("<section style=\"flex:1 1 330px;min-width:0;", js, fixed = TRUE))

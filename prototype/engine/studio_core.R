@@ -1580,25 +1580,30 @@ folder_size_bytes <- function(path) {
 .diag_child_check <- function(pkgs, font = FALSE, timeout = 300) {
   res <- list(pk = list(), font = NULL); left <- pkgs; tries <- 0L
   repeat { tries <- tries + 1L
-    scr <- tempfile("mrs-diag-", fileext = ".R"); outf <- tempfile("mrs-diag-", fileext = ".txt"); on.exit(unlink(c(scr, outf)), add = TRUE)
+    # Round 119 (I-393): the child writes its TRY/PKG/FONT lines to a file of their own, opened and closed at each line, so a crash cannot lose them
+    # and the Windows console streams play no part; its output and errors go to two other files (only for the reason shown)
+    scr <- tempfile("mrs-diag-", fileext = ".R"); outf <- tempfile("mrs-diag-", fileext = ".txt"); errf <- tempfile("mrs-diag-", fileext = ".txt"); mf <- tempfile("mrs-diag-", fileext = ".txt")
+    on.exit(unlink(c(scr, outf, errf, mf)), add = TRUE)
     txt <- c(sprintf(".libPaths(c(%s))", paste(sprintf("\"%s\"", gsub("\\\\", "/", .libPaths())), collapse = ", ")),
+      sprintf("mk <- function(...) cat(..., \"\\n\", file = \"%s\", append = TRUE)", gsub("\\\\", "/", mf)),
       sprintf("pk <- c(%s)", paste(sprintf("\"%s\"", left), collapse = ", ")),
-      "for (p in pk) { cat(\"TRY\", p, \"\\n\"); flush(stdout()); ok <- tryCatch(suppressWarnings(suppressMessages(requireNamespace(p, quietly = TRUE))), error = function(e) FALSE)",
-      "  cat(\"PKG\", p, if (isTRUE(ok)) \"1\" else \"0\", \"\\n\"); flush(stdout()) }",
+      "for (p in pk) { mk(\"TRY\", p); ok <- tryCatch(suppressWarnings(suppressMessages(requireNamespace(p, quietly = TRUE))), error = function(e) FALSE)",
+      "  mk(\"PKG\", p, if (isTRUE(ok)) \"1\" else \"0\") }",
       if (isTRUE(font) && !length(res$font)) c(paste0("diag_font_check <- ", paste(deparse(diag_font_check), collapse = "\n")),
-        "cat(\"TRY font\\n\"); flush(stdout()); fr <- tryCatch(diag_font_check(), error = function(e) list(ok = FALSE, detail = conditionMessage(e)))",
-        "cat(\"FONT\", if (isTRUE(fr$ok)) \"1\" else \"0\", gsub(\"[\\r\\n]+\", \" \", fr$detail), \"\\n\"); flush(stdout())"))
+        "mk(\"TRY font\"); fr <- tryCatch(diag_font_check(), error = function(e) list(ok = FALSE, detail = conditionMessage(e)))",
+        "mk(\"FONT\", if (isTRUE(fr$ok)) \"1\" else \"0\", gsub(\"[\\r\\n]+\", \" \", fr$detail))"))
     writeLines(txt, scr)
     old <- Sys.getenv("RHOME", unset = NA); Sys.setenv(RHOME = R.home()); on.exit(if (is.na(old)) Sys.unsetenv("RHOME") else Sys.setenv(RHOME = old), add = TRUE)
-    st <- suppressWarnings(system2(default_rscript(), c("--vanilla", shQuote(scr)), stdout = outf, stderr = outf, timeout = timeout))
-    out <- if (file.exists(outf)) readLines(outf, warn = FALSE) else character()
+    st <- suppressWarnings(system2(default_rscript(), c("--vanilla", shQuote(scr)), stdout = outf, stderr = errf, timeout = timeout))
+    out <- if (file.exists(mf)) readLines(mf, warn = FALSE) else character()
+    oth <- unlist(lapply(c(errf, outf), function(x) if (file.exists(x)) readLines(x, warn = FALSE) else character()))
     for (l in grep("^PKG ", out, value = TRUE)) { w <- strsplit(l, " ", fixed = TRUE)[[1]]; res$pk[[w[2]]] <- list(ok = identical(w[3], "1")) }
     fl <- grep("^FONT ", out, value = TRUE); if (length(fl)) res$font <- list(ok = startsWith(fl[1], "FONT 1"), detail = trimws(sub("^FONT [01] ", "", fl[1])))
     done <- names(res$pk); tr <- sub("^TRY ", "", trimws(grep("^TRY ", out, value = TRUE)))
     last <- if (length(tr)) tr[length(tr)] else NA_character_
-    stopped <- !identical(as.integer(st), 0L) && !is.na(last) && !(last %in% done) && !(identical(last, "font") && length(res$font))
+    stopped <- !is.na(last) && !(last %in% done) && !(identical(last, "font") && length(res$font))
     if (!stopped) break
-    why <- paste(utils::tail(grep("^(TRY|PKG|FONT) ", out, value = TRUE, invert = TRUE), 3), collapse = " ")
+    why <- paste(utils::tail(trimws(oth[nzchar(trimws(oth))]), 3), collapse = " ")
     msg <- sprintf("loading it stopped R%s", if (nzchar(why)) paste0(" (", why, ")") else if (identical(as.integer(st), 124L)) " (no answer for 5 minutes)" else sprintf(" (exit status %s)", st))
     if (identical(last, "font")) { res$font <- list(ok = FALSE, detail = paste("drawing the test PDF", sub("^loading it ", "", msg))); break }
     res$pk[[last]] <- list(ok = FALSE, crash = msg); left <- setdiff(left, names(res$pk))
