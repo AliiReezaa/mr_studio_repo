@@ -22,6 +22,90 @@ write_analysis_csv <- function(data, path) {
   invisible(path)
 }
 
+# ---- Round 119 (I-397): one analysis-data workbook per pair, one sheet per method ------------------------------
+# The scripts read their own sheet with readxl. Numbers are stored with 17 significant digits and read back exactly;
+# read_analysis_sheet() then gives the same table utils::read.csv gave from the former CSV copy (same values and types),
+# so the results do not change. The zip entries carry a fixed date, so the same data always gives the same bytes.
+ANALYSIS_WORKBOOK <- "analysis_data.xlsx"
+ANALYSIS_READER_LINES <- c(
+  "# Reads this method's sheet exactly as utils::read.csv read the former CSV copy (numbers are stored with 17 significant digits)",
+  "read_analysis_sheet <- function(file, sheet) {",
+  "  d <- as.data.frame(readxl::read_excel(file, sheet = sheet, guess_max = 1048576, na = character(), trim_ws = FALSE))",
+  "  for (j in seq_along(d)) {",
+  "    v <- d[[j]]",
+  "    v <- if (is.double(v)) ifelse(is.na(v), NA_character_, sprintf(\"%.17g\", v)) else as.character(v)",
+  "    d[[j]] <- utils::type.convert(v, as.is = TRUE, na.strings = \"NA\")",
+  "  }",
+  "  names(d) <- make.names(names(d), unique = TRUE)",
+  "  d",
+  "}")
+eval(parse(text = ANALYSIS_READER_LINES))
+.wb_xe <- function(s) { s <- gsub("&", "&amp;", s, fixed = TRUE); s <- gsub("<", "&lt;", s, fixed = TRUE); gsub(">", "&gt;", s, fixed = TRUE) }
+.wb_col <- function(i) { s <- ""; while (i > 0) { r <- (i - 1L) %% 26L; s <- paste0(intToUtf8(65L + r), s); i <- (i - 1L) %/% 26L }; s }
+.wb_raw <- function(x) charToRaw(enc2utf8(paste(x, collapse = "")))
+.wb_u16 <- function(x) writeBin(as.integer(x), raw(), size = 2L, endian = "little")
+.wb_u32 <- function(x) writeBin(as.integer(x), raw(), size = 4L, endian = "little")
+.wb_crc <- function(x) { v <- as.numeric(paste0("0x", digest::digest(x, algo = "crc32", serialize = FALSE))); as.integer(if (v >= 2^31) v - 2^32 else v) }
+.wb_zip <- function(path, entries) {
+  con <- file(path, "wb"); on.exit(close(con)); off <- 0L; cen <- list(); tm <- 0L; dt <- 33L   # 1 January 1980, 00:00
+  for (nm in names(entries)) {
+    data <- entries[[nm]]; nmr <- charToRaw(enc2utf8(nm)); crc <- .wb_crc(data); n <- length(data)
+    hdr <- c(as.raw(c(0x50, 0x4b, 0x03, 0x04)), .wb_u16(20L), .wb_u16(2048L), .wb_u16(0L), .wb_u16(tm), .wb_u16(dt), .wb_u32(crc), .wb_u32(n), .wb_u32(n), .wb_u16(length(nmr)), .wb_u16(0L), nmr)
+    writeBin(hdr, con); writeBin(data, con)
+    cen[[length(cen) + 1L]] <- c(as.raw(c(0x50, 0x4b, 0x01, 0x02)), .wb_u16(20L), .wb_u16(20L), .wb_u16(2048L), .wb_u16(0L), .wb_u16(tm), .wb_u16(dt), .wb_u32(crc), .wb_u32(n), .wb_u32(n),
+                                 .wb_u16(length(nmr)), .wb_u16(0L), .wb_u16(0L), .wb_u16(0L), .wb_u16(0L), .wb_u32(0L), .wb_u32(off), nmr)
+    off <- off + length(hdr) + n
+  }
+  cd <- do.call(c, cen); writeBin(cd, con)
+  writeBin(c(as.raw(c(0x50, 0x4b, 0x05, 0x06)), .wb_u16(0L), .wb_u16(0L), .wb_u16(length(cen)), .wb_u16(length(cen)), .wb_u32(length(cd)), .wb_u32(off), .wb_u16(0L)), con)
+  invisible(path)
+}
+#' One column as worksheet cells: finite doubles with 17 significant digits, integers, TRUE/FALSE, text; NA is an empty cell.
+#' NaN is NA, as in the CSV copy. A double column holding Inf is stored as text ("Inf", the text the CSV copy held), so readxl
+#' keeps the column whole. readxl reads an empty text value as NA (these tables have none: variant, alleles and action are set or NA).
+.wb_cells <- function(v, j) {
+  col <- .wb_col(j); r <- seq_along(v) + 1L; ref <- paste0(col, r); out <- sprintf("<c r=\"%s\"/>", ref)
+  if (is.factor(v)) v <- as.character(v)
+  if (is.double(v) && any(is.infinite(v))) v <- ifelse(is.na(v), NA_character_, sprintf("%.17g", v))
+  ok <- !is.na(v)
+  if (is.double(v)) out[ok] <- sprintf("<c r=\"%s\"><v>%s</v></c>", ref[ok], sprintf("%.17g", v[ok]))
+  else if (is.integer(v)) out[ok] <- sprintf("<c r=\"%s\"><v>%d</v></c>", ref[ok], v[ok])
+  else if (is.logical(v)) out[ok] <- sprintf("<c r=\"%s\" t=\"b\"><v>%d</v></c>", ref[ok], as.integer(v[ok]))
+  else out[ok] <- sprintf("<c r=\"%s\" t=\"inlineStr\"><is><t xml:space=\"preserve\">%s</t></is></c>", ref[ok], .wb_xe(as.character(v[ok])))
+  out
+}
+#' sheets: named list of data frames (the name is the sheet name, at most 31 characters).
+write_analysis_workbook <- function(sheets, path) {
+  nm <- names(sheets); if (any(nchar(nm) > 31L) || anyDuplicated(nm)) stop("Sheet names must be unique and at most 31 characters.")
+  sheet_xml <- function(d) {
+    if (nrow(d) > 1048575L) stop("The analysis data has more rows than an Excel sheet holds.")
+    head <- paste0("<row r=\"1\">", paste(sprintf("<c r=\"%s1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">%s</t></is></c>", vapply(seq_along(d), .wb_col, ""), .wb_xe(names(d))), collapse = ""), "</row>")
+    body <- if (nrow(d) && ncol(d)) { cl <- lapply(seq_along(d), function(j) .wb_cells(d[[j]], j)); paste0("<row r=\"", seq_len(nrow(d)) + 1L, "\">", do.call(paste0, cl), "</row>") } else character()
+    c("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><sheetData>",
+      head, body, "</sheetData></worksheet>")
+  }
+  n <- length(sheets); i <- seq_len(n)
+  ct <- c("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>",
+          sprintf("<Override PartName=\"/xl/worksheets/sheet%d.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>", i), "</Types>")
+  rr <- "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
+  wb <- c("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>",
+          sprintf("<sheet name=\"%s\" sheetId=\"%d\" r:id=\"rId%d\"/>", .wb_xe(nm), i, i), "</sheets></workbook>")
+  wr <- c("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+          sprintf("<Relationship Id=\"rId%d\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet%d.xml\"/>", i, i), "</Relationships>")
+  ent <- c(list(`[Content_Types].xml` = .wb_raw(ct), `_rels/.rels` = .wb_raw(rr), `xl/workbook.xml` = .wb_raw(wb), `xl/_rels/workbook.xml.rels` = .wb_raw(wr)),
+           stats::setNames(lapply(sheets, function(d) .wb_raw(sheet_xml(d))), sprintf("xl/worksheets/sheet%d.xml", i)))
+  .wb_zip(path, ent)
+}
+#' The analysis data of a pair folder: the method's sheet of the workbook (the first sheet when method is NULL); for a pair
+#' saved before Round 119, its analysis_data_<method>.csv (the first such file when method is NULL). NULL when there is none.
+read_analysis_data <- function(pair_dir, method = NULL) {
+  wb <- file.path(pair_dir, "01_data", ANALYSIS_WORKBOOK)
+  if (file.exists(wb)) { sh <- readxl::excel_sheets(wb); s <- if (is.null(method)) sh[1] else if (method %in% sh) method else NA_character_
+    return(if (is.na(s)) NULL else read_analysis_sheet(wb, s)) }
+  f <- if (is.null(method)) Sys.glob(file.path(pair_dir, "01_data", "analysis_data_*.csv"))[1] else file.path(pair_dir, "01_data", paste0("analysis_data_", method, ".csv"))
+  if (is.na(f) || !file.exists(f)) NULL else utils::read.csv(f, stringsAsFactors = FALSE)
+}
+
 # ---- pieces shared by every generated method script ----------------------------
 .script_lines_head <- function(adapter, spec) c(
   "# ==============================================================================",
@@ -37,12 +121,19 @@ write_analysis_csv <- function(data, path) {
 
 .script_lines_guard <- function(spec) c(
   "# ---- 1. Working directory check ----------------------------------------------",
-  sprintf("DATA_FILE <- file.path(\"01_data\", %s)", .q(spec$data_file)),
-  "if (!file.exists(DATA_FILE))",
-  "  stop(\"Wrong working directory. Set it to the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.\")",
+  .script_lines_datafile(spec),
   "if (!requireNamespace(\"TwoSampleMR\", quietly = TRUE))",
   "  stop(\"Package TwoSampleMR is not installed. See README_RERUN.md (section R packages).\")",
+  ANALYSIS_READER_LINES,
   "")
+# Round 119 (I-397): the data file is the pair's workbook and the method's sheet; readxl reads it
+.script_lines_datafile <- function(spec) c(
+  sprintf("DATA_FILE <- file.path(\"01_data\", %s)", .q(spec$data_file)),
+  sprintf("DATA_SHEET <- %s   # this method's sheet of the workbook", .q(spec$data_sheet)),
+  "if (!file.exists(DATA_FILE))",
+  "  stop(\"Wrong working directory. Set it to the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.\")",
+  "if (!requireNamespace(\"readxl\", quietly = TRUE))",
+  "  stop(\"Package readxl is not installed. See README_RERUN.md (section R packages).\")")
 
 .script_lines_repro <- function(seed) c(
   "# ---- 3. Reproducibility ------------------------------------------------------",
@@ -52,7 +143,7 @@ write_analysis_csv <- function(data, path) {
 
 .script_lines_data <- c(
   "# ---- 4. Data (the exact table the calculation uses) ----------------------------",
-  "dat <- utils::read.csv(DATA_FILE, stringsAsFactors = FALSE)",
+  "dat <- read_analysis_sheet(DATA_FILE, DATA_SHEET)",
   "use <- dat$mr_keep & is.finite(dat$beta_x) & is.finite(dat$beta_y) &",
   "       is.finite(dat$se_x) & is.finite(dat$se_y) & dat$se_y > 0",
   "dat <- dat[use, , drop = FALSE]   # variants kept after harmonisation",
@@ -253,7 +344,9 @@ local({
     say("RESULT: ALL ", n, " NUMBERS MATCH THE RESULTS SAVED BY MR STUDIO.")
     say("Largest relative difference: ", format(worst, digits = 3), "  (0 means bit for bit identical; the allowed limit is ", format(tol), ")")
   } else {
-    say("RESULT: DIFFERENCES FOUND. These do not match the results saved by MR Studio:")
+    # I-401: when every estimate matches, the headline says so first, so a small P or SE difference does not read as a wrong result
+    if (!any(badcol %in% c("estimate", "b", "beta"))) say("RESULT: THE ESTIMATES MATCH. MINOR DIFFERENCES FOUND in other numbers, which do not match the results saved by MR Studio:")
+    else say("RESULT: DIFFERENCES FOUND. These do not match the results saved by MR Studio:")
     say(paste0("  - ", bad))
     # Round 119 (I-354, Windows tester 21 Dec): the estimates matched but the SE, CI and P of the mode and radial methods did not, and the
     # result gave no reason. The R and package versions of this R are now compared with the ones MR Studio used, and the cause is named.
@@ -309,6 +402,7 @@ RERUN_README_TEXT <- paste(c(
   "",
   "R packages",
   "----------",
+  "The scripts read their data from 01_data/analysis_data.xlsx (one sheet per method) with the readxl package, so install readxl too.",
   "R_PACKAGES.csv in the publication package and in reproducibility_capsule.zip lists every package the analysis used,",
   "with its version and, for packages installed from GitHub, the commit. Install those versions (for example with",
   "remotes::install_version() or remotes::install_github(\"owner/repo@commit\")) before running the scripts.",
@@ -330,15 +424,15 @@ PAIR_DIRS <- c("01_data", "02_scripts", "03_console", "04_tables")
 materialise_pair <- function(pair_dir, methods, seed) {
   # methods: list of list(adapter, input, params)
   for (d in PAIR_DIRS) dir.create(file.path(pair_dir, d), recursive = TRUE, showWarnings = FALSE)
-  files <- character(); info <- list()
+  files <- character(); info <- list(); sheets <- list()
   for (i in seq_along(methods)) {
     m <- methods[[i]]; a <- m$adapter
     spec <- list(exposure_id = m$input$exposure_id, outcome_id = m$input$outcome_id,
                  outcome_scale = m$input$outcome_scale, exposure_scale = m$input$exposure_scale %||% "beta",
-                 data_file = sprintf("analysis_data_%s.csv", a$id),
+                 data_file = ANALYSIS_WORKBOOK, data_sheet = a$id,
                  estimates_file = sprintf("%s_estimates.csv", a$id),
                  diagnostics_file = sprintf("%s_diagnostics.csv", a$id))
-    write_analysis_csv(m$input$data, file.path(pair_dir, "01_data", spec$data_file))
+    sheets[[a$id]] <- m$input$data
     if (!is.null(m$input$ld)) { spec$ld_file <- sprintf("ld_matrix_%s.csv", a$id); utils::write.csv(m$input$ld, file.path(pair_dir, "01_data", spec$ld_file)) }   # Round 109: GSMR's LD matrix
     params <- resolve_params(a, m$params)
     b <- a$emit_script(spec, params, seed)
@@ -346,6 +440,7 @@ materialise_pair <- function(pair_dir, methods, seed) {
     writeBin(charToRaw(enc2utf8(b$method_script)), file.path(pair_dir, "02_scripts", fname))
     files <- c(files, fname); info[[a$id]] <- c(spec, list(script_file = fname, bundle = b))
   }
+  write_analysis_workbook(sheets, file.path(pair_dir, "01_data", ANALYSIS_WORKBOOK))   # Round 119 (I-397): one workbook, one sheet per method
   writeBin(charToRaw(emit_master_script(files)), file.path(pair_dir, "02_scripts", "00_run_all.R"))
   ensure_verify_files(pair_dir)
   invisible(info)

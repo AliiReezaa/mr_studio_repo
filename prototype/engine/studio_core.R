@@ -314,7 +314,8 @@ demo_catalogue <- function() {
     if (identical(st, "opengwas") && identical(r$source$params$where, "local")) return(list(txt = sprintf("Instruments, clumped on this computer when downloaded (1000 Genomes %s)", r$source$params$pop %||% "EUR"), lvl = "ok"))
     return(list(txt = if (identical(st, "opengwas")) "Instruments, clumped on OpenGWAS" else "Independent instruments, as imported", lvl = "ok"))
   }
-  if (!is.null(fe)) return(list(txt = sprintf("Looked up for %s; looked up again for other OpenGWAS exposures", fe), lvl = "note"))
+  # I-407: said plainly (it read "Looked up for fxg; looked up again for other OpenGWAS exposures")
+  if (!is.null(fe)) return(list(txt = sprintf("Downloaded at the instruments of %s; looked up again at the instruments of any other OpenGWAS exposure it is paired with", fe), lvl = "note"))
   if (identical(st, "opengwas_vcf") || identical(f$scope, "genomewide")) return(list(txt = "Complete GWAS: any exposure; genome-wide methods", lvl = "ok"))
   list(txt = "Selected variants only: an exposure's instruments must be among them", lvl = "note")
 }
@@ -600,6 +601,17 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
        input = list(kind = "pair_iv", data = d, exposure_id = exp_id, outcome_id = out_id, outcome_scale = sc, exposure_scale = scx))
 }
 
+#' Round 119 (I-396): save the harmonised data of a pair (every variant, kept or dropped, with its harmonisation action) in its
+#' 01_data folder and the manifest, numbers with 17 significant digits.
+save_harmonised_data <- function(study_dir, pair_folder, input) {
+  if (is.null(input$data) || !nrow(input$data)) return(invisible(NULL))
+  rel <- file.path("03_pairs", pair_folder, "01_data", "harmonised_data.csv")
+  dir.create(dirname(file.path(study_dir, rel)), recursive = TRUE, showWarnings = FALSE)
+  write_analysis_csv(input$data, file.path(study_dir, rel))
+  manifest_register(study_dir, rel, role = "harmonised_data")
+  invisible(rel)
+}
+
 #' Save the clumping record of a pair (every candidate, kept or not, with its index variant) in its 01_data folder and the manifest.
 save_instrument_selection <- function(study_dir, pair_folder, sel) {
   if (is.null(sel)) return(invisible(NULL))
@@ -763,6 +775,8 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
                                            params = params[intersect(names(params), names(ad[[m]]$params))]))
   if (is.null(idx)) idx <- studio_pair_index(h$dir, exposure_label, outcome_label)
   keep <- grep(sprintf("^P%02d_", as.integer(idx)), studio_pair_folders(h$dir), value = TRUE)   # Round 119 (I-121): a pair saved before keeps its folder
+  # Round 119 (I-396): the harmonised data is saved in the pair's 01_data as soon as harmonisation is done, before any method runs
+  tryCatch(save_harmonised_data(h$dir, if (length(keep)) basename(keep[1]) else pair_folder_name(idx, exposure_label, outcome_label), input), error = function(e) NULL)
   r <- run_script_task(h$con, h$dir, idx, exposure_label, outcome_label, spec, folder = if (length(keep)) keep[1] else NULL)
   r$pair_folder <- basename(r$pair_dir); r$left_out <- rm_$left_out
   if (!isTRUE(r$reused)) tryCatch(.pair_timing_save(r$pair_dir, h$dir), error = function(e) NULL)   # Round 113: the method times, recorded once after the run
@@ -1493,8 +1507,7 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   msg <- if (length(own)) trimws(sub(paste0("^.*FAILED [0-9]+_", m, "\\.R: "), "", own[1])) else ""
   fm <- file.path(pd, "03_console", "failed_messages.txt")   # Round 113: written by the run script at once, so the live log can give the reason
   if (!nzchar(msg) && file.exists(fm)) { l <- grep(paste0("^[0-9]+_", m, "\\.R\t"), readLines(fm, warn = FALSE), value = TRUE); if (length(l)) msg <- trimws(sub("^[^\t]*\t", "", l[1])) }
-  df <- file.path(pd, "01_data", paste0("analysis_data_", m, ".csv")); n <- NA_integer_
-  if (file.exists(df)) n <- tryCatch({ d <- utils::read.csv(df, stringsAsFactors = FALSE); if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)
+  n <- tryCatch({ d <- read_analysis_data(pd, m); if (is.null(d)) NA_integer_ else if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)   # Round 119 (I-397): the workbook sheet, or the CSV of an older pair
   c(list(msg = msg), method_failure_text(m, msg, n))
 }
 #' Round 112: the methods of a pair whose script stopped with an error, with the error message. Read from the pair folder, so they are
@@ -1520,8 +1533,7 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   ids <- sub("^[0-9]+_(.*)\\.R$", "\\1", sc); t0 <- as.numeric(file.info(file.path(pd, "02_scripts", "00_run_all.R"))$mtime)
   ft <- as.numeric(file.info(file.path(pd, "04_tables", paste0(ids, "_estimates.csv")))$mtime); secs <- ft - c(t0, ft[-length(ft)])
   secs[!is.finite(secs) | secs < 0 | secs > 86400] <- NA_real_
-  df <- Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv"))[1]; k <- NA_integer_
-  if (!is.na(df)) k <- tryCatch({ d <- utils::read.csv(df, stringsAsFactors = FALSE); if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)
+  k <- tryCatch({ d <- read_analysis_data(pd); if (is.null(d)) NA_integer_ else if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)   # Round 119 (I-397)
   dir.create(file.path(pd, "03_console"), showWarnings = FALSE)
   utils::write.csv(data.frame(method = ids, secs = round(secs, 2), k = k), file.path(pd, "03_console", "method_times.csv"), row.names = FALSE)
   if (!is.null(study)) manifest_register(study, file.path("03_pairs", basename(pd), "03_console", "method_times.csv"), role = "method_times")
@@ -1543,7 +1555,7 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
     if (!is.null(g)) dg[[m]] <- lapply(seq_len(nrow(g)), function(i) c(list(method = m), as.list(g[i, , drop = FALSE])))
   }
   est <- p_resolution_mark(est, dg)
-  v <- rd(Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv"))[1])
+  v <- tryCatch(read_analysis_data(pd), error = function(e) NULL)   # Round 119 (I-397): the workbook, or the CSV of an older pair
   g_ <- function(k, i) if (k %in% names(v)) { z <- v[[k]][i]; if (length(z) && !is.na(z)) z else NULL } else NULL   # Round 119 (I-127, I-128): alleles, frequencies and P values for the variant tables
   vars <- if (!is.null(v)) lapply(seq_len(nrow(v)), function(i) list(id = v$variant_id[i], bx = v$beta_x[i], by = v$beta_y[i], sx = v$se_x[i], sy = v$se_y[i], keep = isTRUE(as.logical(v$mr_keep[i])),
     ea = g_("ea", i), oa = g_("oa", i), eafx = g_("eaf_x", i), eafy = g_("eaf_y", i), px = g_("p_x", i), py = g_("p_y", i), nx = g_("n_x", i), ny = g_("n_y", i))) else list()
@@ -2139,8 +2151,7 @@ pair_earlier_methods <- function(study, pair_folder, now = NULL) {
 #' data that fail it (odds ratios stored as beta, P or frequencies out of range) are never shown as valid, even when the dataset has
 #' left the Data library. NULL when the data pass; else the problems, side by side.
 pair_data_check <- function(pd, est = NULL) {
-  f <- Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv")); if (!length(f)) return(NULL)
-  d <- utils::read.csv(f[1], stringsAsFactors = FALSE); if (!all(c("beta_y", "se_y") %in% names(d))) return(NULL)
+  d <- tryCatch(read_analysis_data(pd), error = function(e) NULL); if (is.null(d) || !all(c("beta_y", "se_y") %in% names(d))) return(NULL)   # Round 119 (I-397)
   sc <- unique(unlist(lapply(est %||% list(), function(m) vapply(m, function(e) as.character(e$scale %||% ""), ""))))
   side <- function(b, s, p, f, bin) { x <- data.frame(beta = b, se = s); if (!is.null(p)) x$p <- p; if (!is.null(f)) x$eaf <- f; values_check(x, bin)$block }
   g <- function(k) if (k %in% names(d)) d[[k]] else NULL
@@ -2170,14 +2181,30 @@ lookup_read <- function(study_dir, source) { f <- lookup_file(study_dir, source)
   m }
 #' Round 119 (I-320): run f over ids in batches; a batch that fails (a timeout on a slow connection) is split into smaller batches
 #' (200, then 50, 10 and one by one) and tried again. Returns the answers of the batches that worked and the ids that still failed alone.
-ens_batched <- function(ids, f, sizes = c(200L, 50L, 10L, 1L), say = NULL) {
-  parts <- list(); failed <- character(); errs <- character()
+# I-398: stop_after failures in a row (the source is down or refuses) mark every id not yet asked as failed, instead of asking
+# again batch by batch for minutes.
+ens_batched <- function(ids, f, sizes = c(200L, 50L, 10L, 1L), say = NULL, stop_after = Inf) {
+  parts <- list(); failed <- character(); errs <- character(); run_err <- 0L
   run <- function(x, lvl) { ch <- split(x, ceiling(seq_along(x) / sizes[lvl]))
-    for (j in seq_along(ch)) { if (!is.null(say) && lvl == 1L) say(j, length(ch)); r <- tryCatch(f(ch[[j]]), error = function(e) e)
-      if (inherits(r, "error")) { errs <<- c(errs, conditionMessage(r)); if (lvl < length(sizes)) run(ch[[j]], lvl + 1L) else failed <<- c(failed, ch[[j]]) }
-      else parts[[length(parts) + 1L]] <<- r } }
+    for (j in seq_along(ch)) { if (run_err >= stop_after) { failed <<- c(failed, ch[[j]]); next }
+      if (!is.null(say) && lvl == 1L) say(j, length(ch)); r <- tryCatch(f(ch[[j]]), error = function(e) e)
+      if (inherits(r, "error")) { errs <<- c(errs, conditionMessage(r)); run_err <<- run_err + 1L; if (lvl < length(sizes) && run_err < stop_after) run(ch[[j]], lvl + 1L) else failed <<- c(failed, ch[[j]]) }
+      else { run_err <<- 0L; parts[[length(parts) + 1L]] <<- r } } }
   if (length(ids)) run(as.character(ids), 1L)
   list(parts = parts, failed = failed, err = if (length(errs)) errs[1] else NULL) }
+# I-403 (the Windows tester is in Iran on a weak, unstable connection): how long a request waits for a connection. httr gives up after
+# 10 s by default, which failed the GWAS Catalog there; every web request of the app (OpenGWAS too, see .ogw_ca_apply) waits 60 s.
+NET_CONNECT_S <- 60
+# I-398, I-405: a network error in plain words. curl's connection timeout, a total timeout and the long OpenGWAS timeout text (with its list
+# of "Potential reasons", which names the allowance even when the connection is the cause) are said in one sentence each; others are kept.
+.net_err_text <- function(m) { m <- gsub("\\s+", " ", trimws(paste(m %||% "", collapse = " ")))
+  if (grepl("exceeded [0-9]+ seconds and timed out", m)) return("OpenGWAS did not answer in time. The connection may be slow or unstable, the server busy, or the hourly allowance of the token used up (see https://api.opengwas.io/api/#allowance).")
+  h <- regmatches(m, regexpr("\\[[^]]+\\]", m)); ms <- regmatches(m, regexpr("after [0-9]+ milliseconds", m))
+  if (grepl("Timeout was reached|timed out", m, ignore.case = TRUE)) return(sprintf("No answer from %s%s. The internet connection may be slow or unstable, or a proxy or firewall may block it.", if (length(h)) gsub("^\\[|\\]$", "", h) else "the server", if (length(ms)) sprintf(" within %.0f seconds", as.numeric(gsub("[^0-9]", "", ms)) / 1000) else ""))
+  if (grepl("Could not resolve host", m, ignore.case = TRUE)) return(sprintf("%s could not be found. Check the internet connection.", trimws(sub("^.*Could not resolve host:? *", "", m))))
+  m }
+# I-405: f() tried again once after a pause when it fails (an unstable connection drops single requests)
+.net_retry <- function(f, pause = 3) { r <- tryCatch(f(), error = function(e) e); if (!inherits(r, "error")) return(r); Sys.sleep(pause); f() }
 lookup_map <- function(study_dir, source, keys, fetch, version = "", offline = FALSE, refresh = FALSE) {   # refresh: query again ("Query again" button)
   keys <- unique(as.character(keys)); m <- lookup_read(study_dir, source); have <- names(m$items %||% list()); miss <- if (refresh && !offline) keys else setdiff(keys, have); err <- NULL
   if (length(miss) && !offline) { got <- tryCatch(fetch(miss), error = function(e) { err <<- conditionMessage(e); NULL })
@@ -2266,15 +2293,16 @@ pop_match_text <- function(pm, ex = "the exposure", out = "the outcome") {
 # they are not reused (the check runs again by itself when the traits are known)
 PRIOR_SRC <- list(mreve = "epigraphdb_mr_eve", pubmed = "pubmed_mr_search_all")
 PRIOR_MAX <- 500L
+# I-405: EpiGraphDB and PubMed waited 15 s (30 s for the summaries) in all, too short on a weak connection; now 90 and 120 s, 60 s to connect
 prior_backend <- function() getOption("mrgui.prior_backend", list(
-  mreve = function(ex, out) { r <- httr::GET("https://api.epigraphdb.org/mr", query = list(exposure_trait = ex, outcome_trait = out, pval_threshold = 1), httr::timeout(15))
+  mreve = function(ex, out) { r <- httr::GET("https://api.epigraphdb.org/mr", query = list(exposure_trait = ex, outcome_trait = out, pval_threshold = 1), httr::timeout(90), httr::config(connecttimeout = NET_CONNECT_S))
     if (httr::status_code(r) != 200L) stop("EpiGraphDB answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
     if (!is.list(x) || !("results" %in% names(x))) stop("EpiGraphDB gave no results field (an error page or a changed format).", call. = FALSE); x$results %||% list() },
-  esearch = function(term) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", query = list(db = "pubmed", term = term, retmode = "json", retmax = PRIOR_MAX, sort = "pub_date"), httr::timeout(15))
+  esearch = function(term) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi", query = list(db = "pubmed", term = term, retmode = "json", retmax = PRIOR_MAX, sort = "pub_date"), httr::timeout(90), httr::config(connecttimeout = NET_CONNECT_S))
     if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)$esearchresult
     if (!is.list(x) || !is.null(x$ERROR) || is.null(x$count)) stop("PubMed gave no search result (", substr(as.character(x$ERROR %||% "an error page"), 1, 120), ").", call. = FALSE)
     list(count = as.integer(x$count %||% 0), ids = as.character(unlist(x$idlist))) },
-  esummary = function(ids) { if (!length(ids)) return(list()); out <- list(); for (ch in split(ids, ceiling(seq_along(ids) / 200))) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = paste(ch, collapse = ","), retmode = "json"), httr::timeout(30))
+  esummary = function(ids) { if (!length(ids)) return(list()); out <- list(); for (ch in split(ids, ceiling(seq_along(ids) / 200))) { Sys.sleep(0.4); r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = paste(ch, collapse = ","), retmode = "json"), httr::timeout(120), httr::config(connecttimeout = NET_CONNECT_S))
     if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
     if (!is.list(x) || !is.list(x$result)) stop("PubMed gave no summaries (an error page or a changed format).", call. = FALSE); out <- c(out, x$result[setdiff(names(x$result), "uids")]) }; out }))
 #' The PubMed query for a pair of traits: both trait names in the title or abstract, and Mendelian randomization (either spelling).
@@ -2287,13 +2315,18 @@ prior_trait <- function(rec) { if (is.null(rec)) return(NULL); s <- rec$source %
   tr <- if (og) s$trait %||% rec$trait else f$source_trait %||% s$trait %||% ""
   tr <- trimws(as.character(tr %||% "")); if (!nzchar(tr)) return(NULL); list(trait = tr, id = if (og) s$id %||% "" else "") }
 #' Look up earlier evidence for one exposure-outcome pair (traits as the GWAS name them; IDs to mark the same datasets).
-prior_evidence <- function(study_dir, ex, out, ex_id = "", out_id = "", offline = FALSE, refresh = FALSE, backend = prior_backend(), cache_only = FALSE) {
+# I-405: a source that could not be reached is said in plain words with what to press; when checking again fails, the answers saved
+# before are still shown and a warning says the new check did not get through (before, the old answers showed with no word of it)
+.prior_fail <- function(err) { e <- .net_err_text(sub("^Could not reach the source: *", "", err %||% "")); if (!grepl("[.!?]$", e)) e <- paste0(e, ".")
+  paste(e, "Nothing was saved for this source; press \"Check the pairs not checked yet\" to try again.") }
+.prior_stale <- function(err, day) sprintf("Checking again did not get through (%s). The answers saved on %s are shown; press \"Check again\" to retry.", sub("[.]?\\s*$", "", .net_err_text(sub("^Could not reach the source: *", "", err))), day)
+prior_evidence <- function(study_dir, ex, out, ex_id = "", out_id = "", offline = FALSE, refresh = FALSE, backend = prior_backend(), cache_only = FALSE, pause = 3) {
   key <- .prior_key(ex, out)
-  m <- lookup_map(study_dir, PRIOR_SRC$mreve, key, function(k) { res <- backend$mreve(ex, out)
+  m <- lookup_map(study_dir, PRIOR_SRC$mreve, key, function(k) { res <- .net_retry(function() backend$mreve(ex, out), pause)
     rows <- lapply(res, function(x) list(exposure_id = x$exposure$id %||% "", exposure_trait = x$exposure$trait %||% "", outcome_id = x$outcome$id %||% "", outcome_trait = x$outcome$trait %||% "",
       b = as.numeric(x$mr$b %||% NA), se = as.numeric(x$mr$se %||% NA), pval = as.numeric(x$mr$pval %||% NA), method = x$mr$method %||% "", selection = x$mr$selection %||% "", moescore = as.numeric(x$mr$moescore %||% NA)))
     stats::setNames(list(list(found = length(rows) > 0, rows = rows)), k) }, version = "EpiGraphDB MR-EvE (api.epigraphdb.org/mr)", offline = offline, refresh = refresh)
-  p <- lookup_map(study_dir, PRIOR_SRC$pubmed, key, function(k) { term <- prior_pubmed_term(ex, out); s <- backend$esearch(term); sm <- backend$esummary(s$ids)
+  p <- lookup_map(study_dir, PRIOR_SRC$pubmed, key, function(k) { term <- prior_pubmed_term(ex, out); s <- .net_retry(function() backend$esearch(term), pause); sm <- .net_retry(function() backend$esummary(s$ids), pause)
     rows <- lapply(s$ids, function(id) { x <- sm[[id]] %||% list(); au <- vapply(x$authors %||% list(), function(a) as.character(a$name %||% ""), "")
       list(pmid = id, year = substr(as.character(x$pubdate %||% ""), 1, 4), journal = as.character(x$source %||% ""), first_author = if (length(au)) au[1] else "", n_authors = length(au), title = sub("\\.\\s*$", "", as.character(x$title %||% ""))) })
     stats::setNames(list(list(found = length(rows) > 0, term = term, count = s$count, rows = rows)), k) }, version = "PubMed E-utilities esearch and esummary", offline = offline, refresh = refresh)
@@ -2301,9 +2334,11 @@ prior_evidence <- function(study_dir, ex, out, ex_id = "", out_id = "", offline 
   mrows <- lapply(me$rows %||% list(), function(r) c(r, list(same = (nzchar(ex_id) && identical(r$exposure_id, ex_id)) || (nzchar(out_id) && identical(r$outcome_id, out_id)),
                                                           direction = if (is.finite(r$b %||% NA)) (if (r$b > 0) "positive" else if (r$b < 0) "negative" else "none") else "not given")))
   if (length(mrows)) mrows <- mrows[order(!vapply(mrows, function(r) isTRUE(r$same), TRUE), vapply(mrows, function(r) r$pval %||% 1, 0))]
-  list(exposure = ex, outcome = out, key = key, mreve = mrows, mreve_checked = me$accessed %||% "", mreve_note = if (is.null(me)) (if (cache_only) "Not checked yet." else m$error %||% "Not checked.") else "",
+  list(exposure = ex, outcome = out, key = key, mreve = mrows, mreve_checked = me$accessed %||% "", mreve_note = if (is.null(me)) (if (cache_only) "Not checked yet." else if (!is.null(m$error) && !offline) .prior_fail(m$error) else m$error %||% "Not checked.") else "",
+       mreve_warn = if (!is.null(me) && refresh && !offline && !is.null(m$error)) .prior_stale(m$error, me$accessed %||% "") else "",
        pubmed = lapply(pm$rows %||% list(), function(r) c(r, list(link = paste0("https://pubmed.ncbi.nlm.nih.gov/", r$pmid, "/")))), pubmed_count = as.integer(pm$count %||% 0L), pubmed_term = pm$term %||% prior_pubmed_term(ex, out),
-       pubmed_checked = pm$accessed %||% "", pubmed_note = if (is.null(pm)) (if (cache_only) "Not checked yet." else p$error %||% "Not checked.") else "")
+       pubmed_checked = pm$accessed %||% "", pubmed_note = if (is.null(pm)) (if (cache_only) "Not checked yet." else if (!is.null(p$error) && !offline) .prior_fail(p$error) else p$error %||% "Not checked.") else "",
+       pubmed_warn = if (!is.null(pm) && refresh && !offline && !is.null(p$error)) .prior_stale(p$error, pm$accessed %||% "") else "")
 }
 #' The pairs of a study to check: every exposure with every outcome (and each mediator both ways in a mediation study), named by trait as the GWAS names it.
 prior_pairs <- function(exs, outs, meds = list(), cap = 12L) {

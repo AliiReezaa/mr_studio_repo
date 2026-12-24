@@ -175,6 +175,13 @@ archive_pair_outputs <- function(study_dir, pair_dir) {
       moved <- TRUE
     }
   }
+  # Round 119 (I-397): the analysis data the earlier scripts read (the workbook, or one CSV per method before Round 119) goes with
+  # them; the new run writes the workbook again. The other files of 01_data (harmonised data, instrument selection) stay.
+  old_data <- c(Sys.glob(file.path(pair_dir, "01_data", "analysis_data_*.csv")), Sys.glob(file.path(pair_dir, "01_data", "analysis_data.xlsx")))
+  if (length(old_data)) {
+    dir.create(file.path(dest, "01_data"), recursive = TRUE, showWarnings = FALSE)
+    file.copy(old_data, file.path(dest, "01_data")); unlink(old_data); moved <- TRUE
+  }
   # Round 41: the moved files are no longer in the pair folder, so their manifest rows go too. Otherwise a later run
   # sees a renumbered script (for example 05_loo.R that became 07_loo.R) as missing and stops with SCRIPT_USER_MODIFIED.
   if (moved) {

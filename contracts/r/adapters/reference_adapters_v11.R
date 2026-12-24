@@ -49,7 +49,7 @@
   list(column = "eaf_x", level = "optional", why = "Not used by this method; helps allele checks upstream.", if_missing = list(action = "ignore", code = NA_character_)))
 
 .upgrade_adapter <- function(a, emit, extra = list()) {
-  mrgui_adapter(id = a$id, adapter_version = "1.1.0", label = a$label, input_kind = a$input_kind,
+  mrgui_adapter(id = a$id, adapter_version = "1.1.1", label = a$label, input_kind = a$input_kind,
                 estimands = a$estimands, requires = a$requires, packages = a$packages,
                 stochastic = a$stochastic, supports_checkpoint = a$supports_checkpoint,
                 runtime_class = a$runtime_class, params = c(.ci_param_v11, extra, .minf_param_v11), check = a$check, run = a$run,
@@ -181,7 +181,7 @@
 .robust_adapter <- function(id, label, fun, title, extra, pars_fn) {
   ad <- NULL
   ad <- mrgui_adapter(
-    id = id, adapter_version = "1.1.0", label = label, input_kind = "pair_iv", estimands = "causal_effect",
+    id = id, adapter_version = "1.1.1", label = label, input_kind = "pair_iv", estimands = "causal_effect",
     requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                     needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
     packages = list(TwoSampleMR = "5e93ee7d8e1f67581acb8134299759389d73efba"),
@@ -300,18 +300,17 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
 }
 .script_lines_guard_pk <- function(spec, pkg) c(
   "# ---- 1. Working directory check ----------------------------------------------",
-  sprintf("DATA_FILE <- file.path(\"01_data\", %s)", .q(spec$data_file)),
-  "if (!file.exists(DATA_FILE))",
-  "  stop(\"Wrong working directory. Set it to the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.\")",
+  .script_lines_datafile(spec),
   sprintf("if (!requireNamespace(\"%s\", quietly = TRUE))", pkg),
   sprintf("  stop(\"Package %s is not installed. See README_RERUN.md (section R packages).\")", pkg),
+  ANALYSIS_READER_LINES,
   "")
 
 # Round 110a: mv = TRUE (MVMR GRAPPLE) writes the multivariable data head: the table as saved, no single-exposure F filter (its min_f
 # setting does not exist for a multivariable method, so the script stopped with "object 'min_f' not found"); the body keeps the variants
 # with every exposure and the outcome, as .mv_core.
 .detector_emit <- function(a, spec, params, seed, pkg, body, seed_note, mv = FALSE) {
-  data_lines <- if (mv) c("# ---- 4. Data (the exact table the calculation uses) ----------------------------", "dat <- utils::read.csv(DATA_FILE, stringsAsFactors = FALSE)", "") else c(.script_lines_data, .script_lines_minf(a$requires$min_ivs))
+  data_lines <- if (mv) c("# ---- 4. Data (the exact table the calculation uses) ----------------------------", "dat <- read_analysis_sheet(DATA_FILE, DATA_SHEET)", "") else c(.script_lines_data, .script_lines_minf(a$requires$min_ivs))
   txt <- c(.script_lines_head_pk(a, spec), .script_lines_guard_pk(spec, pkg),
            "# ---- 2. Settings (every adjustable argument of this method) --------------------",
            .param_comment_lines(a, params),
@@ -329,7 +328,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
 # MR-PRESSO ----------------------------------------------------------------------------------------
 ADAPTER_PRESSO_V11 <- NULL
 ADAPTER_PRESSO_V11 <- mrgui_adapter(
-  id = "presso", adapter_version = "1.1.0", label = "MR-PRESSO", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "presso", adapter_version = "1.1.1", label = "MR-PRESSO", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 4, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MRPRESSO = PIN_MRPRESSO), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "slow",
@@ -406,10 +405,13 @@ ADAPTER_PRESSO_V11 <- mrgui_adapter(
 # Radial IVW and radial Egger (RadialMR) --------------------------------------------------------------
 .radial_q_p <- function(q, df) stats::pchisq(q, df, lower.tail = FALSE)
 .radial_ids <- function(o) if (is.data.frame(o)) as.character(o$SNP) else character(0)
+# I-400: the two-sided t P of a RadialMR coefficient row, computed here (as the pinned RadialMR does) because RadialMR 1.2.4 on CRAN
+# replaced it with a normal P, so the same data gave a different P in another R
+.radial_t_p <- function(row, df) 2 * stats::pt(-abs(row[[1]] / row[[2]]), df)
 
 ADAPTER_RADIAL_V11 <- NULL
 ADAPTER_RADIAL_V11 <- mrgui_adapter(
-  id = "radial", adapter_version = "1.1.0", label = "Radial IVW", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "radial", adapter_version = "1.1.2", label = "Radial IVW", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(RadialMR = PIN_RADIALMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -427,7 +429,7 @@ ADAPTER_RADIAL_V11 <- mrgui_adapter(
     fit <- suppressWarnings(RadialMR::ivw_radial(r, au, as.integer(params$weights), params$tol, FALSE))
     cf <- fit$coef[1, ]; tq <- stats::qt(1 - (1 - params$ci_level) / 2, fit$df); ids <- .radial_ids(fit$outliers)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
-           cf[[1]], cf[[2]], cf[[1]] - tq * cf[[2]], cf[[1]] + tq * cf[[2]], "wald_t", cf[[4]], nrow(d), params$ci_level),
+           cf[[1]], cf[[2]], cf[[1]] - tq * cf[[2]], cf[[1]] + tq * cf[[2]], "wald_t", .radial_t_p(cf, fit$df), nrow(d), params$ci_level),
          diagnostics = rbind(diagnostic_row("radial_q", fit$qstatistic, fit$df, .radial_q_p(fit$qstatistic, fit$df)),
                              diagnostic_row("radial_outliers", length(ids), NA_real_, NA_real_, .ids_note(ids)),
                              diagnostic_row("radial_alpha", au, NA_real_, NA_real_, .radial_level_note(params, nrow(d)))))
@@ -443,7 +445,7 @@ ADAPTER_RADIAL_V11 <- mrgui_adapter(
     "estimates <- data.frame(estimand = \"causal_effect\",",
     paste0("  ", .est_cols(spec)),
     "  estimate = cf[[1]], se = cf[[2]], ci_lower = cf[[1]] - tq * cf[[2]], ci_upper = cf[[1]] + tq * cf[[2]],",
-    "  ci_level = ci_level, ci_method = \"wald_t\", p = cf[[4]], n_ivs_used = nrow(dat),",
+    "  ci_level = ci_level, ci_method = \"wald_t\", p = 2 * stats::pt(-abs(cf[[1]] / cf[[2]]), fit$df), n_ivs_used = nrow(dat),",
     "  stringsAsFactors = FALSE)",
     "diagnostics <- rbind(",
     "  data.frame(name = \"radial_q\", value = fit$qstatistic, df = fit$df, p = stats::pchisq(fit$qstatistic, fit$df, lower.tail = FALSE), note = NA_character_, stringsAsFactors = FALSE),",
@@ -454,7 +456,7 @@ ADAPTER_RADIAL_V11 <- mrgui_adapter(
 
 ADAPTER_RADEGGER_V11 <- NULL
 ADAPTER_RADEGGER_V11 <- mrgui_adapter(
-  id = "radegger", adapter_version = "1.2.0", label = "Radial MR-Egger", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "radegger", adapter_version = "1.2.2", label = "Radial MR-Egger", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 4, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(RadialMR = PIN_RADIALMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -472,10 +474,10 @@ ADAPTER_RADEGGER_V11 <- mrgui_adapter(
     fit <- suppressWarnings(RadialMR::egger_radial(r, au, as.integer(params$weights), FALSE))
     sl <- fit$coef[2, ]; ic <- fit$coef[1, ]; tq <- stats::qt(1 - (1 - params$ci_level) / 2, fit$df); ids <- .radial_ids(fit$outliers)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
-           sl[[1]], sl[[2]], sl[[1]] - tq * sl[[2]], sl[[1]] + tq * sl[[2]], "wald_t", sl[[4]], nrow(d), params$ci_level),
+           sl[[1]], sl[[2]], sl[[1]] - tq * sl[[2]], sl[[1]] + tq * sl[[2]], "wald_t", .radial_t_p(sl, fit$df), nrow(d), params$ci_level),
          diagnostics = rbind(diagnostic_row("radial_q", fit$qstatistic, fit$df, .radial_q_p(fit$qstatistic, fit$df)),
                              diagnostic_row("radial_outliers", length(ids), NA_real_, NA_real_, .ids_note(ids)),
-                             diagnostic_row("radial_intercept", ic[[1]], NA_real_, ic[[4]], "intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)"),
+                             diagnostic_row("radial_intercept", ic[[1]], NA_real_, .radial_t_p(ic, fit$df), "intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)"),
                              diagnostic_row("radial_intercept_se", ic[[2]], NA_real_, NA_real_, "standard error of the radial Egger intercept (Round 119, I-335)"),
                              diagnostic_row("radial_alpha", au, NA_real_, NA_real_, .radial_level_note(params, nrow(d)))))
   },
@@ -490,12 +492,12 @@ ADAPTER_RADEGGER_V11 <- mrgui_adapter(
     "estimates <- data.frame(estimand = \"causal_effect\",",
     paste0("  ", .est_cols(spec)),
     "  estimate = sl[[1]], se = sl[[2]], ci_lower = sl[[1]] - tq * sl[[2]], ci_upper = sl[[1]] + tq * sl[[2]],",
-    "  ci_level = ci_level, ci_method = \"wald_t\", p = sl[[4]], n_ivs_used = nrow(dat),",
+    "  ci_level = ci_level, ci_method = \"wald_t\", p = 2 * stats::pt(-abs(sl[[1]] / sl[[2]]), fit$df), n_ivs_used = nrow(dat),",
     "  stringsAsFactors = FALSE)",
     "diagnostics <- rbind(",
     "  data.frame(name = \"radial_q\", value = fit$qstatistic, df = fit$df, p = stats::pchisq(fit$qstatistic, fit$df, lower.tail = FALSE), note = NA_character_, stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_outliers\", value = length(ids), df = NA_real_, p = NA_real_, note = if (length(ids)) paste(ids, collapse = \";\") else NA_character_, stringsAsFactors = FALSE),",
-    "  data.frame(name = \"radial_intercept\", value = ic[[1]], df = NA_real_, p = ic[[4]], note = \"intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)\", stringsAsFactors = FALSE),",
+    "  data.frame(name = \"radial_intercept\", value = ic[[1]], df = NA_real_, p = 2 * stats::pt(-abs(ic[[1]] / ic[[2]]), fit$df), note = \"intercept of the radial Egger regression, on the weighted scale (not the same unit as the MR-Egger intercept)\", stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_intercept_se\", value = ic[[2]], df = NA_real_, p = NA_real_, note = \"standard error of the radial Egger intercept (Round 119, I-335)\", stringsAsFactors = FALSE),",
     "  data.frame(name = \"radial_alpha\", value = alpha_used, df = NA_real_, p = NA_real_, note = if (identical(alpha_correction, \"bonferroni\")) sprintf(\"%s divided by %d variants\", format(alpha), nrow(dat)) else \"no correction\", stringsAsFactors = FALSE))"),
     "fixed seed (this method is deterministic; kept for the record)"),
@@ -603,7 +605,7 @@ ADAPTER_RADEGGER_V11 <- mrgui_adapter(
 
 ADAPTER_STEIGER_V11 <- NULL
 ADAPTER_STEIGER_V11 <- mrgui_adapter(
-  id = "steiger", adapter_version = "1.2.0", label = "MR Steiger directionality", input_kind = "pair_iv", estimands = character(0),
+  id = "steiger", adapter_version = "1.2.1", label = "MR Steiger directionality", input_kind = "pair_iv", estimands = character(0),
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = TRUE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(TwoSampleMR = "5e93ee7d8e1f67581acb8134299759389d73efba"), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -679,7 +681,7 @@ DIVW_CONDITION_NOTE <- "(mean F - 1) x sqrt(number of variants); the package rec
 
 ADAPTER_DIVW_V11 <- NULL
 ADAPTER_DIVW_V11 <- mrgui_adapter(
-  id = "divw", adapter_version = "1.1.0", label = "Debiased IVW", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "divw", adapter_version = "1.1.1", label = "Debiased IVW", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 2, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -742,7 +744,7 @@ PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
 
 ADAPTER_RAPS_V11 <- NULL
 ADAPTER_RAPS_V11 <- mrgui_adapter(
-  id = "raps", adapter_version = "1.1.1", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "raps", adapter_version = "1.1.2", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(mr.raps = PIN_MRRAPS), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -840,7 +842,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
 
 ADAPTER_LOO_V11 <- NULL
 ADAPTER_LOO_V11 <- mrgui_adapter(
-  id = "loo", adapter_version = "1.1.0", label = "Leave-one-out and single-variant analyses", input_kind = "pair_iv", estimands = character(0),
+  id = "loo", adapter_version = "1.1.1", label = "Leave-one-out and single-variant analyses", input_kind = "pair_iv", estimands = character(0),
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(TwoSampleMR = "5e93ee7d8e1f67581acb8134299759389d73efba"), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -926,7 +928,7 @@ ADAPTER_LOO_V11 <- mrgui_adapter(
 }
 ADAPTER_CONMIX_V11 <- NULL
 ADAPTER_CONMIX_V11 <- mrgui_adapter(
-  id = "conmix", adapter_version = "1.1.0", label = "Contamination mixture", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "conmix", adapter_version = "1.1.1", label = "Contamination mixture", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .conmix_psi_param_v11, .conmix_step_param_v11, .minf_param_v11),
@@ -962,7 +964,7 @@ ADAPTER_CONMIX_V11 <- mrgui_adapter(
 
 ADAPTER_LASSO_V11 <- NULL
 ADAPTER_LASSO_V11 <- mrgui_adapter(
-  id = "lasso", adapter_version = "1.1.0", label = "MR-Lasso", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "lasso", adapter_version = "1.1.1", label = "MR-Lasso", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .lasso_dist_param_v11, .minf_param_v11),
@@ -1021,7 +1023,7 @@ PIN_SIMEX <- "1.8"
 }
 ADAPTER_EGGER_SIMEX_V11 <- NULL
 ADAPTER_EGGER_SIMEX_V11 <- mrgui_adapter(
-  id = "egger_simex", adapter_version = "1.1.0", label = "MR-Egger (SIMEX)", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "egger_simex", adapter_version = "1.1.1", label = "MR-Egger (SIMEX)", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(simex = PIN_SIMEX), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .simex_b_param_v11, .minf_param_v11),
@@ -1178,7 +1180,7 @@ PIN_BOOT <- "1.3-32"   # Round 54: boot, for the bootstrap BCa interval of the Q
   d[d$mr_keep & is.finite(d$beta_y) & is.finite(d$se_y) & d$se_y > 0 & stats::complete.cases(d[, c(bxn, sxn)]), , drop = FALSE] }
 .mv_adapter <- function(id, label, extra_k, params, stochastic, body_id) {
   a <- NULL
-  a <- mrgui_adapter(id = id, adapter_version = "1.1.0", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
+  a <- mrgui_adapter(id = id, adapter_version = "1.1.1", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
     requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
     packages = c(list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), if (id == "mvqhet") list(boot = PIN_BOOT)), stochastic = stochastic, supports_checkpoint = FALSE,
     runtime_class = if (id == "mvqhet") "moderate" else "fast",
@@ -1206,7 +1208,7 @@ PIN_BOOT <- "1.3-32"   # Round 54: boot, for the bootstrap BCa interval of the Q
         sprintf("EXPOSURE_ID <- %s   # exposures, joined by |", .q(spec$exposure_id)), sprintf("OUTCOME_ID <- %s", .q(spec$outcome_id)), sprintf("SCALE <- %s", .q(spec$outcome_scale)),
         "", .script_lines_repro(seed),
         "# ---- 4. Data (the exact table the calculation uses) ----------------------------",
-        "dat <- utils::read.csv(DATA_FILE, stringsAsFactors = FALSE)", .mv_core, "",
+        "dat <- read_analysis_sheet(DATA_FILE, DATA_SHEET)", .mv_core, "",
         sprintf("# ---- 5. Analysis: %s (MendelianRandomization) ----", label), .mv_body[[body_id]], "", .script_lines_write(spec))
       script_bundle(paste0(paste(txt, collapse = "\n"), "\n"), a$packages,
                     list(list(file = file.path("04_tables", spec$estimates_file), role = "estimates"), list(file = file.path("04_tables", spec$diagnostics_file), role = "diagnostics")),
@@ -1238,7 +1240,7 @@ ADAPTER_MVLASSO_V11 <- .mv_adapter("mvlasso", "MVMR-Lasso", 2L, .mv_orient_param
   "  n_ivs_used = as.integer(n), stringsAsFactors = FALSE)",
   "drow <- function(name, value, df = NA_real_, p = NA_real_, note = NA_character_) data.frame(name = name, value = as.numeric(value), df = as.numeric(df), p = as.numeric(p),",
   "  note = as.character(note), stringsAsFactors = FALSE)")
-.mrpkg_adapter <- function(id, label, min_ivs, params, stochastic, body, needs_n = FALSE, check_extra = NULL, pkg = "MendelianRandomization", estimands = "causal_effect", version = "1.1.0") {
+.mrpkg_adapter <- function(id, label, min_ivs, params, stochastic, body, needs_n = FALSE, check_extra = NULL, pkg = "MendelianRandomization", estimands = "causal_effect", version = "1.1.1") {   # Round 119 (I-397): 1.1.1, the scripts read the workbook
   a <- NULL
   a <- mrgui_adapter(id = id, adapter_version = version, label = label, input_kind = "pair_iv", estimands = estimands,
     requires = list(min_ivs = min_ivs, needs_ld = "none", needs_eaf = FALSE, needs_n = needs_n, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
@@ -1318,7 +1320,7 @@ ADAPTER_ROBUST_V11 <- .mrpkg_adapter("robust_ivw", "MR-Robust", 3L,
           "Rees et al. 2019 (PLoS One); Slob and Burgess 2020 use robust regression only, the default here (Round 118, I-69)."), FALSE, c(
   "fit <- MendelianRandomization::mr_ivw(mri, robust = rob_variant %in% c(\"both\", \"robust\"), penalized = rob_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
-  "diagnostics <- drow(\"robust_variant\", NA, note = rob_variant)"), version = "1.2.0")
+  "diagnostics <- drow(\"robust_variant\", NA, note = rob_variant)"), version = "1.2.1")
 
 # Penalised IVW (Xu, Wang, Fung and Liu 2023): penalised and debiased IVW with a bootstrap Fieller interval.
 ADAPTER_PIVW_V11 <- .mrpkg_adapter("pivw", "Penalised IVW", 3L, c(
@@ -1685,7 +1687,7 @@ PIN_GSMR2 <- "e7953cc136ad1cfae14674facde21e90caddea5f"
 }
 ADAPTER_GSMR_V11 <- NULL
 ADAPTER_GSMR_V11 <- mrgui_adapter(
-  id = "gsmr", adapter_version = "1.1.0", label = "GSMR (with HEIDI-outlier)", input_kind = "pair_iv_ld", estimands = "causal_effect",
+  id = "gsmr", adapter_version = "1.1.1", label = "GSMR (with HEIDI-outlier)", input_kind = "pair_iv_ld", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "ld_matrix", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(gsmr2 = PIN_GSMR2), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .gsmr_params, .minf_param_v11),
@@ -1758,7 +1760,7 @@ PIN_GRAPPLE <- "317e837340a29129c52c9d9b22f5f8bae72e27d0"
 ADAPTER_GRAPPLE_V11 <- NULL
 # Round 112: GRAPPLE and MVMR GRAPPLE need 8 or more variants: grappleRobustEst(diagnosis = TRUE) runs nortest::ad.test, which stops below 8.
 ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
-  id = "grapple", adapter_version = "1.1.1", label = "GRAPPLE", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "grapple", adapter_version = "1.1.2", label = "GRAPPLE", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 8, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .minf_param_v11),
@@ -1772,7 +1774,7 @@ ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
 # Multivariable: the same body on K exposures (multi_iv input, columns beta_x_k / se_x_k as the other MVMR adapters).
 ADAPTER_MVGRAPPLE_V11 <- NULL
 ADAPTER_MVGRAPPLE_V11 <- mrgui_adapter(
-  id = "mvgrapple", adapter_version = "1.1.2", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
+  id = "mvgrapple", adapter_version = "1.1.3", label = "MVMR GRAPPLE", input_kind = "multi_iv", estimands = "direct_effect",
   requires = list(min_ivs = 8, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .mv_cor_params),
@@ -1837,7 +1839,7 @@ PIN_PPMR <- "1.0.1"
 }
 ADAPTER_PPMR_V11 <- NULL
 ADAPTER_PPMR_V11 <- mrgui_adapter(
-  id = "ppmr", adapter_version = "1.1.1", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
+  id = "ppmr", adapter_version = "1.1.2", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "ld_matrix", needs_eaf = FALSE, needs_n = TRUE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(PPMR = PIN_PPMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .ppmr_params, .minf_param_v11),

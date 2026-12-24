@@ -119,7 +119,7 @@ mv_pair_facts <- function(exp_ids, out_id, pthr = 5e-8, p = NULL) {
   st$mv_r_source <- if (file.exists(f)) paste(readLines(f, warn = FALSE), collapse = " ") else ""; st }
 MV_INTRO_TEXT <- "We performed a two-sample multivariable Mendelian randomization (MVMR) analysis using summary-level genetic associations, run in MR Studio, an application that writes every analysis step and setting into R scripts that can be re-run [Burgess 2023]."
 #' The context of an MVMR pair for the report: its estimates (one direct effect per exposure and method), settings, ledger and data.
-.mv_med_n <- function(h, p, side) tryCatch({ f <- Sys.glob(file.path(h$dir, "03_pairs", p$folder, "01_data", "analysis_data_*.csv"))[1]; d <- utils::read.csv(f, stringsAsFactors = FALSE)
+.mv_med_n <- function(h, p, side) tryCatch({ d <- read_analysis_data(file.path(h$dir, "03_pairs", p$folder))   # Round 119 (I-397)
   if (identical(side, "y")) stats::median(suppressWarnings(as.numeric(d$n_y)), na.rm = TRUE) else { k <- grep("^n_x_[0-9]+$", names(d), value = TRUE); vapply(k, function(z) stats::median(suppressWarnings(as.numeric(d[[z]])), na.rm = TRUE), 0) } },
   error = function(e) if (identical(side, "y")) NA_real_ else numeric())
 mv_context <- function(h, p) {
@@ -390,7 +390,7 @@ ogw_mv_input <- function(exp_ids, out_id, root = studies_root()) {
 #' MVMR-Lasso left it out as pleiotropic. Read from the pair's own analysis data and result tables.
 mv_review <- function(h, folder) {
   pd <- file.path(h$dir, "03_pairs", folder)
-  d <- utils::read.csv(file.path(pd, "01_data", "analysis_data_mvivw.csv"), stringsAsFactors = FALSE); d <- d[d$mr_keep %in% c(TRUE, "TRUE"), , drop = FALSE]
+  d <- read_analysis_data(pd, "mvivw"); if (is.null(d)) stop("The analysis data of MVMR-IVW is missing."); d <- d[d$mr_keep %in% c(TRUE, "TRUE"), , drop = FALSE]
   e <- utils::read.csv(file.path(pd, "04_tables", "mvivw_estimates.csv"), stringsAsFactors = FALSE); b <- as.numeric(e$estimate[e$estimand == "direct_effect"])
   K <- length(b); fit <- as.numeric(as.matrix(d[, sprintf("beta_x_%d", seq_len(K)), drop = FALSE]) %*% b)
   q <- (d$beta_y - fit)^2 / d$se_y^2

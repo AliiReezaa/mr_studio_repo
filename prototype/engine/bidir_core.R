@@ -15,7 +15,10 @@ bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr) {
     sprintf("SIG_CUTOFF <- %s   # P-value threshold that defines the instruments of each trait (as in the pairs)", format(pthr)), sprintf("seed <- %dL", as.integer(seed)),
     "for (p in c(\"BiDirectCausal\", \"MRcML\", \"MRCD\")) if (!requireNamespace(p, quietly = TRUE)) stop(sprintf(\"Package %s is not installed (GitHub xue-hr/%s).\", p, p))",
     "suppressPackageStartupMessages({ library(MRcML); library(MRCD) })   # BiDirectCausal calls their functions without importing them",
-    "rd <- function(f) { x <- utils::read.csv(Sys.glob(file.path(\"03_pairs\", f, \"01_data\", \"analysis_data_*.csv\"))[1], stringsAsFactors = FALSE); x[x$mr_keep %in% c(TRUE, \"TRUE\"), , drop = FALSE] }",
+    ANALYSIS_READER_LINES,   # Round 119 (I-397): a pair's data is the first sheet of its workbook; a pair saved before has a CSV
+    "rd <- function(f) { wb <- file.path(\"03_pairs\", f, \"01_data\", \"analysis_data.xlsx\")",
+    "  x <- if (file.exists(wb)) read_analysis_sheet(wb, readxl::excel_sheets(wb)[1]) else utils::read.csv(Sys.glob(file.path(\"03_pairs\", f, \"01_data\", \"analysis_data_*.csv\"))[1], stringsAsFactors = FALSE)",
+    "  x[x$mr_keep %in% c(TRUE, \"TRUE\"), , drop = FALSE] }",
     "a <- rd(FORWARD); b <- rd(REVERSE)",
     "u <- rbind(data.frame(id = a$variant_id, bX = a$beta_x, sX = a$se_x, bY = a$beta_y, sY = a$se_y, nX = a$n_x, nY = a$n_y),",
     "           data.frame(id = b$variant_id, bX = b$beta_y, sX = b$se_y, bY = b$beta_x, sY = b$se_x, nX = b$n_y, nY = b$n_x))",

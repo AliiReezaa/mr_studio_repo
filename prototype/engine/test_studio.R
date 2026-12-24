@@ -420,7 +420,7 @@ d16 <- sib$data[sib$data$mr_keep, ]
 st16 <- TwoSampleMR::mr_steiger(rep(NA_real_, nrow(d16)), rep(NA_real_, nrow(d16)), d16$n_x, rep(1e5, nrow(d16)), TwoSampleMR::get_r_from_bsen(d16$beta_x, d16$se_x, d16$n_x),
           TwoSampleMR::get_r_from_lor(d16$beta_y, d16$eaf_y, 25000, 75000, 0.05, model = "logit", correction = FALSE), 1, 1)
 expect("steiger16: binary run replays identically and equals TwoSampleMR called directly", identical(pl16$replay$status, "identical") && abs(sg16("steiger_r2_outcome")$value - st16$r2_out) < 1e-12 && sg16("steiger_outcome_binary")$value == 1)
-expect("steiger16: IVW's own analysis file has no Steiger columns", !any(c("ncase_y", "prevalence_y") %in% names(utils::read.csv(file.path(h16$dir, "03_pairs", r16$pair_folder, "01_data", "analysis_data_ivw_mre.csv")))))
+expect("steiger16: IVW's own analysis file has no Steiger columns", !any(c("ncase_y", "prevalence_y") %in% names(read_analysis_data(file.path(h16$dir, "03_pairs", r16$pair_folder), "ivw_mre"))))
 ui_state_set(h16$con, "pairs", list(list(ex = "expA", out = "outC", exName = p8$exposure_label, outName = "Binary outcome", folder = r16$pair_folder, methods = as.list(c("ivw_mre", "steiger")), ci = 0.95, pthr = 5e-8, simulated = TRUE, prev = list(y = 0.05))))
 pk16 <- build_package(h16, c("report", "text", "refs"), 140)
 htm16 <- paste(readLines(file.path(pk16$dir, "report.html"), warn = FALSE), collapse = "\n"); bib16 <- paste(readLines(file.path(pk16$dir, "references.bib"), warn = FALSE), collapse = "\n")
@@ -2248,7 +2248,7 @@ local({
   expect("Round 89: each dataset's readiness for its role: OpenGWAS instruments (clumped on the server or here), clumped at Check (with a warning when its 1000 Genomes panel is missing), complete GWAS, an outcome looked up for one exposure, selected variants only",
          identical(a$txt, "Instruments, clumped on OpenGWAS") && grepl("clumped on this computer when downloaded (1000 Genomes EUR)", b$txt, fixed = TRUE) &&
          identical(c1$lvl, "ok") && identical(c2$lvl, "warn") && grepl("needs the 1000 Genomes EAS panel", c2$txt) && grepl("^Complete GWAS: clumped here at Check", d$txt) &&
-         identical(e$txt, "Independent instruments, as imported") && grepl("^Looked up for LDL; looked up again for other OpenGWAS exposures", f$txt) && identical(f$lvl, "note") &&
+         identical(e$txt, "Independent instruments, as imported") && grepl("^Downloaded at the instruments of LDL; looked up again at the instruments of any other OpenGWAS exposure it is paired with", f$txt) && identical(f$lvl, "note") &&
          grepl("^Complete GWAS: any exposure", g$txt) && grepl("^Complete GWAS: any exposure", h$txt) && grepl("^Selected variants only", i$txt) &&
          grepl("ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
   if (nzchar(Sys.which("node"))) {
@@ -3136,7 +3136,7 @@ expect("Round 110a: a multivariable pair gets each variant's contribution to Coc
   "mvmr_q" %in% k && isTRUE(all.equal(q$total, rv$q_total)) && identical(q$rows$variant_id[1:5], rv$rows$variant_id[1:5]) && isTRUE(all.equal(q$cut, stats::qchisq(1 - 0.05 / q$n, 1))) &&
     grepl("Bonferroni cut-off", x[[which(k == "mvmr_q")]]$caption, fixed = TRUE) && (requireNamespace("RMVMR", quietly = TRUE) == all(c("mvmr_radial", "mvmr_radial_corrected") %in% k)) })
 expect("Round 110b: PPMR and MVMR GRAPPLE, whose calculation changed in Round 110a, have a new adapter version, so results saved by the old one are recomputed, not reused", {
-  identical(ADAPTER_PPMR_V11$adapter_version, "1.1.1") && identical(ADAPTER_MVGRAPPLE_V11$adapter_version, "1.1.2") &&
+  identical(ADAPTER_PPMR_V11$adapter_version, "1.1.2") && identical(ADAPTER_MVGRAPPLE_V11$adapter_version, "1.1.3") &&
     !identical(task_fingerprint("method", list(a = "x"), list(), ADAPTER_PPMR_V11), task_fingerprint("method", list(a = "x"), list(), modifyList(ADAPTER_PPMR_V11, list(adapter_version = "1.1.0")))) })
 expect("Round 110b: every method with a report colour has the same colour on the screen (GSMR, GRAPPLE and PPMR had none, so their scatter lines were invisible)", {
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n"); m <- regmatches(js, regexpr("const MCOL = \\{[^}]*\\}", js))
@@ -3229,7 +3229,7 @@ expect("Round 112: the methods whose script stopped are read from the pair folde
     is.character(fl[[2]]$method_name) && nzchar(fl[[2]]$method_name) && !length(none) && grepl("out$failed <- .pair_failed(study, pair_folder)", paste(deparse(.pair_payload_build), collapse = "\n"), fixed = TRUE) })
 expect("Round 112: GRAPPLE and MVMR GRAPPLE need 8 or more variants (their normality test stops below 8) in the engine and on the Methods screen, with new adapter versions", {
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
-  ADAPTER_GRAPPLE_V11$requires$min_ivs == 8L && ADAPTER_MVGRAPPLE_V11$requires$min_ivs == 8L && identical(ADAPTER_GRAPPLE_V11$adapter_version, "1.1.1") &&
+  ADAPTER_GRAPPLE_V11$requires$min_ivs == 8L && ADAPTER_MVGRAPPLE_V11$requires$min_ivs == 8L && identical(ADAPTER_GRAPPLE_V11$adapter_version, "1.1.2") &&
     grepl("built: true, min: 8, speed: 'seconds', short: 'GRAPPLE' }", js, fixed = TRUE) && grepl("built: true, min: 8, speed: 'seconds', short: 'MVMR GRAPPLE'", js, fixed = TRUE) })
 # Round 113: Data screen threshold, proxy allele frequency, two-click button, outlier detectors, sensitivity runs, failed methods, report figures and text, run time
 if (nzchar(Sys.which("node"))) expect("Round 113: the log marks a method that did not finish with a cross, only the pressed sensitivity button shows its run and its result (with the comparison and the failed methods), MR-Lasso is not an outlier detector, and the time estimate learns each method's speed on this computer and follows the running pair", {
@@ -3718,7 +3718,7 @@ expect("Round 118 (I-66, I-97, I-67): validation findings carry no pair label (t
     !grepl("Enter it on the next step. Without it the test is skipped", js118, fixed = TRUE) && grepl("variants in the exposure file (selected variants, no P threshold)", js118, fixed = TRUE) })
 expect("Round 118 (I-68, I-69): OpenGWAS pairs say why palindromic variants used action 2; MR-Robust defaults to robust regression only (adapter 1.2.0), the penalised form is named", {
   a <- ADAPTER_ROBUST_V11; rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
-  identical(a$adapter_version, "1.2.0") && grepl('.enum_p("rob_variant", "robust"', paste(readLines(file.path(find_contracts_dir(args_dir), "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl('rob_variant = "robust"', paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl("harmonisation action 2, the TwoSampleMR default", .og_action2_text(), fixed = TRUE) &&
+  identical(a$adapter_version, "1.2.1") && grepl('.enum_p("rob_variant", "robust"', paste(readLines(file.path(find_contracts_dir(args_dir), "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl('rob_variant = "robust"', paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) && grepl("harmonisation action 2, the TwoSampleMR default", .og_action2_text(), fixed = TRUE) &&
     grepl("(penalised robust IVW)", rep, fixed = TRUE) && grepl("TwoSampleMR\\'s default action 2, used although OpenGWAS data are on the forward strand", js118, fixed = TRUE) })
 expect("Round 118 (I-70): Compare with default says Unchanged for methods whose settings are the defaults, and interval recomputed only when the confidence level differs",
   grepl("'Same estimate, 95% interval recomputed' : 'Unchanged (its settings are the defaults)')", js118, fixed = TRUE) && !grepl("'Same estimate, interval recomputed')", js118, fixed = TRUE))
@@ -4405,8 +4405,8 @@ expect("Round 119 I-138: MR-EvE rows list the datasets, direction, estimate, SE,
   length(p138$mreve) == 2L && isTRUE(p138$mreve[[1]]$same) && p138$mreve[[1]]$exposure_id == "ieu-a-2" && p138$mreve[[1]]$direction == "positive" && p138$mreve[[2]]$direction == "negative" &&
   p138$pubmed_count == 31L && p138$pubmed[[1]]$first_author == "Lee A" && p138$pubmed[[1]]$year == "2024" && p138$pubmed[[1]]$link == "https://pubmed.ncbi.nlm.nih.gov/111/" && p138$pubmed[[2]]$title == "Adiposity" &&
   n138 == 1L && p138$mreve_checked == format(Sys.Date()) && length(o138$mreve) == 2L && length(o138$pubmed) == 2L && file.exists(file.path(sd138, "01_study_plan", "lookups", "epigraphdb_mr_eve.json")))
-f138 <- prior_evidence(sd138, "Fail", "Coronary heart disease", backend = be138); z138 <- prior_evidence(sd138, "None", "Coronary heart disease", backend = be138); c138 <- prior_evidence(sd138, "Other", "Y", offline = TRUE, cache_only = TRUE, backend = be138)
-expect("Round 119 I-138: an unreachable source is named (and nothing is cached for it), an empty answer is a stated none, and a pair never checked says so without asking the sources", grepl("^Could not reach the source: timeout", f138$mreve_note) && length(f138$pubmed) == 2L &&
+f138 <- prior_evidence(sd138, "Fail", "Coronary heart disease", backend = be138, pause = 0); z138 <- prior_evidence(sd138, "None", "Coronary heart disease", backend = be138); c138 <- prior_evidence(sd138, "Other", "Y", offline = TRUE, cache_only = TRUE, backend = be138)
+expect("Round 119 I-138: an unreachable source is named (and nothing is cached for it), an empty answer is a stated none, and a pair never checked says so without asking the sources", grepl("^timeout. Nothing was saved for this source; press \"Check the pairs not checked yet\" to try again.$", f138$mreve_note) && length(f138$pubmed) == 2L &&
   !length(z138$mreve) && z138$mreve_note == "" && z138$mreve_checked != "" && z138$pubmed_count == 0L && c138$mreve_note == "Not checked yet." && c138$pubmed_note == "Not checked yet.")
 expect("Round 119 I-138: the PubMed search asks both trait names in the title or abstract and both spellings of Mendelian randomization", prior_pubmed_term("Body mass index", "Type 2 \"diabetes\"") == "\"Body mass index\"[tiab] AND \"Type 2 diabetes\"[tiab] AND (\"mendelian randomization\"[tiab] OR \"mendelian randomisation\"[tiab])")
 pp138 <- prior_pairs(list(list(trait = "Education", id = "a"), list(trait = "BMI", id = "b")), list(list(trait = "CHD", id = "c"), list(trait = "bmi", id = "d")), list(list(trait = "SBP", id = "e")), cap = 4L)
@@ -4670,6 +4670,8 @@ local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE))
   ex("Round 119 I-376: the data-source links above the exposure and outcome lists stay on one line",
     grepl('<div class="mrs-srcl" style="display:flex;flex-wrap:nowrap;gap:10px;padding:0 4px;margin-top:-4px;white-space:nowrap">', js, fixed = TRUE) &&
     grepl("cursor:pointer;white-space:nowrap;flex:0 0 auto\">' + lab + '</button>'", js, fixed = TRUE) && grepl("<section style=\"flex:1 1 330px;min-width:0;", js, fixed = TRUE))
+  ex("Round 119 I-395 (Windows tester, 23 Dec): Exposures and Outcomes stay side by side in a two-column grid at any window width",
+    grepl("'<div class=\"exout-pair\" style=\"flex:1 1 100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start\">' + sect('Exposures', ex, 'ex', S.ex.length) + sect('Outcomes', out, 'out', S.out.length) + '</div>'", js, fixed = TRUE))
   ex("Round 119 I-377: a dialog opens at its top; focusing its main button does not scroll it (OpenGWAS download settings)",
     grepl("if (f) f.focus({ preventScroll: true }); }", js, fixed = TRUE) && grepl("if (opening) { const dl = modal.querySelector('[role=\"dialog\"]') || modal; dl.scrollTop = 0; }", js, fixed = TRUE) &&
     !grepl("if (f) f.focus(); } modalOpen = true; }", js, fixed = TRUE)) })
@@ -6017,7 +6019,7 @@ local({
     diagnostics = FALSE, over.dispersion = identical(pr$raps_dispersion, "balanced"), loss.function = "tukey", shrinkage = FALSE)))) }
   out <- utils::capture.output(rr <- ADAPTER_RAPS_V11$run(in10, pr, list(seed = 123456L)), type = "output")
   expect("Round 119 I-203: MR-RAPS runs without the solver's printed text (a skipped starting point becomes one note in the script), and its adapter version is 1.1.1 so saved results are not reused",
-    identical(ADAPTER_RAPS_V11$adapter_version, "1.1.1") && any(grepl("diagonal element is zero", old_text, fixed = TRUE)) && length(out) == 0L &&
+    identical(ADAPTER_RAPS_V11$adapter_version, "1.1.2") && any(grepl("diagonal element is zero", old_text, fixed = TRUE)) && length(out) == 0L &&
       is.finite(rr$estimates$estimate) && is.finite(rr$estimates$se) && rr$estimates$se > 0 && "raps_solver_start_skipped" %in% rr$diagnostics$name &&
       grepl("so <- utils::capture.output(fit <- suppressWarnings(mr.raps::mr.raps(", ad, fixed = TRUE) && grepl("\"solver_text <- utils::capture.output(fit <- suppressWarnings(mr.raps::mr.raps(\",", ad, fixed = TRUE) &&
       grepl("met a singular matrix and was skipped", ad, fixed = TRUE))
@@ -7196,7 +7198,7 @@ local({
       lengths(regmatches(src, gregexpr("ratio_se = if (isTRUE(r$bx != 0))", src, fixed = TRUE))) == 2L && grepl("ivw = e$estimate %||% NA_real_, se = e$se %||% NA_real_", src, fixed = TRUE) &&
       grepl("ivw_all_se = a$se", src, fixed = TRUE) && grepl("se_of_beta_or_log_or = abs(fse)", src, fixed = TRUE) && grepl("mr_se_of_beta_or_log_or = r$se", src, fixed = TRUE) &&
       grepl("est$se_of_log_or <- ifelse(r, est$se, NA_real_)", src, fixed = TRUE) && grepl("`Intercept SE` =", src, fixed = TRUE) && lengths(regmatches(src, gregexpr("`SE (of BETA or log OR)` =", src, fixed = TRUE))) == 2L &&
-      grepl("se = vapply(e, function(y) as.numeric(y$se %||% NA), 0)", src, fixed = TRUE) && grepl('id = "radegger", adapter_version = "1.2.0"', ad, fixed = TRUE) &&
+      grepl("se = vapply(e, function(y) as.numeric(y$se %||% NA), 0)", src, fixed = TRUE) && grepl('id = "radegger", adapter_version = "1.2.2"', ad, fixed = TRUE) &&
       lengths(regmatches(ad, gregexpr("radial_intercept_se", ad, fixed = TRUE))) == 2L)
   js <- rd(file.path(args_dir, "ui", "studio.js"))
   grab <- function(nm) { i <- regexpr(paste0("\n(function |const )", nm, "\\b"), js, perl = TRUE); if (i < 0) return(""); r <- substr(js, i + 1, nchar(js)); j <- regexpr("\n(function |const |let |// |var )", r, perl = TRUE); if (j > 0) substr(r, 1, j - 1) else r }
@@ -7263,13 +7265,25 @@ local({
   expect("Round 119 I-336: every PubMed hit is kept (28 of 28, not the newest 20) and the package (report, draft text and sheet) lists all 28 studies and all 7 MR-EvE rows with no cut; answers saved under the old 20-hit name are not reused",
     length(r$pubmed) == 28L && r$pubmed_count == 28L && PRIOR_MAX >= 500L && identical(PRIOR_SRC$pubmed, "pubmed_mr_search_all") &&
       sum(grepl("^Lee A \\(2024\\)\\. Study 10[0-9][0-9]\\. J\\. PMID ", pp$lines)) == 28L && !any(grepl("newest|listed here", pp$lines)) && sum(grepl("^BMI \\(ieu-a-", pp$lines)) == 7L && nrow(pp$sheet) == 35L)
-  f <- tempfile(fileext = ".js"); writeLines(c("const S = {}; const esc = (s) => String(s);", grab("PRIOR_PG"), grab("priorPage"),
+  f <- tempfile(fileext = ".js"); writeLines(c("const S = {}; const esc = (s) => String(s);", grab("PRIOR_PG"), grab("priorPage"), grab("priorTabCss"),
     "const L = []; for (let i = 1; i <= 28; i++) L.push(i); const a = priorPage(L, 'k'); S.priorPg.k = 1; const b = priorPage(L, 'k'); const c = priorPage(L.slice(0, 20), 'j');",
     "console.log(JSON.stringify({ a: a.rows, at: a.tabs, b: b.rows, c: c.tabs }));"), f)
   o <- tryCatch(jsonlite::fromJSON(paste(system2("node", f, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
   expect("Round 119 I-336: the card shows the hits in pages of 20 with sheet-like tabs ('1-20', '21-28') and the total, every hit is reachable, and a list of 20 or fewer has no tabs",
     !is.null(o) && identical(as.integer(o$a), 1:20) && identical(as.integer(o$b), 21:28) && grepl("28 in all:", o$at, fixed = TRUE) && grepl(">1-20</button>", o$at, fixed = TRUE) && grepl(">21-28</button>", o$at, fixed = TRUE) &&
       grepl("aria-selected=\"true\" data-a=\"prior_pg\" data-v=\"k|0\"", o$at, fixed = TRUE) && identical(o$c, "") && !grepl("me.slice(0, 5)", js, fixed = TRUE) && grepl("case 'prior_pg':", js, fixed = TRUE))
+  # I-404 (23 Dec): switching the tabs redrew the whole Publish page (slow, and a quick click could be lost); now every page is drawn once,
+  # the others hidden, and a click only shows one page and marks its tab (checked with a stand-in for the page elements)
+  f2 <- tempfile(fileext = ".js"); writeLines(c("const S = {}; const esc = (s) => String(s);", grab("PRIOR_PG"), grab("priorPage"), grab("priorTabCss"), grab("priorShow"),
+    "const mk = (a) => { const m = {}; Object.keys(a).forEach((k) => { m[k] = String(a[k]); }); return { hidden: false, style: {}, getAttribute: (k) => m[k], setAttribute: (k, v) => { m[k] = String(v); } }; };",
+    "const P = [0, 1].map((i) => mk({ 'data-prior-of': 'k', 'data-i': i })), O = [mk({ 'data-prior-of': 'j', 'data-i': 0 })], T = [0, 1].map((i) => mk({ 'data-prior-tab': 'k', 'data-i': i }));",
+    "const $root = () => ({ querySelectorAll: (q) => q === '[data-prior-of]' ? P.concat(O) : T });",
+    "const L = []; for (let i = 1; i <= 28; i++) L.push(i); const a = priorPage(L, 'k'); priorShow('k', 1);",
+    "console.log(JSON.stringify({ np: a.pages.length, a0: a.attrs(0), a1: a.attrs(1), h: P.map((e) => e.hidden), o: O[0].hidden, sel: T.map((t) => t.getAttribute('aria-selected')), css: T[1].style.cssText }));"), f2)
+  o2 <- tryCatch(jsonlite::fromJSON(paste(system2("node", f2, stdout = TRUE, stderr = TRUE), collapse = "")), error = function(e) NULL)
+  expect("I-404: the earlier-studies tabs switch pages in place (all pages drawn once, the others hidden; a click shows one page, marks its tab, leaves other lists alone) with no redraw",
+    !is.null(o2) && o2$np == 2L && !grepl("hidden", o2$a0) && grepl(" hidden$", o2$a1) && identical(o2$h, c(TRUE, FALSE)) && identical(o2$o, FALSE) && identical(o2$sel, c("false", "true")) &&
+      grepl("2px solid var(--accent)", o2$css, fixed = TRUE) && grepl("priorShow(t.slice(0, i), Number(t.slice(i + 1))); break; }", js, fixed = TRUE) && !grepl("S.priorPg[t.slice(0, i)] = Number(t.slice(i + 1)); render();", js, fixed = TRUE))
   expect("Round 119 I-336: the check starts as soon as exposure and outcome are known, on any step (from render, not when the card is drawn), runs the lookup by itself once when a pair is not checked yet, and its answer redraws the open step",
     grepl("  try { priorAuto(); } catch (e) { }", js, fixed = TRUE) && grepl("function priorAutoRun(res) {", js, fixed = TRUE) && grepl("priorAutoRun(m.res); if (['question', 'data', 'export'].indexOf(S.screen) >= 0) render();", js, fixed = TRUE) &&
       grepl("S.priorAutoDone[key] = 1; S.prior = Object.assign(S.prior || {}, { busy: true, msg: '' }); send('prior_check'", js, fixed = TRUE) && calls == 1L)
@@ -7376,5 +7390,129 @@ local({
       grepl('"$rt\\Library\\bin"', ps, fixed = TRUE) && grepl('--no-echo "--file=$loadR"', ps, fixed = TRUE) && !grepl("'", ps, fixed = TRUE) &&
       grepl("--file=prototype/ci/check_bundle_load.R\n", wf, fixed = TRUE) &&
       grepl('"MendelianRandomization", "TwoSampleMR"', ld, fixed = TRUE) && grepl("quit(status = 1)", ld, fixed = TRUE))
+})
+# Round 119 (I-396, I-397): harmonised data saved after harmonising; one analysis-data workbook per pair, one sheet per method
+local({
+  d397 <- demo_pair(args_dir); h <- studio_new("WB check")
+  r <- studio_run(h, "Demo exposure", "Demo outcome", d397$input, c("ivw_mre", "egger"))
+  pd <- r$pair_dir; wb <- file.path(pd, "01_data", "analysis_data.xlsx"); hf <- file.path(pd, "01_data", "harmonised_data.csv")
+  tf <- tempfile(); write_analysis_csv(d397$input$data, tf)
+  expect("I-396: harmonised_data.csv is in 01_data, every variant, the same 17-digit copy of the harmonised table, in the manifest",
+    file.exists(hf) && identical(unname(tools::md5sum(hf)), unname(tools::md5sum(tf))) && any(manifest_read(h$dir)$relative_path == file.path("03_pairs", r$pair_folder, "01_data", "harmonised_data.csv")))
+  expect("I-397: one workbook with a sheet per method, no per-method CSV, results replay identical, manifest clean",
+    file.exists(wb) && identical(readxl::excel_sheets(wb), c("ivw_mre", "egger")) && !length(Sys.glob(file.path(pd, "01_data", "analysis_data_*.csv"))) &&
+    all(vapply(r$results, function(x) identical(x$status, "ok"), TRUE)) && identical(r$replay$status, "identical") && all(manifest_check(h$dir)$status == "ok"))
+  expect("I-397: the same run again is reused", isTRUE(studio_run(h, "Demo exposure", "Demo outcome", d397$input, c("ivw_mre", "egger"))$reused))
+  pl <- .pair_payload_build(h$dir, r$pair_folder)
+  expect("I-397: the pair view reads its variants from the workbook", length(pl$variants) == 40L && is.numeric(pl$variants[[1]]$bx))
+  expect("I-397: pair_data_check reads the workbook", is.null(pair_data_check(pd, list(ivw_mre = list(list(scale = "beta"))))) || is.list(pair_data_check(pd, list(ivw_mre = list(list(scale = "beta"))))))
+  old <- file.path(pd, "01_data", "analysis_data_ivw_mre.csv"); write_analysis_csv(d397$input$data, old); manifest_register(h$dir, file.path("03_pairs", r$pair_folder, "01_data", "analysis_data_ivw_mre.csv"), role = "analysis_data")
+  r2 <- studio_run(h, "Demo exposure", "Demo outcome", d397$input, c("ivw_mre", "egger"), ci_level = 0.9)
+  arch <- list.files(file.path(h$dir, "archive"), recursive = TRUE)
+  expect("I-397: a re-run moves the earlier data files (an older pair's CSV, the workbook) to archive/ and writes the workbook again; harmonised data stays",
+    !file.exists(old) && file.exists(wb) && file.exists(hf) && any(grepl("01_data/analysis_data_ivw_mre.csv$", arch)) && any(grepl("01_data/analysis_data.xlsx$", arch)) &&
+    identical(r2$replay$status, "identical") && all(manifest_check(h$dir)$status == "ok"))
+})
+# I-398 (Windows tester, 23 Dec): the GWAS Catalog timed out on its first variant and OpenGWAS on its first batch, yet the screen read
+# "361 variants screened: 0 associations" with "(accessed )" in the sources. Now each variant is tried twice, a batch that fails is split, the
+# source stops after a few failures in a row, the variants not answered are asked again on the next run, and the shortfall is said first.
+local({
+  sd <- file.path(tempdir(), "scr398"); unlink(sd, recursive = TRUE); dir.create(sd); vv <- sprintf("rs%d", 1:120); calls <- c(gc = 0L, og = 0L); down <- TRUE
+  ogmsg <- "The query to OpenGWAS exceeded 300 seconds and timed out. Potential reasons: - You have a bad internet connection - The query was very large"
+  be <- list(gc_assoc = function(rs) { calls[["gc"]] <<- calls[["gc"]] + 1L; if (down || rs == "rs7") stop("Timeout was reached [www.ebi.ac.uk]: Connection timed out after 10001 milliseconds"); list() },
+    phewas = function(v, p, jwt) { calls[["og"]] <<- calls[["og"]] + 1L; if (down) stop(ogmsg); data.frame(id = "ukb-b-1", trait = "Trait 1", rsid = v[1], ea = "A", nea = "G", beta = .1, se = .01, p = 1e-9, n = 3e5, chr = "1", position = 100, stringsAsFactors = FALSE) },
+    ols_anc = function(e) "measurement", ens_var = function(ids, build) stats::setNames(lapply(ids, function(i) list(chr = "1", pos = 100, alleles = "A/G", consequence = "intron_variant", maf = .2, minor = "G", AFR = NA, AMR = NA, EAS = NA, EUR = NA, SAS = NA)), ids))
+  gb <- list(annot = function(ids, build) data.frame(rsid = ids, chr = "1", pos = 100, gene = "G1", distance_kb = 0, biotype = "protein_coding", consequence = "intron_variant", protein_change = NA_character_, stringsAsFactors = FALSE))
+  st <- list(catalogues = list("GWAS"), p_mode = "custom", p = "1e-5", proxies = list(on = FALSE), sources = list("opengwas", "gwascatalog"))
+  r1 <- screen_run(sd, st, vv, jwt = "tok", backend = be, gene_backend = gb, gc_pause = 0); c1 <- calls; t1 <- screen_coverage_text(r1)
+  expect("I-398: with both sources down the screen says Not screened, stops after a few failures (not 120 timeouts), gives the errors in plain words and lists no source with an empty access date",
+    !is.null(t1) && grepl("^Not screened: GWAS Catalog answered 0 of 120 variants; OpenGWAS PheWAS answered 0 of 120 variants", t1) && c1[["gc"]] == 8L && c1[["og"]] <= 4L &&
+    !any(grepl("accessed )", unlist(r1$sources), fixed = TRUE)) && is.null(r1$sources$gwascatalog) && any(grepl("No answer from www.ebi.ac.uk within 10 seconds", r1$notes, fixed = TRUE)) &&
+    any(grepl("OpenGWAS did not answer in time", r1$notes, fixed = TRUE)) && !any(grepl("Potential reasons", r1$notes, fixed = TRUE)) && any(grepl("No association source could be searched", r1$notes, fixed = TRUE)))
+  down <- FALSE; calls[] <- 0L; r2 <- screen_run(sd, st, vv, jwt = "tok", backend = be, gene_backend = gb, gc_pause = 0); t2 <- screen_coverage_text(r2)
+  expect("I-398: once the sources answer, the next run asks for the variants not answered; one variant that still fails leaves an Incomplete screen naming it",
+    calls[["gc"]] == 121L && calls[["og"]] == 3L && grepl("^Incomplete screen: GWAS Catalog answered 119 of 120 variants", t2) && !grepl("OpenGWAS", t2) &&
+    any(grepl("rs7", r2$notes)) && grepl("accessed [0-9]{4}-", r2$sources$gwascatalog) && grepl("accessed [0-9]{4}-", r2$sources$opengwas) && nrow(r2$hits) == 3L)
+  calls[] <- 0L; be$gc_assoc <- function(rs) { calls[["gc"]] <<- calls[["gc"]] + 1L; list() }; r3 <- screen_run(sd, st, vv, jwt = "tok", backend = be, gene_backend = gb, gc_pause = 0)
+  c3 <- calls; down <- TRUE; r3b <- screen_run(sd, c(st, list(refresh = TRUE)), vv, jwt = "tok", backend = modifyList(be, list(gc_assoc = function(rs) stop("Timeout was reached [www.ebi.ac.uk]: Connection timed out after 60001 milliseconds"))), gene_backend = gb, gc_pause = 0); down <- FALSE; calls <- c3
+  expect("I-409: when Query the sources again does not get through, the answers saved before are kept and the screen says so (not a silent old result)",
+    identical(screen_coverage_text(r3b), "Querying again did not get through for GWAS Catalog and OpenGWAS PheWAS; the answers saved before are shown. Press \"Query the sources again\" to retry.") && nrow(r3b$hits) == 3L &&
+    all(vapply(r3b$coverage, function(z) isTRUE(z$stale) && z$answered == 120L, TRUE)) && grepl("Querying again did not get through for ' + esc(st.map((z) => z.source).join(' and '))", paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"), fixed = TRUE))
+  expect("I-398: a third run asks only for rs7 and the screen is complete", calls[["gc"]] == 1L && calls[["og"]] == 0L && is.null(screen_coverage_text(r3)) && length(r3$coverage) == 2L)
+  B <- ens_batched(sprintf("k%d", 1:100), function(x) stop("down"), sizes = c(50L, 10L, 1L), stop_after = 3L)
+  oc <- paste(readLines(file.path(args_dir, "outlier_core.R"), warn = FALSE), collapse = "\n"); og <- paste(readLines(file.path(args_dir, "opengwas_core.R"), warn = FALSE), collapse = "\n")
+  sc <- paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n")
+  expect("I-403: the screen's requests, Earlier studies (EpiGraphDB, PubMed) and every OpenGWAS request wait 60 s for a connection (httr's default of 10 s failed on a weak connection)",
+    NET_CONNECT_S == 60 && lengths(regmatches(oc, gregexpr("httr::config(connecttimeout = NET_CONNECT_S)", oc, fixed = TRUE))) == 4L && grepl("connecttimeout = get0(\"NET_CONNECT_S\", ifnotfound = 60)", og, fixed = TRUE) &&
+    lengths(regmatches(sc, gregexpr("httr::config(connecttimeout = NET_CONNECT_S)", sc, fixed = TRUE))) == 3L && !grepl("httr::timeout(15)", sc, fixed = TRUE))
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  dir.create(file.path(tempdir(), "scr398b"), showWarnings = FALSE); lv <- character(); r4 <- screen_run(file.path(tempdir(), "scr398b"), st, c("rs1", "rs2"), jwt = NULL, backend = modifyList(be, list(gc_assoc = function(rs) stop("Timeout was reached [www.ebi.ac.uk]: Connection timed out after 60001 milliseconds"))), gene_backend = gb, gc_pause = 0, say = function(msg, i = NULL, n = NULL) lv <<- c(lv, msg))
+  expect("I-398: a source that fell short ends with a 'did not finish' line in the live steps (shown with a cross), and the resume button names the variants not answered",
+    any(grepl("^GWAS Catalog did not finish: 2 of 2 variants not answered; Screen again asks only for them$", lv)) && grepl("'Ask again for the ' + Math.max.apply(null, covShort(R).map((z) => Number(z.asked) - Number(z.answered || 0))) + ' variants not answered'", js, fixed = TRUE) &&
+    grepl("say <- function(msg, i = NULL, n = NULL) ev(\"live\", msg = if (is.null(i)) msg else", ap, fixed = TRUE))
+  expect("I-398: ens_batched with stop_after gives up after 3 failures in a row and marks every id failed", length(B$parts) == 0L && setequal(B$failed, sprintf("k%d", 1:100)) && length(B$failed) == 100L)
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  expect("I-398, I-399, I-402: the window says Not screened or Incomplete screen first; the screen buttons do not wrap; with nothing chosen the Data page does not describe simulated traits",
+    grepl("covLine(R) + '<div style=\"font-size:13px\">'", js, fixed = TRUE) && grepl("No source could be searched, so finding no association does not mean there is none.", js, fixed = TRUE) &&
+    grepl("font-size:12px;white-space:nowrap;flex:0 0 auto\">' + txt", js, fixed = TRUE) && grepl("Nothing is chosen yet. Once you pick exposures and outcomes", js, fixed = TRUE) &&
+    grepl("\"Screen done\" else if (grepl(\"^Querying again\", ct))", ap, fixed = TRUE))
+})
+# I-400 (Windows tester, 23 Dec): the check in RStudio found the radial IVW P different (3.3e-3) because RadialMR 1.2.4 on CRAN replaced the
+# t P of the pinned version with a normal P. The P is now computed in MR Studio and in the script, the same as the pinned RadialMR.
+local({
+  set.seed(3); n <- 30; bx <- rnorm(n, .1, .03); sx <- runif(n, .005, .01); by <- .2 * bx + rnorm(n, 0, .01); sy <- runif(n, .008, .012); ok <- TRUE
+  r <- RadialMR::format_radial(bx, by, sx, sy, paste0("rs", 1:n))
+  for (w in 1:3) { f <- suppressWarnings(RadialMR::ivw_radial(r, 0.05, w, 1e-4, FALSE)); g <- suppressWarnings(RadialMR::egger_radial(r, 0.05, w, FALSE))
+    ok <- ok && identical(.radial_t_p(f$coef[1, ], f$df), f$coef[1, 4]) && identical(.radial_t_p(g$coef[2, ], g$df), g$coef[2, 4]) && identical(.radial_t_p(g$coef[1, ], g$df), g$coef[1, 4]) }
+  ad <- paste(readLines(file.path(find_contracts_dir(args_dir), "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n")
+  expect("I-400: radial IVW and radial Egger P are computed as the pinned RadialMR does (identical for all three weightings); the scripts compute it too; versions bumped",
+    ok && identical(ADAPTER_RADIAL_V11$adapter_version, "1.1.2") && grepl("p = 2 * stats::pt(-abs(cf[[1]] / cf[[2]]), fit$df)", ad, fixed = TRUE) && grepl("p = 2 * stats::pt(-abs(sl[[1]] / sl[[2]]), fit$df)", ad, fixed = TRUE) &&
+    grepl("p = 2 * stats::pt(-abs(ic[[1]] / ic[[2]]), fit$df)", ad, fixed = TRUE) && !grepl("p = cf[[4]]", ad, fixed = TRUE) && !grepl("p = sl[[4]]", ad, fixed = TRUE))
+  v <- VERIFY_SCRIPT_TEXT
+  expect("I-401: when every estimate matches, the check headline says THE ESTIMATES MATCH before the minor differences",
+    grepl("RESULT: THE ESTIMATES MATCH. MINOR DIFFERENCES FOUND in other numbers", v, fixed = TRUE) && grepl("RESULT: DIFFERENCES FOUND. These do not match", v, fixed = TRUE))
+})
+# I-405 (Windows tester on a weak, unstable connection): plain-language timeout messages everywhere, with what to press; the OpenGWAS
+# timeout text no longer reads as a used-up allowance; Earlier studies tries each source twice and says when checking again failed.
+local({
+  ff <- function(m) ogw_friendly(simpleError(m)); ot <- ff("The query to OpenGWAS exceeded 300 seconds and timed out. Potential reasons: - You have maxed out your allowance")
+  expect("I-405: the OpenGWAS timeout text is a timeout (slow connection named), not a used-up allowance, so a ready-list run counts it as a connection failure instead of stopping at once",
+    grepl("took too long to answer", ot) && grepl("slow or unstable", ot) && !grepl("limited how many requests", ot) && exl_halt(ot, 0L)$halt == "" && exl_halt(ot, 0L)$run == 1L &&
+    grepl("limited how many requests", ff("Status code from OpenGWAS API: 429")) && grepl("slow or unstable", ff("Could not resolve host: api.opengwas.io")))
+  expect("I-405: network errors in plain words (connection timeout with host and seconds, total timeout, unknown host); other text kept",
+    identical(.net_err_text("Timeout was reached [api.epigraphdb.org]: Connection timed out after 60002 milliseconds"), "No answer from api.epigraphdb.org within 60 seconds. The internet connection may be slow or unstable, or a proxy or firewall may block it.") &&
+    grepl("^No answer from the server\\.", .net_err_text("Timeout was reached: Operation timed out")) && identical(.net_err_text("Could not resolve host: eutils.ncbi.nlm.nih.gov"), "eutils.ncbi.nlm.nih.gov could not be found. Check the internet connection.") &&
+    identical(.net_err_text("PubMed answered HTTP 500"), "PubMed answered HTTP 500"))
+  sd <- tempfile("prior405-"); dir.create(sd); nc <- c(me = 0L, es = 0L); mode <- "flaky"
+  be <- list(mreve = function(ex, out) { nc[["me"]] <<- nc[["me"]] + 1L; if (mode == "down" || (mode == "flaky" && nc[["me"]] == 1L)) stop("Timeout was reached [api.epigraphdb.org]: Connection timed out after 60002 milliseconds"); list() },
+    esearch = function(term) { nc[["es"]] <<- nc[["es"]] + 1L; if (mode == "down") stop("Timeout was reached [eutils.ncbi.nlm.nih.gov]: Operation timed out after 90001 milliseconds"); list(count = 1L, ids = "111") },
+    esummary = function(ids) list("111" = list(pubdate = "2024", source = "J", title = "T", authors = list(list(name = "Lee A")))))
+  a1 <- prior_evidence(sd, "BMI", "LTL", backend = be, pause = 0)
+  expect("I-405: Earlier studies tries a source again once when a request drops, so one dropped request does not fail the check", nc[["me"]] == 2L && nzchar(a1$mreve_checked) && a1$mreve_note == "" && a1$mreve_warn == "" && a1$pubmed_count == 1L)
+  mode <- "down"; a2 <- prior_evidence(sd, "BMI", "LTL", backend = be, pause = 0, refresh = TRUE); a3 <- prior_evidence(sd, "BMI", "Other", backend = be, pause = 0)
+  expect("I-405: when checking again fails, the saved answers stay and a warning says so with the date and what to press; a pair never answered says nothing was saved and what to press",
+    a2$pubmed_count == 1L && grepl("^Checking again did not get through \\(No answer from api.epigraphdb.org within 60 seconds\\. The internet connection may be slow or unstable, or a proxy or firewall may block it\\)\\. The answers saved on [0-9-]+ are shown; press \"Check again\" to retry\\.$", a2$mreve_warn) &&
+    grepl("^Checking again did not get through \\(No answer from eutils", a2$pubmed_warn) && grepl("^No answer from api.epigraphdb.org within 60 seconds\\..* Nothing was saved for this source; press \"Check the pairs not checked yet\" to try again\\.$", a3$mreve_note) && a3$mreve_checked == "")
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  expect("I-405: the card shows the warnings above each list and failed notes in the warning colour, says checks can take minutes on a slow connection, and a failed job says what to press",
+    grepl("priorWarn(r.mreve_warn) + meT", js, fixed = TRUE) && grepl("priorWarn(r.pubmed_warn) + pmT", js, fixed = TRUE) && grepl("const noteCss = ", js, fixed = TRUE) && regexpr("const noteCss = ", js) < regexpr("const meT = ", js) &&
+    grepl("on a slow connection this can take a few minutes", js, fixed = TRUE) && grepl(".net_err_text(conditionMessage(r)), \"Press the button below to try again.\")", ap, fixed = TRUE))
+  expect("I-406, I-407: with real datasets chosen, Population lists their ancestries (no simulated-only buttons) and warns when they differ; the outcome note reads plainly",
+    grepl("(anyImp ? ancChips : kinds.sim ? pops : '')", js, fixed = TRUE) && grepl("Two-sample MR assumes both samples come from the same population; Check flags each pair whose ancestries differ.", js, fixed = TRUE) &&
+    grepl("Downloaded at the instruments of %s; looked up again at the instruments of any other OpenGWAS exposure it is paired with", paste(readLines(file.path(args_dir, "studio_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
+})
+# I-408: in the live steps a screen source that fell short now crosses the lines that searched it too, not only its "did not finish" line
+if (nzchar(Sys.which("node"))) local({
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
+global.S = { lives: {} };
+eval(cst('esc') + cst('mmss') + cst('IC_') + cst('IC_OK') + grab('quietTxt') + grab('vLive'));
+S.lives.other = { open: false, t0: 0, typed: 0, lines: [{ msg: 'Searching the GWAS Catalog (1 of 361)', t: 0, done: 1 }, { msg: 'Searching the GWAS Catalog (4 of 361)', t: 1, done: 2 },
+  { msg: 'GWAS Catalog did not finish: 361 of 361 variants not answered; Screen again asks only for them', t: 2, done: 3 }, { msg: 'Searching OpenGWAS PheWAS (1 of 8)', t: 3, done: 4 }, { msg: 'Annotating variants (Ensembl GRCh37) (1 of 2)', t: 4, done: 5 }] };
+const h = vLive('x', '', false, 'other');
+console.log([(h.match(/data-ic="no"/g) || []).length, (h.match(/data-ic="ok"/g) || []).length].join(' '));)---", f)
+  o <- tryCatch(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE), error = function(e) "")
+  expect("I-408: the live steps cross the failed source's search lines and its 'did not finish' line (3 crosses), and keep ticks for the sources that answered (2)", identical(o, "3 2"))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

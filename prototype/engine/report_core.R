@@ -379,10 +379,10 @@ pair_context <- function(h, p) {
   pay <- pair_payload(h$dir, p$folder); est <- .est_df(pay); ce <- est[est$estimand == "causal_effect", , drop = FALSE]
   v <- do.call(rbind, lapply(pay$variants, function(x) data.frame(id = x$id, bx = x$bx, by = x$by, sx = x$sx, sy = x$sy, keep = x$keep, pal = is_pal(x$ea, x$oa), stringsAsFactors = FALSE)))   # Round 119 (I-127D): palindromic marker
   kept <- v[v$keep, , drop = FALSE]; Fs <- (kept$bx / kept$sx)^2
-  fstats <- tryCatch({ f <- Sys.glob(file.path(h$dir, "03_pairs", p$folder, "01_data", "analysis_data_*.csv"))[1]; dd <- utils::read.csv(f, stringsAsFactors = FALSE)   # Round 109: from the analysis data (EAF, N)
+  fstats <- tryCatch({ dd <- read_analysis_data(file.path(h$dir, "03_pairs", p$folder))   # Round 109: from the analysis data (EAF, N); Round 119 (I-397): the workbook, or the CSV of an older pair
     if (!"beta_x" %in% names(dd)) NULL else instrument_f_stats(dd[as.logical(dd$mr_keep), , drop = FALSE], p$ledger$x_scale %||% "unknown") }, error = function(e) NULL)
-  st <- pay$settings %||% list(); dt <- Sys.glob(file.path(h$dir, "03_pairs", p$folder, "01_data", "analysis_data_*.csv"))
-  dd <- if (length(dt)) utils::read.csv(dt[1], stringsAsFactors = FALSE) else NULL
+  st <- pay$settings %||% list()
+  dd <- tryCatch(read_analysis_data(file.path(h$dir, "03_pairs", p$folder)), error = function(e) NULL)
   nx <- if (!is.null(dd$n_x)) stats::median(dd$n_x, na.rm = TRUE) else NA_real_; ny <- if (!is.null(dd$n_y)) stats::median(dd$n_y, na.rm = TRUE) else NA_real_
   rc <- file.path(h$dir, "03_pairs", p$folder, "02_scripts", "00_run_all.R"); sc <- Sys.glob(file.path(h$dir, "03_pairs", p$folder, "02_scripts", "[0-9]*_*.R"))
   srcname <- function(id, role) if (startsWith(id, "lib:")) tryCatch({ r <- library_recipe(sub("^lib:", "", id)); list(file = r$original$file, pmid = r$facts$pmid %||% r$source$pmid %||% "", author = r$source$author %||% r$facts$author %||% "", year = r$source$year %||% r$facts$year %||% "", ancestry = .gwas_pop(r) %||% r$facts$ancestry %||% "unknown",   # Round 80: the GWAS population OpenGWAS gives, not the clumping panel
@@ -1240,7 +1240,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
     if (length(palx)) { sheets[["Palindromic variants"]] <- do.call(rbind, lapply(palx, `[[`, "table")); pr_ <- Filter(function(z) nrow(z$rows) > 0, palx); if (length(pr_)) sheets[["Palindromic comparison"]] <- do.call(rbind, lapply(pr_, `[[`, "rows")) }
     if (!is.null(dvr)) sheets[["Deviations from plan"]] <- if (nrow(dvr)) dvr else data.frame(item = "none", planned = "", done = "", reason = "the analysis followed the plan")
     gns <- tryCatch(genes_cached(h$dir), error = function(e) list())   # Round 119 (I-140)
-    for (i in seq_along(ctxs)) sheets[[sprintf("Pair %d variants", i)]] <- if (isTRUE(ctxs[[i]]$mv)) { f <- Sys.glob(file.path(h$dir, "03_pairs", ctxs[[i]]$p$folder, "01_data", "analysis_data_*.csv")); if (length(f)) .wb_mv_vars(utils::read.csv(f[1], stringsAsFactors = FALSE), ctxs[[i]]) else data.frame() } else .wb_vars(ctxs[[i]], gns)
+    for (i in seq_along(ctxs)) sheets[[sprintf("Pair %d variants", i)]] <- if (isTRUE(ctxs[[i]]$mv)) { d_ <- tryCatch(read_analysis_data(file.path(h$dir, "03_pairs", ctxs[[i]]$p$folder)), error = function(e) NULL); if (!is.null(d_)) .wb_mv_vars(d_, ctxs[[i]]) else data.frame() } else .wb_vars(ctxs[[i]], gns)
     for (i in seq_along(ctxs)) { lf <- loo_facts(ctxs[[i]]); if (!is.null(lf)) sheets[[sprintf("Pair %d leave-one-out", i)]] <- stats::setNames(lf, c("variant_left_out", "ivw_estimate_without", "ivw_se_without", "ivw_p_without", "wald_ratio", "wald_ratio_se", "wald_ratio_p")) }
     if (!is.null(med)) { ms <- as.data.frame(med); attr(ms, "spec") <- NULL; sheets[["Mediation"]] <- .wb_med(ms) }   # Round 98; Round 118 (I-108): not estimable flagged as in the report
     for (m in c(ldsc = "LDSC", mrlap = "MRlap", mrapss = "MR-APSS", cause = "CAUSE", lhcmr = "LHC-MR") |> names()) {   # Round 100: genome-wide methods in the supplement
@@ -1462,11 +1462,11 @@ gwas_cite <- function(s, lead = "") {
 #' Round 117 (I-57): what the run's SIMEX used, read from the pair's own script and analysis table: the variants in the table's row order
 #' after the script's filters, B (simex_b) and the seed. NULL when the pair did not run MR-Egger with SIMEX.
 simex_inputs <- function(pd) tryCatch({
-  sc <- Sys.glob(file.path(pd, "02_scripts", "*_egger_simex.R"))[1]; df <- file.path(pd, "01_data", "analysis_data_egger_simex.csv")
-  if (is.na(sc) || !file.exists(df)) return(NULL); L <- readLines(sc, warn = FALSE)
+  sc <- Sys.glob(file.path(pd, "02_scripts", "*_egger_simex.R"))[1]; d <- tryCatch(read_analysis_data(pd, "egger_simex"), error = function(e) NULL)   # Round 119 (I-397)
+  if (is.na(sc) || is.null(d)) return(NULL); L <- readLines(sc, warn = FALSE)
   val <- function(k) { x <- grep(sprintf("^%s <- ", k), L, value = TRUE)[1]; if (is.na(x)) NA_real_ else suppressWarnings(as.numeric(sub("\\s.*$", "", sub(sprintf("^%s <- ", k), "", x)))) }
   seed <- val("seed"); B <- val("simex_b"); mf <- val("min_f"); if (!is.finite(seed) || !is.finite(B)) return(NULL)
-  d <- utils::read.csv(df, stringsAsFactors = FALSE); keep <- as.logical(d$mr_keep) %in% TRUE & is.finite(d$beta_x) & is.finite(d$beta_y) & is.finite(d$se_x) & is.finite(d$se_y) & d$se_y > 0
+  keep <- as.logical(d$mr_keep) %in% TRUE & is.finite(d$beta_x) & is.finite(d$beta_y) & is.finite(d$se_x) & is.finite(d$se_y) & d$se_y > 0
   d <- d[keep, , drop = FALSE]; if (is.finite(mf)) d <- d[(d$beta_x / d$se_x)^2 >= mf, , drop = FALSE]
   list(d = data.frame(bx = d$beta_x, sx = d$se_x, by = d$beta_y, sy = d$se_y), B = as.integer(B), seed = as.integer(seed))
 }, error = function(e) NULL)
@@ -1527,8 +1527,8 @@ extra_figures <- function(cx, pk, tag, wmm, ci_level = 0.95) {
 # ---- Round 110: figures of every multivariable pair (item 12) ----
 #' The variants of a multivariable pair as its methods used them: every exposure and the outcome present, kept by harmonisation (as .mv_core).
 .mv_fig_data <- function(h, p) {
-  f <- Sys.glob(file.path(h$dir, "03_pairs", p$folder, "01_data", "analysis_data_*.csv")); if (!length(f)) return(NULL)
-  d <- utils::read.csv(f[1], stringsAsFactors = FALSE); K <- sum(grepl("^beta_x_[0-9]+$", names(d))); if (K < 2L) return(NULL)
+  d <- tryCatch(read_analysis_data(file.path(h$dir, "03_pairs", p$folder)), error = function(e) NULL); if (is.null(d)) return(NULL)   # Round 119 (I-397)
+  K <- sum(grepl("^beta_x_[0-9]+$", names(d))); if (K < 2L) return(NULL)
   bxn <- sprintf("beta_x_%d", seq_len(K)); sxn <- sprintf("se_x_%d", seq_len(K)); keep <- if ("mr_keep" %in% names(d)) as.logical(d$mr_keep) %in% TRUE else rep(TRUE, nrow(d))
   use <- keep & is.finite(d$beta_y) & is.finite(d$se_y) & d$se_y > 0 & stats::complete.cases(d[, c(bxn, sxn)])
   d <- d[use, c("variant_id", bxn, sxn, "beta_y", "se_y"), drop = FALSE]; rownames(d) <- NULL; d
@@ -2115,7 +2115,7 @@ PKG_REPOS <- c(TwoSampleMR = "MRCIEU/TwoSampleMR", MRMix = "gqi/MRMix", MRPRESSO
 r_package_list <- function(ctxs) {
   used <- unique(unlist(lapply(ctxs, function(x) x$methods))); ad <- tryCatch(param_adapters(), error = function(e) list())
   mp <- unique(unlist(lapply(intersect(used, names(ad)), function(m) names(ad[[m]]$packages %||% list()))))
-  pk <- unique(c(mp, "TwoSampleMR", "MendelianRandomization", "ggplot2", "jsonlite", "digest", "simex", "RadialMR", "MRPRESSO", "robustbase"))
+  pk <- unique(c(mp, "TwoSampleMR", "MendelianRandomization", "ggplot2", "jsonlite", "digest", "readxl", "simex", "RadialMR", "MRPRESSO", "robustbase"))
   # Round 119 (full speed check): radix order is the same in every locale, so the list (and its checksum) does not depend on the computer's language
   # Round 119 (I-314): a package a chosen method needs stays listed when it is not installed where the package is built (it was dropped,
   # so a capsule of an MVMR-GRAPPLE pair did not name GRAPPLE); the fixed packages are still listed only when installed
@@ -2524,7 +2524,7 @@ screen_facts <- function(cx, X, sets = list()) {
   b0 <- iv(cx$pay); f <- function(e) if (is.null(e)) "not estimable" else sprintf("%s (%s to %s)", .fnum(e$estimate, 3), .fnum(e$ci_lower, 3), .fnum(e$ci_upper, 3))
   res_sets <- vapply(ch, function(z) { st <- Filter(function(x) identical(x$choice, z$name), sets); e <- if (length(st)) iv(st[[1]]$pay) else NULL
     sprintf("\"%s\" dropped %d variant%s (%s): IVW %s%s", z$name, length(unlist(z$drop)), if (length(unlist(z$drop)) == 1L) "" else "s", paste(unlist(z$drop), collapse = ", "), if (is.null(e)) "not run" else f(e), if (!is.null(e) && !is.null(b0) && b0$estimate != 0) sprintf(", %+.0f%% from the primary", 100 * (e$estimate - b0$estimate) / abs(b0$estimate)) else "") }, "")
-  results <- sprintf("Instrument screen (%s -> %s): %d associations with other traits in %d of %d variants. Primary IVW %s.%s", ex, ou, nh, if (nh) length(unique(h$query_snp[!h$related])) else 0L, length(r$variants), f(b0), if (length(res_sets)) paste0(" ", paste(res_sets, collapse = "; "), ".") else "")
+  results <- sprintf("Instrument screen (%s -> %s): %s%d associations with other traits in %d of %d variants. Primary IVW %s.%s", ex, ou, if (is.null(screen_coverage_text(r))) "" else paste0(screen_coverage_text(r), " "), nh, if (nh) length(unique(h$query_snp[!h$related])) else 0L, length(r$variants), f(b0), if (length(res_sets)) paste0(" ", paste(res_sets, collapse = "; "), ".") else "")
   setr <- do.call(rbind, c(list(NULL), lapply(sets, function(x) { e <- Filter(function(y) identical(y$estimand, "causal_effect"), x$pay$estimates %||% list()); if (!length(e)) return(NULL)
     data.frame(pair = cx$p$folder %||% "", set = x$label_text %||% x$choice %||% "", choice = x$choice %||% "", method = vapply(e, function(y) .wb_method(y$method), ""), estimate = vapply(e, function(y) as.numeric(y$estimate %||% NA), 0), se = vapply(e, function(y) as.numeric(y$se %||% NA), 0), ci_lower = vapply(e, function(y) as.numeric(y$ci_lower %||% NA), 0), ci_upper = vapply(e, function(y) as.numeric(y$ci_upper %||% NA), 0), p = vapply(e, function(y) as.numeric(y$p %||% NA), 0), stringsAsFactors = FALSE) })))
   st <- data.frame(pair = cx$p$folder %||% "", setting = c("query", "items", "catalogues", "p_rule", "p_used", "proxies", "build", "date", paste0("source_", names(r$sources)), if (length(r$notes)) paste0("note_", seq_along(r$notes)), vapply(ch, function(z) paste0("choice: ", z$name), "")),
@@ -2908,8 +2908,10 @@ GRID_MAX <- 96L
 grid_dir <- function(h, p) file.path(h$dir, "05_grid", sub("^(P[0-9]+)_.*", "\\1", p$folder %||% "P00"))
 .grid_file <- function(h, p) file.path(grid_dir(h, p), "grid.json")
 #' The main analysis the grid started from (its IVW data and settings): when it changes, the saved combinations no longer apply.
-grid_basis <- function(h, p) { f <- file.path(h$dir, "03_pairs", p$folder %||% "", "01_data", "analysis_data_ivw_mre.csv"); st <- tryCatch(pair_context(h, p)$settings, error = function(e) NULL)
-  digest::digest(list(if (file.exists(f)) digest::digest(file = f, algo = "md5") else "", st, p$ex, p$out), algo = "md5") }
+# Round 119 (I-397): a pair saved before keeps its basis (the CSV's hash); a newer pair uses the hash of its ivw_mre sheet
+grid_basis <- function(h, p) { pd <- file.path(h$dir, "03_pairs", p$folder %||% ""); f <- file.path(pd, "01_data", "analysis_data_ivw_mre.csv"); st <- tryCatch(pair_context(h, p)$settings, error = function(e) NULL)
+  b <- if (file.exists(f)) digest::digest(file = f, algo = "md5") else { d <- tryCatch(read_analysis_data(pd, "ivw_mre"), error = function(e) NULL); if (is.null(d)) "" else digest::digest(d, algo = "md5") }
+  digest::digest(list(b, st, p$ex, p$out), algo = "md5") }
 grid_read <- function(h, p, check = TRUE) { f <- .grid_file(h, p); g <- if (file.exists(f)) tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) else list()
   if (check && length(g$results) && !identical(g$basis, grid_basis(h, p))) { g$results <- list(); g$stale <- TRUE }
   g }

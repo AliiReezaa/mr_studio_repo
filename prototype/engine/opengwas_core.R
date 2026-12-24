@@ -122,7 +122,8 @@ ogw_ca_candidates <- function() {
 .ogw_ca_apply <- function(path) {
   path <- normalizePath(path, winslash = "/", mustWork = FALSE)
   Sys.setenv(CURL_CA_BUNDLE = path, SSL_CERT_FILE = path)
-  if (requireNamespace("httr", quietly = TRUE)) try(httr::set_config(httr::config(cainfo = path)), silent = TRUE)
+  # I-403: every OpenGWAS request (downloads, lookups, PheWAS) waits up to NET_CONNECT_S (60 s) for a connection, not httr's 10 s
+  if (requireNamespace("httr", quietly = TRUE)) try(httr::set_config(httr::config(cainfo = path, connecttimeout = get0("NET_CONNECT_S", ifnotfound = 60))), silent = TRUE)
   .ogw_ca_state$path <- path
   path
 }
@@ -204,6 +205,10 @@ ogw_friendly <- function(e) {
   detail <- paste0(" Technical detail: ", substr(m, 1, 220))
   if (grepl("Status code from OpenGWAS API: 401|\\b401\\b|must provide a token|token.*(expired|invalid)", m, ignore.case = TRUE))
     return("OpenGWAS did not accept the access token. It may be missing, mistyped or expired (tokens last for a limited time). Create a new token at api.opengwas.io and paste it in Settings.")
+  # I-405: ieugwasr's own timeout text lists the allowance among its "Potential reasons", so it read as a used-up allowance (and stopped a
+  # ready-list run at once); it is a timeout, said as one, with the slow connection named
+  if (grepl("exceeded [0-9]+ seconds and timed out", m))
+    return("OpenGWAS took too long to answer, so the request was stopped and nothing was saved. The internet connection may be slow or unstable, or the servers busy. Try again; a download that stopped starts again from the beginning.")
   if (grepl("\\b429\\b|too many|allowance|rate limit", m, ignore.case = TRUE))
     return("OpenGWAS has limited how many requests this token can make for now. Nothing was lost. Wait a while and try again.")
   if (grepl("\\b403\\b|forbidden", m, ignore.case = TRUE)) return("OpenGWAS refused access to this dataset with your token.")
@@ -211,9 +216,9 @@ ogw_friendly <- function(e) {
   if (grepl("\\b5[0-9][0-9]\\b|bad gateway|unavailable|server error", m, ignore.case = TRUE))
     return("OpenGWAS is not answering properly at the moment (a server error on their side). Try again later. Imported files and saved studies still work.")
   if (grepl("timed out|timeout", m, ignore.case = TRUE) && !grepl("resolve host|failed to connect|connection refused", m, ignore.case = TRUE))   # Round 116 (I-17)
-    return("OpenGWAS took too long to answer, so the request was stopped and nothing was saved. Its servers may be busy; proxy searches on a dataset with few variants (a genotyping array) are the slowest. Try again later, choose an imputed copy of the same GWAS, or turn proxies off to see how many instruments are found directly.")
+    return("OpenGWAS took too long to answer, so the request was stopped and nothing was saved. The internet connection may be slow or unstable, or its servers busy; proxy searches on a dataset with few variants (a genotyping array) are the slowest. Try again later, choose an imputed copy of the same GWAS, or turn proxies off to see how many instruments are found directly.")
   if (grepl("resolve host|could not resolve|timed out|timeout|failed to connect|connection (refused|reset)|ssl|certificate|curl|network|unreachable|cannot open the connection", m, ignore.case = TRUE))
-    return(paste0("Cannot reach OpenGWAS. Check the internet connection (or a firewall or proxy) and try again. Imported files and saved studies still work.", detail))
+    return(paste0("Cannot reach OpenGWAS. Check the internet connection (it may be slow or unstable, or a firewall or proxy may block it) and try again. Imported files and saved studies still work.", detail))
   paste0("OpenGWAS returned an unexpected answer: ", substr(m, 1, 240))
 }
 .ogw_do <- function(expr) {

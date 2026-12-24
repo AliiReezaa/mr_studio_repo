@@ -389,7 +389,8 @@ screen_settings_clean <- function(s) {
   list(query = q, items = items, catalogues = cats, p_mode = pm, p = p, proxies = list(on = on, pop = pop, r2 = r2), build = if (grepl("38", s$build %||% "37")) "GRCh38" else "GRCh37", sources = src, refresh = isTRUE(s$refresh))
 }
 .ens_base <- function(build) if (identical(build, "GRCh38")) "https://rest.ensembl.org" else "https://grch37.rest.ensembl.org"
-.jget <- function(url, query = list(), timeout = 60) { r <- httr::GET(url, query = query, httr::add_headers(Accept = "application/json"), httr::timeout(timeout)); httr::stop_for_status(r); httr::content(r, as = "parsed", simplifyVector = FALSE) }
+# I-403: requests wait NET_CONNECT_S (studio_core.R) for a connection; httr's default of 10 s failed on a weak connection
+.jget <- function(url, query = list(), timeout = 60) { r <- httr::GET(url, query = query, httr::add_headers(Accept = "application/json"), httr::timeout(timeout), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r); httr::content(r, as = "parsed", simplifyVector = FALSE) }
 .num1_ol <- function(x) { x <- suppressWarnings(as.numeric(x)); if (length(x)) x[1] else NA_real_ }
 screen_backend <- function() list(
   gc_assoc = function(rs) { out <- list(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/associations", list(rs_id = rs, size = 200, page = pg)); a <- d$`_embedded`$associations %||% list()
@@ -403,12 +404,12 @@ screen_backend <- function() list(
   phewas = function(variants, p, jwt) as.data.frame(ieugwasr::phewas(variants, pval = p, opengwas_jwt = jwt), stringsAsFactors = FALSE),
   ens_rsid = function(chr, pos, build) { g <- .jget(sprintf("%s/overlap/region/human/%s:%s-%s", .ens_base(build), chr, pos, pos), list(feature = "variation")); ids <- vapply(g, function(x) as.character(x$id %||% ""), ""); ids <- ids[grepl("^rs[0-9]+$", ids)]; if (length(ids)) ids[1] else NA_character_ },
   ens_gene = function(g, build) { x <- if (grepl("^ENSG", g)) .jget(sprintf("%s/lookup/id/%s", .ens_base(build), g)) else .jget(sprintf("%s/lookup/symbol/homo_sapiens/%s", .ens_base(build), g)); list(chr = as.character(x$seq_region_name), start = as.numeric(x$start), end = as.numeric(x$end), symbol = x$display_name %||% g, id = x$id %||% g) },
-  ens_var = function(ids, build) { r <- httr::POST(sprintf("%s/variation/homo_sapiens", .ens_base(build)), body = list(ids = as.list(ids)), encode = "json", query = list(pops = 1), httr::add_headers(Accept = "application/json"), httr::timeout(90)); httr::stop_for_status(r)
+  ens_var = function(ids, build) { r <- httr::POST(sprintf("%s/variation/homo_sapiens", .ens_base(build)), body = list(ids = as.list(ids)), encode = "json", query = list(pops = 1), httr::add_headers(Accept = "application/json"), httr::timeout(90), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r)
       x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
       lapply(x, function(v) { m <- Filter(function(z) grepl("^([0-9]{1,2}|X|Y)$", z$seq_region_name %||% ""), v$mappings %||% list()); m1 <- if (length(m)) m[[1]] else list(); fr <- list()
         for (pp in SCREEN_POPS) { z <- Filter(function(y) identical(y$population, paste0("1000GENOMES:phase_3:", pp)), v$populations %||% list()); fr[[pp]] <- if (length(z)) paste(vapply(z, function(y) sprintf("%s=%.3f", y$allele, as.numeric(y$frequency)), ""), collapse = ",") else NA_character_ }
         c(list(chr = m1$seq_region_name %||% NA_character_, pos = .num1_ol(m1$start), alleles = m1$allele_string %||% NA_character_, consequence = v$most_severe_consequence %||% NA_character_, maf = .num1_ol(v$MAF), minor = v$minor_allele %||% NA_character_), fr) }) },
-  ldproxy = function(rs, pop, r2, tok, build) { r <- httr::GET("https://ldlink.nih.gov/LDlinkRest/ldproxy", query = list(var = rs, pop = pop, r2_d = "r2", window = 500000, genome_build = if (identical(build, "GRCh38")) "grch38" else "grch37", token = tok), httr::timeout(120)); httr::stop_for_status(r)
+  ldproxy = function(rs, pop, r2, tok, build) { r <- httr::GET("https://ldlink.nih.gov/LDlinkRest/ldproxy", query = list(var = rs, pop = pop, r2_d = "r2", window = 500000, genome_build = if (identical(build, "GRCh38")) "grch38" else "grch37", token = tok), httr::timeout(120), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r)
       tx <- httr::content(r, as = "text", encoding = "UTF-8"); if (grepl("\"error\"", tx)) stop(sub('.*"error"\\s*:\\s*"([^"]*)".*', "\\1", tx)); d <- utils::read.delim(text = tx, stringsAsFactors = FALSE)
       d <- d[is.finite(d$R2) & d$R2 >= r2 & d$RS_Number != rs & grepl("^rs", d$RS_Number), , drop = FALSE]; lapply(seq_len(nrow(d)), function(i) list(proxy = d$RS_Number[i], r2 = d$R2[i], alleles = d$Correlated_Alleles[i])) },
   ols_anc = function(efo) { pre <- sub("_.*$", "", efo); iri <- if (pre == "EFO") paste0("http://www.ebi.ac.uk/efo/", efo) else paste0("http://purl.obolibrary.org/obo/", efo)
@@ -441,10 +442,21 @@ screen_category <- function(labels) { l <- tolower(paste(labels, collapse = " | 
   ord <- if ("measurement" %in% tolower(trimws(labels))) c(names(SCREEN_CAT_RULES)[SCREEN_CAT_RULES %in% ms], names(SCREEN_CAT_RULES)[!SCREEN_CAT_RULES %in% ms]) else names(SCREEN_CAT_RULES)   # an EFO measurement term is grouped as a measurement first
   for (k in ord) if (grepl(k, l)) return(SCREEN_CAT_RULES[[k]]); "Other" }
 .screen_words <- function(x) { w <- unique(unlist(strsplit(tolower(gsub("[^A-Za-z0-9 ]", " ", paste(x, collapse = " "))), " +"))); setdiff(w[nchar(w) >= 5], c("disease", "disorder", "level", "levels", "measurement", "trait", "other", "unspecified", "diagnosis", "self", "reported", "number", "count", "total")) }
+# I-398: asks f for each key in turn; a key that fails is tried once more after a pause, and one that still fails is left out of the answers
+# (attribute "failed", so lookup_map does not store it as not found and the next run asks only for it). After stop_after keys in a row
+# fail, the source is taken to be unreachable and the rest are not asked (each would wait for its own timeout).
+.screen_each <- function(keys, f, label, say, stop_after = 4L, pause = 2) {
+  o <- list(); failed <- character(); err <- NULL; run_err <- 0L
+  for (i in seq_along(keys)) { if (run_err >= stop_after) { failed <- c(failed, keys[i]); next }
+    say(label, i, length(keys)); r <- tryCatch(f(keys[i]), error = function(e) e)
+    if (inherits(r, "error")) { Sys.sleep(pause); r <- tryCatch(f(keys[i]), error = function(e) e) }
+    if (inherits(r, "error")) { failed <- c(failed, keys[i]); err <- err %||% .net_err_text(conditionMessage(r)); run_err <- run_err + 1L } else { o[[keys[i]]] <- r; run_err <- 0L } }
+  structure(o, failed = failed, err = err) }
 #' Runs the screen for the variants of one pair (or a typed list, gene or region). own: the pair's own dataset IDs (left out); qtraits: the
 #' exposure and outcome traits (hits on them or close relatives are shown apart and never counted). say(msg, done, total) reports progress.
-screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, backend = screen_backend(), gene_backend = ogw_backend(), own = character(), qtraits = character(), say = function(...) NULL, offline = FALSE) {
-  s <- screen_settings_clean(settings); notes <- character(); src_used <- list(); day <- format(Sys.Date()); rf <- isTRUE(s$refresh)
+screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, backend = screen_backend(), gene_backend = ogw_backend(), own = character(), qtraits = character(), say = function(...) NULL, offline = FALSE, gc_pause = 5) {
+  if (!offline) try(httr::set_config(httr::config(connecttimeout = NET_CONNECT_S)), silent = TRUE)   # I-403: also for ieugwasr::phewas
+  s <- screen_settings_clean(settings); notes <- character(); src_used <- list(); cover <- list(); day <- format(Sys.Date()); rf <- isTRUE(s$refresh)
   note_err <- function(r, what) if (!is.null(r$error)) notes <<- c(notes, paste0(what, ": ", r$error))
   # A. what to query
   q <- switch(s$query, instruments = variants[grepl("^rs[0-9]+$", variants)], list = s$items, gene = character(), region = character()); regions <- character()
@@ -467,18 +479,25 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
   allq <- unique(c(q, prx$proxy_snp)); H <- list()
   # J. sources
   if ("GWAS" %in% s$catalogues && "gwascatalog" %in% s$sources) {
-    r <- lookup_map(study_dir, "screen_gwascatalog", allq, function(k) { o <- list(); for (i in seq_along(k)) { say("Searching the GWAS Catalog", i, length(k)); o[[k[i]]] <- list(assoc = backend$gc_assoc(k[i])) }; o }, version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
-    note_err(r, "GWAS Catalog"); H <- c(H, unlist(lapply(r$items, function(z) z$assoc), recursive = FALSE)); src_used$gwascatalog <- sprintf("GWAS Catalog REST API v2 (accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) }
+    r <- lookup_map(study_dir, "screen_gwascatalog", allq, function(k) .screen_each(k, function(x) list(assoc = backend$gc_assoc(x)), "Searching the GWAS Catalog", say, pause = gc_pause), version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
+    note_err(r, "GWAS Catalog"); H <- c(H, unlist(lapply(r$items, function(z) z$assoc), recursive = FALSE)); cover$gwascatalog <- list(source = "GWAS Catalog", asked = length(allq), answered = length(r$items), stale = rf && !offline && !is.null(r$error))
+    if (length(r$items) < length(allq)) say(sprintf("GWAS Catalog did not finish: %d of %d variants not answered; Screen again asks only for them", length(allq) - length(r$items), length(allq)))
+    if (length(r$items)) src_used$gwascatalog <- sprintf("GWAS Catalog REST API v2 (accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) }
   ogc <- intersect(s$catalogues, c("GWAS", "eQTL", "pQTL", "mQTL"))
   if (length(ogc) && "opengwas" %in% s$sources) { if (is.null(jwt)) notes <- c(notes, "OpenGWAS PheWAS needs an OpenGWAS token (Settings); it was not searched.") else {
     keys <- c(allq, regions); pq <- format(thr, scientific = TRUE)
-    r <- lookup_map(study_dir, paste0("screen_opengwas_p", pq), keys, function(k) { o <- list(); ch <- split(k, ceiling(seq_along(k) / 100))
-      for (j in seq_along(ch)) { say("Searching OpenGWAS PheWAS", j, length(ch)); d <- backend$phewas(ch[[j]], thr, jwt)
-        for (x in ch[[j]]) { dd <- if (is.null(d) || !nrow(d)) d[0, , drop = FALSE] else if (grepl("^rs", x)) d[d$rsid == x, , drop = FALSE] else { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); d[as.character(d$chr) == sub(":.*$", "", x) & as.numeric(d$position) >= a[1] & as.numeric(d$position) <= a[2], , drop = FALSE] }
-          o[[x]] <- list(assoc = .screen_ogw_assoc(dd, x)) } }; o },
+    # I-398: batches of 50 (100 timed out on a slow connection); a batch that fails is split (10, then one by one), and after 3 failures
+    # in a row the rest is left for the next run; what arrived is kept
+    r <- lookup_map(study_dir, paste0("screen_opengwas_p", pq), keys, function(k) { o <- list()
+      B <- ens_batched(k, function(x) list(keys = x, d = tryCatch(backend$phewas(x, thr, jwt), error = function(e) stop(.net_err_text(conditionMessage(e)), call. = FALSE))), sizes = c(50L, 10L, 1L), say = function(j, n) say("Searching OpenGWAS PheWAS", j, n), stop_after = 3L)
+      for (part in B$parts) { d <- part$d
+        for (x in part$keys) { dd <- if (is.null(d) || !nrow(d)) d[0, , drop = FALSE] else if (grepl("^rs", x)) d[d$rsid == x, , drop = FALSE] else { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); d[as.character(d$chr) == sub(":.*$", "", x) & as.numeric(d$position) >= a[1] & as.numeric(d$position) <= a[2], , drop = FALSE] }
+          o[[x]] <- list(assoc = .screen_ogw_assoc(dd, x)) } }; structure(o, failed = B$failed, err = B$err) },
       version = sprintf("OpenGWAS PheWAS (ieugwasr %s), P < %s", tryCatch(as.character(utils::packageVersion("ieugwasr")), error = function(e) "?"), pq), offline = offline, refresh = rf)
     note_err(r, "OpenGWAS PheWAS"); oh <- unlist(lapply(r$items, function(z) z$assoc), recursive = FALSE); oh <- Filter(function(h) h$catalogue %in% ogc, oh %||% list()); H <- c(H, oh)
-    src_used$opengwas <- sprintf("OpenGWAS PheWAS (ieugwasr::phewas; accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) } }
+    cover$opengwas <- list(source = "OpenGWAS PheWAS", asked = length(keys), answered = length(r$items), stale = rf && !offline && !is.null(r$error))
+    if (length(r$items) < length(keys)) say(sprintf("OpenGWAS PheWAS did not finish: %d of %d variants not answered; Screen again asks only for them", length(keys) - length(r$items), length(keys)))
+    if (length(r$items)) src_used$opengwas <- sprintf("OpenGWAS PheWAS (ieugwasr::phewas; accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) } }
   if ("methQTL" %in% s$catalogues) notes <- c(notes, SCREEN_METHQTL_NOTE)
   # G. one row per association, proxies mapped back to the queried variant with their alleles aligned
   cat_meta <- tryCatch(ogw_catalogue_read(), error = function(e) NULL)
@@ -507,7 +526,8 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
     gene_distance_kb = vapply(q, function(x) as.numeric(gl$items[[x]]$distance_kb %||% NA), 0, USE.NAMES = FALSE), protein_change = vapply(q, function(x) as.character(gl$items[[x]]$protein_change %||% NA), "", USE.NAMES = FALSE), stringsAsFactors = FALSE)
   annot$pos_grch37[grepl("^NA", annot$pos_grch37)] <- NA; annot$pos_grch38[grepl("^NA", annot$pos_grch38)] <- NA
   if (!length(src_used) && !identical(s$catalogues, "None")) notes <- c(notes, "No association source could be searched.")
-  list(settings = s, p_used = thr, date = day, variants = q, regions = regions, proxies = prx, hits = hits, annot = annot, notes = unique(notes),
+  # I-398: per source, how many of the variants asked were answered; the result says the screen is incomplete when one fell short
+  list(settings = s, p_used = thr, date = day, variants = q, regions = regions, proxies = prx, hits = hits, annot = annot, notes = unique(notes), coverage = unname(cover),
        sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)", categories = "EFO ancestors from OLS4 for GWAS Catalog traits; OpenGWAS category or trait words otherwise")))
 }
 #' K, N. A saved choice: drop every variant with a hit on a ticked trait or category (in the chosen catalogues, at or below its P, proxies
@@ -523,9 +543,17 @@ screen_choice_drop <- function(res, ch) {
   ids <- unique(intersect(ids, res$variants)); list(ids = ids, why = why[ids])
 }
 #' P. Files of the screen in the pair folder (so the capsule and the replay check carry them) and the decisions table.
+# I-398: NULL when every source answered every variant it was asked; otherwise one sentence naming each source that fell short
+# I-409: a source whose "Query the sources again" did not get through (stale) is said too: the answers saved before are shown
+screen_coverage_text <- function(r) { st <- Filter(function(z) isTRUE(z$stale), r$coverage %||% list())
+  stl <- if (length(st)) sprintf("Querying again did not get through for %s; the answers saved before are shown. Press \"Query the sources again\" to retry.", paste(vapply(st, function(z) z$source, ""), collapse = " and ")) else NULL
+  cv <- Filter(function(z) as.numeric(z$answered %||% 0) < as.numeric(z$asked %||% 0), r$coverage %||% list()); if (!length(cv)) return(stl)
+  none <- all(vapply(cv, function(z) as.numeric(z$answered %||% 0) == 0, TRUE)) && length(cv) == length(r$coverage)
+  sprintf("%s: %s. %s", if (none) "Not screened" else "Incomplete screen", paste(vapply(cv, function(z) sprintf("%s answered %d of %d variants", z$source, as.integer(z$answered %||% 0), as.integer(z$asked)), ""), collapse = "; "),
+    paste(c(if (none) "No source could be searched, so finding no association does not mean there is none." else "Associations of the variants not answered are missing; screening again asks only for those.", stl), collapse = " ")) }
 screen_write <- function(study_dir, folder, res, choices = list()) {
   rel <- file.path("03_pairs", folder, "09_instrument_screen"); d <- file.path(study_dir, rel); dir.create(d, recursive = TRUE, showWarnings = FALSE)
-  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
+  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, coverage = res$coverage %||% list(), choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
   if (is.data.frame(res$hits) && nrow(res$hits)) utils::write.csv(res$hits, file.path(d, "screen_hits.csv"), row.names = FALSE, na = "")
   utils::write.csv(res$annot, file.path(d, "variant_annotation.csv"), row.names = FALSE, na = "")
   dec <- screen_decisions(res, choices); if (nrow(dec)) utils::write.csv(dec, file.path(d, "screen_decisions.csv"), row.names = FALSE, na = "")
@@ -537,7 +565,7 @@ screen_write_choices <- function(study_dir, folder, res, choices = list(), full 
   rel <- file.path("03_pairs", folder, "09_instrument_screen"); d <- file.path(study_dir, rel)
   if (!file.exists(file.path(d, "variant_annotation.csv")) || (is.data.frame(res$hits) && nrow(res$hits) && !file.exists(file.path(d, "screen_hits.csv")))) { if (is.function(full)) { X <- full(); return(screen_write(study_dir, folder, X$res, choices)) } }
   dir.create(d, recursive = TRUE, showWarnings = FALSE)
-  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
+  jsonlite::write_json(list(settings = res$settings, p_used = res$p_used, date = res$date, sources = res$sources, notes = res$notes, coverage = res$coverage %||% list(), choices = choices), file.path(d, "screen_settings.json"), auto_unbox = TRUE, pretty = TRUE, null = "null", na = "null", digits = NA)
   dec <- screen_decisions(res, choices); if (nrow(dec)) utils::write.csv(dec, file.path(d, "screen_decisions.csv"), row.names = FALSE, na = "")
   f <- list.files(d); tryCatch(.screen_register(study_dir, rel, f), error = function(e) NULL); invisible(f) }
 # Round 119 (I-166): files of the screen folder unchanged (size and time) since this process registered them are not hashed again

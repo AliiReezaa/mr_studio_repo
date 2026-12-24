@@ -258,7 +258,7 @@ BG_ACTIONS$reviewer_check <- function(h, a, ev) {   # Round 119 (I-139): the rev
 
 BG_ACTIONS$prior_check <- function(h, a, ev) {   # Round 119 (I-138): earlier evidence (EpiGraphDB MR-EvE, PubMed) for the chosen datasets, cached in the study
           req(h); r <- tryCatch(prior_study(h$dir, a$ex, a$out, a$med, offline = isTRUE(settings_read()$offline), refresh = isTRUE(a$refresh)), error = function(e) e)
-          ev("prior", key = a$key %||% "", ok = !inherits(r, "error"), res = if (!inherits(r, "error")) r, msg = if (inherits(r, "error")) paste("Earlier studies could not be checked:", conditionMessage(r)) else "")
+          ev("prior", key = a$key %||% "", ok = !inherits(r, "error"), res = if (!inherits(r, "error")) r, msg = if (inherits(r, "error")) paste("Earlier studies could not be checked:", .net_err_text(conditionMessage(r)), "Press the button below to try again.") else "")
         }
 
 BG_ACTIONS$pop_closest <- function(h, a, ev) {   # Round 119 (I-130): closest 1000 Genomes subpopulation of each dataset of the analysed pairs
@@ -275,12 +275,12 @@ BG_ACTIONS$screen_run <- function(h, a, ev) {   # Round 119 (I-118): instrument 
           pay <- if (!is.null(a$folder)) tryCatch(pair_payload(h$dir, a$folder), error = function(e) NULL) else NULL; vars <- if (length(a$ids)) as.character(unlist(a$ids)) else vapply(pay$variants %||% list(), function(v) as.character(v$id %||% ""), ""); key <- a$key %||% a$folder %||% "_free"
           if (!length(prs) && !is.null(a$ex)) p <- list(ex = a$ex, out = a$out)
           ids <- as.character(c(unlist(p$ex), unlist(p$out))); own <- unlist(lapply(ids, function(i) tryCatch(ds_identity(i)$id, error = function(e) NULL))); qt <- unlist(lapply(ids, function(i) tryCatch(ds_identity(i)$trait, error = function(e) NULL)))
-          say <- function(msg, i, n) ev("live", msg = sprintf("%s (%d of %d)", msg, i, n), why = "Only rsIDs, positions, gene names or regions are sent; every answer is saved in the study.", act = "screen_run")
+          say <- function(msg, i = NULL, n = NULL) ev("live", msg = if (is.null(i)) msg else sprintf("%s (%d of %d)", msg, i, n), why = "Only rsIDs, positions, gene names or regions are sent; every answer is saved in the study.", act = "screen_run")
           r <- tryCatch(screen_run(h$dir, a$settings %||% list(), vars, ogw_token_get(), own = own, qtraits = qt, say = say, offline = isTRUE(settings_read()$offline)), error = function(e) e)   # offline mode: answers saved in the study only
           if (inherits(r, "error")) { ev("screen", ok = FALSE, folder = key, dir = h$dir, msg = conditionMessage(r)); return() }
           sc <- ui_state_get(h$con, "screen", attach = FALSE) %||% list(); old <- sc[[key]]; ch <- old$choices %||% list(); ch <- lapply(ch, function(z) { z$drop <- as.list(screen_choice_drop(r, z)$ids); z })
           sc[[key]] <- list(res = r, choices = ch, folder = a$folder); ui_state_set(h$con, "screen", sc); if (!is.null(a$folder)) tryCatch(screen_write(h$dir, a$folder, r, ch), error = function(e) NULL)
-          ev("screen", ok = TRUE, folder = key, dir = h$dir, data = sc[[key]], msg = sprintf("Screen done: %d variants, %d associations at P at or below %s.%s", length(r$variants), NROW(r$hits), format(signif(r$p_used, 3)), if (length(r$notes)) paste0(" ", paste(r$notes, collapse = " ")) else ""))
+          ev("screen", ok = TRUE, folder = key, dir = h$dir, data = sc[[key]], msg = sprintf("%s: %d variants, %d associations at P at or below %s.%s", { ct <- screen_coverage_text(r); if (is.null(ct)) "Screen done" else if (grepl("^Querying again", ct)) "Screen done with the answers saved before (querying again did not get through)" else "Screen incomplete" }, length(r$variants), NROW(r$hits), format(signif(r$p_used, 3)), if (length(r$notes)) paste0(" ", paste(r$notes, collapse = " ")) else ""))
         }
 
 BG_ACTIONS$mediation <- function(h, a, ev) { t <- "mediation"   # Round 57: write and run the mediation script over the study's mediation pairs

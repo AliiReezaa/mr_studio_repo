@@ -21,7 +21,7 @@
 .ci_param <- list(ci_level = list(type = "double", default = 0.95, min = 0.5, max = 0.999))
 
 ADAPTER_IVW_MRE <- mrgui_adapter(
-  id = "ivw_mre", adapter_version = "1.0.0",
+  id = "ivw_mre", adapter_version = "1.0.1",
   label = "Inverse-variance weighted (multiplicative random effects)",
   input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 2, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
@@ -51,7 +51,7 @@ ADAPTER_IVW_MRE <- mrgui_adapter(
   })
 
 ADAPTER_EGGER <- mrgui_adapter(
-  id = "egger", adapter_version = "1.0.0", label = "MR-Egger",
+  id = "egger", adapter_version = "1.0.1", label = "MR-Egger",
   input_kind = "pair_iv", estimands = c("causal_effect", "pleiotropy_intercept"),
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),

@@ -55,8 +55,8 @@ expect("both methods finished with status ok", all(vapply(r1$results, function(x
 t <- DBI::dbGetQuery(con, "SELECT task_id, task_type, state FROM tasks ORDER BY task_id")
 expect("two tasks of type script are done", nrow(t) == 2L && all(t$task_type == "script") && all(t$state == "done"))
 expect("all pair subfolders exist", all(dir.exists(file.path(pair, PAIR_SUBFOLDERS))))
-expect("delivered files: data CSV, scripts, console, result tables, replay record",
-       all(file.exists(file.path(pair, c("01_data/analysis_data_ivw_mre.csv", "02_scripts/00_run_all.R", "02_scripts/01_ivw_mre.R",
+expect("delivered files: data workbook, scripts, console, result tables, replay record",
+       all(file.exists(file.path(pair, c("01_data/analysis_data.xlsx", "02_scripts/00_run_all.R", "02_scripts/01_ivw_mre.R",
          "02_scripts/02_egger.R", "03_console/run_all_console.txt", "04_tables/ivw_mre_estimates.csv", "04_tables/egger_estimates.csv",
          "07_replay_check/replay_check.json")))))
 ctx0 <- list(seed = 1L)
@@ -74,7 +74,8 @@ expect("the stored script hash equals the file on disk", identical(rr$script_sha
 
 # ---- manifest ----------------------------------------------------------------------------------
 chk <- manifest_check(study)
-expect("MANIFEST.csv exists and lists every delivered file (none missing, modified or untracked)", file.exists(file.path(study, "MANIFEST.csv")) && nrow(chk) == 14L && all(chk$status == "ok"))
+# Round 119 (I-397): 13 files, the two methods' data now in one workbook (it was one CSV per method, 14 files)
+expect("MANIFEST.csv exists and lists every delivered file (none missing, modified or untracked)", file.exists(file.path(study, "MANIFEST.csv")) && nrow(chk) == 13L && all(chk$status == "ok"))
 mf <- manifest_read(study)
 expect("manifest has the agreed columns and 64-character hashes", identical(names(mf), MANIFEST_COLS) && all(nchar(mf$sha256) == 64))
 expect("the project database mirrors the manifest", DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM manifest")$n == nrow(mf))

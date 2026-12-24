@@ -38,7 +38,7 @@ expect("v1.0.0 adapters still build without emit_script (additive)", is.null(ADA
 
 # ---- emission is deterministic and clean (C6.2 rules 1-3) ----------------------------------
 spec <- list(exposure_id = input$exposure_id, outcome_id = input$outcome_id, outcome_scale = input$outcome_scale,
-             data_file = "analysis_data_ivw_mre.csv", estimates_file = "ivw_mre_estimates.csv",
+             data_file = "analysis_data.xlsx", data_sheet = "ivw_mre", estimates_file = "ivw_mre_estimates.csv",
              diagnostics_file = "ivw_mre_diagnostics.csv")
 p_ivw <- resolve_params(ADAPTER_IVW_MRE_V11, list())
 s1 <- ADAPTER_IVW_MRE_V11$emit_script(spec, p_ivw, SEED)$method_script
@@ -51,6 +51,16 @@ expect("script calls the package function with every argument written out",
        grepl("ci_level <- 0.95", s1) && grepl("set.seed\\(123456\\)", s1) && grepl("RNGkind\\(\"Mersenne-Twister\"", s1))
 expect("script contains no app code (no source() of engine files, no mrgui calls)",
        !grepl("mrgui|adapter\\.R|runner\\.R|canonical\\.R", s1))
+expect("Round 119 (I-397): the script reads its own sheet of the workbook with readxl, as utils::read.csv read the CSV",
+       grepl("DATA_FILE <- file.path(\"01_data\", \"analysis_data.xlsx\")", s1, fixed = TRUE) && grepl("DATA_SHEET <- \"ivw_mre\"", s1, fixed = TRUE) &&
+       grepl("dat <- read_analysis_sheet(DATA_FILE, DATA_SHEET)", s1, fixed = TRUE) && !grepl("read.csv(DATA_FILE", s1, fixed = TRUE) && grepl("requireNamespace(\"readxl\"", s1, fixed = TRUE))
+wbd <- data.frame(variant_id = c("rs1", "rs2", "rs3"), ea = c("A", "T", "G"), oa = c("G", "C", NA), beta_x = c(0.1234567890123456789, -1e-300, NA), se_x = c(1/3, 2/3, 1e300),
+                  n_x = c(100000L, 2L, NA), mr_keep = c(TRUE, FALSE, NA), odd = c(Inf, NaN, -Inf), harmonise_action = c("aligned", "flipped", "dropped_palindromic"), stringsAsFactors = FALSE)
+wbf <- tempfile(fileext = ".xlsx"); write_analysis_workbook(list(ivw_mre = wbd, egger = wbd[1:2, ]), wbf); csvf <- tempfile(fileext = ".csv"); write_analysis_csv(wbd, csvf)
+wbf2 <- tempfile(fileext = ".xlsx"); write_analysis_workbook(list(ivw_mre = wbd, egger = wbd[1:2, ]), wbf2)
+expect("Round 119 (I-397): a workbook sheet reads back identical to the 17-digit CSV read with utils::read.csv, and the same data gives the same bytes",
+       identical(read_analysis_sheet(wbf, "ivw_mre"), utils::read.csv(csvf, stringsAsFactors = FALSE)) && identical(nrow(read_analysis_sheet(wbf, "egger")), 2L) &&
+       identical(unname(tools::md5sum(wbf)), unname(tools::md5sum(wbf2))))
 expect("hint text appears as a comment next to the setting", grepl("# Confidence level: Width of the confidence interval", s1))
 expect("different settings give a different script", !identical(s1,
        ADAPTER_IVW_MRE_V11$emit_script(spec, resolve_params(ADAPTER_IVW_MRE_V11, list(ci_level = 0.9)), SEED)$method_script))
@@ -61,7 +71,8 @@ methods <- list(list(adapter = ADAPTER_IVW_MRE_V11, input = input, params = list
                 list(adapter = ADAPTER_EGGER_V11, input = input, params = list()))
 info <- materialise_pair(pair, methods, SEED)
 expect("pair folder has data, scripts and master script",
-       file.exists(file.path(pair, "01_data", "analysis_data_ivw_mre.csv")) &&
+       file.exists(file.path(pair, "01_data", "analysis_data.xlsx")) && identical(readxl::excel_sheets(file.path(pair, "01_data", "analysis_data.xlsx")), c("ivw_mre", "egger")) &&
+       !length(Sys.glob(file.path(pair, "01_data", "analysis_data_*.csv"))) &&
        file.exists(file.path(pair, "02_scripts", "00_run_all.R")) && file.exists(file.path(pair, "02_scripts", "01_ivw_mre.R")))
 run <- run_in_dir(pair, run_pair_script(pair))
 expect("master script runs in a fresh R (--vanilla) with exit status 0", run$status == 0L)
