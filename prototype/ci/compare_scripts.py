@@ -2,10 +2,12 @@
 For every operating system the pipeline saves the pair folder that the script tests produced.
 This compares, against the first operating system (alphabetically):
   1. the generated R scripts: must be byte-identical (they contain no date, user or path);
-  2. the analysis data tables: numbers within 1e-12 relative;
+  2. the analysis data tables: numbers within 1e-12 relative (CSV files, and every sheet of the workbook
+     analysis_data.xlsx, read with the standard library so the runner needs no extra package);
   3. the result tables written by running the scripts: numbers within 1e-8 relative.
 Usage: python3 compare_scripts.py <reports_dir>"""
-import csv, glob, os, sys
+import csv, glob, os, re, sys, zipfile
+import xml.etree.ElementTree as ET
 
 TOL_DATA, TOL_RESULT = 1e-12, 1e-8
 root = sys.argv[1]
@@ -19,8 +21,46 @@ if len(pairs) < 2:
     print("fewer than two operating systems saved a script pair; nothing to compare"); sys.exit(1)
 
 def read_csv(path):
-    with open(path, newline="") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         return list(csv.reader(f))
+
+NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+      "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+      "pr": "http://schemas.openxmlformats.org/package/2006/relationships"}
+
+def col_index(ref):
+    n = 0
+    for ch in re.match(r"[A-Z]+", ref).group(0):
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+def read_xlsx(path):
+    """Sheets of a workbook as {name: rows}, in workbook order; cells as text, empty cells as ''."""
+    z = zipfile.ZipFile(path)
+    shared = []
+    if "xl/sharedStrings.xml" in z.namelist():
+        for si in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", NS):
+            shared.append("".join(t.text or "" for t in si.iter("{%s}t" % NS["m"])))
+    rels = {r.get("Id"): r.get("Target") for r in ET.fromstring(z.read("xl/_rels/workbook.xml.rels")).findall("pr:Relationship", NS)}
+    out = {}
+    for sh in ET.fromstring(z.read("xl/workbook.xml")).find("m:sheets", NS).findall("m:sheet", NS):
+        target = rels[sh.get("{%s}id" % NS["r"])].lstrip("/")
+        target = target if target.startswith("xl/") else "xl/" + target
+        rows = []
+        for row in ET.fromstring(z.read(target)).iter("{%s}row" % NS["m"]):
+            cells = {}
+            for c in row.findall("m:c", NS):
+                t, v = c.get("t"), c.find("m:v", NS)
+                if t == "inlineStr":
+                    val = "".join(x.text or "" for x in c.iter("{%s}t" % NS["m"]))
+                elif t == "s":
+                    val = shared[int(v.text)]
+                else:
+                    val = "" if v is None or v.text is None else v.text
+                cells[col_index(c.get("r"))] = val
+            rows.append([cells.get(j, "") for j in range(max(cells) + 1)] if cells else [])
+        out[sh.get("name")] = rows
+    return out
 
 def is_num(x):
     try:
@@ -29,8 +69,19 @@ def is_num(x):
         return False
 
 def compare_tables(ref_path, other_path, tol, label):
-    a, b = read_csv(ref_path), read_csv(other_path)
-    if len(a) != len(b) or a[0] != b[0]:
+    if ref_path.lower().endswith(".xlsx"):
+        sa, sb = read_xlsx(ref_path), read_xlsx(other_path)
+        if list(sa) != list(sb):
+            print(f"FAIL {label}: sheet lists differ ({', '.join(sa)} vs {', '.join(sb)})"); return 1
+        return sum(compare_rows(sa[n], sb[n], tol, f"{label} sheet {n}") for n in sa)
+    if not ref_path.lower().endswith(".csv"):
+        same = open(ref_path, "rb").read() == open(other_path, "rb").read()
+        print(f"{'PASS' if same else 'FAIL'} {label}: {'byte-identical' if same else 'files differ'}")
+        return 0 if same else 1
+    return compare_rows(read_csv(ref_path), read_csv(other_path), tol, label)
+
+def compare_rows(a, b, tol, label):
+    if len(a) != len(b) or not a or a[0] != b[0]:
         print(f"FAIL {label}: shape or header differs"); return 1
     worst, bad = 0.0, 0
     for ra, rb in zip(a[1:], b[1:]):
