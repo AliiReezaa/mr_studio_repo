@@ -82,7 +82,15 @@ jobs:
             echo "attempt $attempt failed; trying again in 60 s"; rm -rf "$RUNNER_TEMP/build_runtime"; sleep 60
           done
           # Round 65: mixtools (import of lhcMR) from conda-forge where it is built; on macOS arm64 it is built from source later.
-          if [[ "${{ matrix.id }}" != "macos-arm64" ]]; then micromamba install -y -p "$RUNNER_TEMP/build_runtime" -c conda-forge r-mixtools; fi
+          # Round 120 (I-426): build-94 (run 52219613963) installed r-mixtools with no other spec, so the solver moved the whole runtime to
+          # R 4.6.2 (conda-forge's new R 4.6 builds of mixtools) and replaced the pinned mgsub 1.7.3 by the broken 2.0.0; GenomicSEM then
+          # failed to load. Every spec of runtime.yml (R 4.5 and the pins) is now given with mixtools, and a changed R stops the build here.
+          if [[ "${{ matrix.id }}" != "macos-arm64" ]]; then
+            specs=$(awk '/^dependencies:/{f=1;next} f && /^[^ #]/{f=0} f && /^ *- /{sub(/^ *- */,""); sub(/ *#.*/,""); print}' prototype/ci/runtime.yml)
+            micromamba install -y -p "$RUNNER_TEMP/build_runtime" -c conda-forge $specs r-mixtools
+            micromamba list -p "$RUNNER_TEMP/build_runtime" | grep -E "^ *r-base +4\.5\." || { echo "r-base is no longer 4.5 after installing r-mixtools"; exit 1; }
+            micromamba list -p "$RUNNER_TEMP/build_runtime" | grep -E "^ *r-mgsub +1\.7\.3" || { echo "r-mgsub is no longer 1.7.3 after installing r-mixtools"; exit 1; }
+          fi
           micromamba env export -p "$RUNNER_TEMP/build_runtime" --explicit > "runtime-lock-${{ matrix.id }}.txt"
           rm -f prototype/runtime/README.txt
           mv "$RUNNER_TEMP/build_runtime"/* prototype/runtime/

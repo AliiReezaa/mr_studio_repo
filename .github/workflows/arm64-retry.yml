@@ -1,0 +1,39 @@
+# Round 120 (I-425): since 22 Dec 2026 GitHub has had too few Apple silicon (macOS arm64) hosted runners. A job that gets no runner is
+# cancelled about 15 minutes after it was queued, with no step run ("The job was not acquired by Runner of type hosted even after multiple
+# attempts"), and the build had to be started again by hand (5 attempts on 22 Dec). This re-runs the failed jobs of a prototype run, up to
+# 6 attempts in all, only when the Apple silicon job was cancelled before any step ran and every other build job passed. A real test
+# failure is never re-run.
+name: arm64-retry
+
+on:
+  workflow_run:
+    workflows: [prototype]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Re-run when the Apple silicon job got no runner
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATT/jobs")
+          arm=$(jq -r '[.jobs[] | select(.name | test("macos-arm64"))][0] | "\(.conclusion) \(.steps | length)"' <<< "$jobs")
+          other=$(jq -r '[.jobs[] | select(.name | test("^build")) | select(.name | test("macos-arm64") | not) | select(.conclusion != "success")] | length' <<< "$jobs")
+          echo "Attempt $ATT: Apple silicon job $arm; other build jobs not passed: $other"
+          if [ "$arm" = "cancelled 0" ] && [ "$other" = "0" ] && [ "$ATT" -lt 6 ]; then
+            sleep 60
+            gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
+            echo "Started attempt $((ATT + 1))."
+          else
+            echo "Nothing to re-run."
+          fi
