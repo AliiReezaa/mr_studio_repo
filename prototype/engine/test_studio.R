@@ -4667,11 +4667,26 @@ local({ ex <- function(d, ok) expect(d, tryCatch(ok, error = function(e) FALSE))
   ex("Round 119 I-393 (Windows CI, build of 015966e): the diagnostics child writes each step to a file of its own, so a crash is found from that file alone, not from the console streams or the exit status",
     grepl("mk <- function(...) cat(..., ", dcc, fixed = TRUE) && grepl("stdout = outf, stderr = errf", dcc, fixed = TRUE) && !grepl("stdout = outf, stderr = outf", dcc, fixed = TRUE) &&
     !grepl("identical(as.integer(st), 0L) &&", dcc, fixed = TRUE) && grepl("readLines(mf, warn = FALSE)", dcc, fixed = TRUE))
-  ex("Round 119 I-376: the data-source links above the exposure and outcome lists stay on one line",
-    grepl('<div class="mrs-srcl" style="display:flex;flex-wrap:nowrap;gap:10px;padding:0 4px;margin-top:-4px;white-space:nowrap">', js, fixed = TRUE) &&
+  ex("Round 119 I-376, Round 120 I-414: the data-source links above the exposure and outcome lists never break inside a label; a narrow column moves a whole link to the next line instead of running into the other column",
+    grepl('<div class="mrs-srcl" style="display:flex;flex-wrap:wrap;gap:4px 10px;padding:0 4px;margin-top:-4px">', js, fixed = TRUE) && !grepl('flex-wrap:nowrap;gap:10px;padding:0 4px', js, fixed = TRUE) &&
     grepl("cursor:pointer;white-space:nowrap;flex:0 0 auto\">' + lab + '</button>'", js, fixed = TRUE) && grepl("<section style=\"flex:1 1 330px;min-width:0;", js, fixed = TRUE))
   ex("Round 119 I-395 (Windows tester, 23 Dec): Exposures and Outcomes stay side by side in a two-column grid at any window width",
     grepl("'<div class=\"exout-pair\" style=\"flex:1 1 100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start\">' + sect('Exposures', ex, 'ex', S.ex.length) + sect('Outcomes', out, 'out', S.out.length) + '</div>'", js, fixed = TRUE))
+  ex("Round 120 I-415 (Windows tester, 28 Dec): the source and ancestry badges of a trait card are stacked, so the name and details keep their width",
+    grepl("'</span><span style=\"flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:6px\">' + (r.src === 'Imported'", js, fixed = TRUE) && grepl("esc(r.anc) + '</span></span></button>';", js, fixed = TRUE))
+  ex("Round 120 I-416: multivariable results list MVMR-IVW (the main estimate) first, then the methods in the order of the methods list",
+    grepl("meth = Array.from(new Set(est.map((e) => e.method))).sort((a, b) => mIx(a) - mIx(b))", js, fixed = TRUE))
+  ex("Round 120 I-417, I-418: the multivariable forest plot gives each exposure its own axis, and its value column is as wide as its longest text",
+    grepl("const block = (id) => {", js, fixed = TRUE) && grepl("'ch;font-size:12px;text-align:right;white-space:nowrap'", js, fixed = TRUE) && !grepl("margin:4px 282px 0 142px", js, fixed = TRUE))
+  ex("Round 120 I-419, I-420: an odds ratio near 1 keeps the digits that differ from 1, and the footnote writes exp(log OR) without a superscript",
+    grepl("const orF = (b) =>", js, fixed = TRUE) && lengths(regmatches(js, gregexpr("fx(Math.exp(", js, fixed = TRUE))) == 1L && grepl("(odds ratio = exp(log OR))", js, fixed = TRUE) && !grepl("e<sup>log OR</sup>", js, fixed = TRUE))
+  ex("Round 120 I-422, I-423: the side card of the Data, Methods, Check and Publish steps is narrower, so the lists keep their width; the MVMR table keeps the exposure in view and shows conditional F next to it",
+    lengths(regmatches(js, gregexpr("<aside style=\"flex:1 1 260px;min-width:240px;max-width:320px;box-sizing:border-box;padding:20px;", js, fixed = TRUE))) == 4L &&
+    !grepl("<aside style=\"flex:1 1 300px;max-width:380px;box-sizing", js, fixed = TRUE) && grepl("const stk = 'position:sticky;left:0;z-index:1;background:var(--panel);'", js, fixed = TRUE) &&
+    grepl("Exposure</th><th style=\"padding:8px 16px 8px 0;font-weight:500;text-align:right\">Conditional F", js, fixed = TRUE))
+  ex("Round 120 I-424 (reported on every system): choosing an option in a dialog keeps the dialog where it was; the dialog keeps its own scroll positions, the page counting skips it, and the clicked control stays in place",
+    grepl("function dlgKeep(r) {", js, fixed = TRUE) && grepl("function dlgRestore(r, k) {", js, fixed = TRUE) && grepl("dlg: dlgKeep(r) }, seen = {}, M = dlgRoot(r);", js, fixed = TRUE) &&
+    lengths(regmatches(js, gregexpr("if (M && M.contains(e)) return;", js, fixed = TRUE))) == 2L && grepl("dlgRestore(r, keep.dlg);", js, fixed = TRUE))
   ex("Round 119 I-377: a dialog opens at its top; focusing its main button does not scroll it (OpenGWAS download settings)",
     grepl("if (f) f.focus({ preventScroll: true }); }", js, fixed = TRUE) && grepl("if (opening) { const dl = modal.querySelector('[role=\"dialog\"]') || modal; dl.scrollTop = 0; }", js, fixed = TRUE) &&
     !grepl("if (f) f.focus(); } modalOpen = true; }", js, fixed = TRUE)) })
@@ -7514,5 +7529,32 @@ const h = vLive('x', '', false, 'other');
 console.log([(h.match(/data-ic="no"/g) || []).length, (h.match(/data-ic="ok"/g) || []).length].join(' '));)---", f)
   o <- tryCatch(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE), error = function(e) "")
   expect("I-408: the live steps cross the failed source's search lines and its 'did not finish' line (3 crosses), and keep ticks for the sources that answered (2)", identical(o, "3 2"))
+})
+local({   # Round 120 (I-421): a binary dataset still on the 0/1 scale is analysed as beta (no odds ratio); converted or log odds data stay log_or
+  ge <- globalenv(); old <- get("dataset_validate_cached", envir = ge); on.exit(assign("dataset_validate_cached", old, envir = ge))
+  b10 <- data.frame(level = "REVIEW", code = "B10", what = "Effects on the 0/1 scale", found = "", action = "", stringsAsFactors = FALSE)
+  none <- b10[0, ]
+  assign("dataset_validate_cached", function(name, root = NULL) b10, envir = ge)
+  a <- .eff_scale(list(trait = "cts", facts = list(kind = "binary")))
+  b <- .eff_scale(list(trait = "cts", facts = list(kind = "binary"), scale_conversion = list(date = "2026-12-28", k = 0.02)))
+  cc <- .eff_scale(list(trait = "bmi", facts = list(kind = "continuous")))
+  assign("dataset_validate_cached", function(name, root = NULL) none, envir = ge)
+  d <- .eff_scale(list(trait = "t2d", facts = list(kind = "binary")))
+  src <- paste(c(deparse(library_pair_input), deparse(ogw_mv_input)), collapse = "\n")
+  expect("Round 120 I-421: binary effects on the 0/1 scale are analysed as beta, converted or log odds effects as log_or, continuous as beta; pairs and MVMR use it",
+    identical(a, "beta") && identical(b, "log_or") && identical(cc, "beta") && identical(d, "log_or") &&
+    grepl("sc <- .eff_scale(ou$recipe", src, fixed = TRUE) && grepl("scx <- .eff_scale(ex$recipe", src, fixed = TRUE) && grepl("outcome_scale = .eff_scale(od$recipe", src, fixed = TRUE) &&
+    !grepl('"binary")) "log_or" else "beta"', src, fixed = TRUE))
+})
+local({   # Round 120 (I-413): the key of a pair of exposures does not depend on the locale, and answers saved under a locale's order are found
+  ge <- globalenv(); old <- get("ui_state_get", envir = ge); on.exit(assign("ui_state_get", old, envir = ge))
+  lc <- Sys.getlocale("LC_COLLATE"); on.exit(suppressWarnings(Sys.setlocale("LC_COLLATE", lc)), add = TRUE)
+  k1 <- .mvo_key("lib:a2", "lib:B1"); for (l in c("en_US.UTF-8", "English_United States.1252", "C")) if (nzchar(suppressWarnings(Sys.setlocale("LC_COLLATE", l)))) break
+  k2 <- .mvo_key("lib:B1", "lib:a2"); suppressWarnings(Sys.setlocale("LC_COLLATE", "C")); k3 <- .mvo_key("lib:a2", "lib:B1")
+  assign("ui_state_get", function(con, key) list("lib:a2 & lib:B1" = list(a = "lib:a2", b = "lib:B1", answer = "zero", saved_at = "2026-12-26 10:00:00")), envir = ge)
+  g <- mv_overlap_get(list(con = NULL))
+  expect("Round 120 I-413: the key of a pair of exposures is in byte order in every locale (as the app sorts it), and an answer saved under another order is found under it",
+    identical(k1, "lib:B1 & lib:a2") && identical(k2, k1) && identical(k3, k1) && identical(names(g), "lib:B1 & lib:a2") && identical(g[[1]]$a, "lib:B1") && identical(g[[1]]$answer, "zero") &&
+    length(Filter(function(pr) is.null(g[[.mvo_key(pr[1], pr[2])]]), mv_overlap_pairs(c("lib:a2", "lib:B1")))) == 0L)
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

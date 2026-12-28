@@ -472,6 +472,15 @@ pthr_words <- function(pt, ex_ids, root = studies_root()) {
 .ui_pthr <- function(x) { v <- suppressWarnings(as.numeric(unlist(x))); if (length(v) == 1L && is.finite(v) && v > 0) v else NULL }
 #' Round 109: action, the harmonisation action 1, 2 or 3 chosen by the analyst (NULL: 1 for forward-strand files, else 2).
 #' Round 119 (I-127): pal holds cut and nofreq, only for the palindromic sensitivity runs.
+#' Round 120 (I-421): the scale of a dataset's effects in the analysis. A binary GWAS gives log odds ratios, unless its effects are on the 0/1
+#' (linear) scale (validator row B10, for example BOLT-LMM in UK Biobank) and were not converted: those are differences in risk, so "beta",
+#' and no odds ratio is shown for them. A converted dataset (scale_conversion) is on the log odds scale.
+.eff_scale <- function(rec, name = rec$trait, root = studies_root()) {
+  if (!identical(rec$facts$kind, "binary")) return("beta")
+  if (!is.null(rec$scale_conversion)) return("log_or")
+  r <- tryCatch(dataset_validate_cached(name, root), error = function(e) NULL)
+  if (is.data.frame(r) && nrow(r) && any(r$code %in% "B10" & r$level %in% "REVIEW" & r$what %in% "Effects on the 0/1 scale")) "beta" else "log_or"
+}
 library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = MAF_MIN, action = NULL, pal = NULL, clump = NULL) {
   ties <- match.arg(ties)
   ex <- library_dataset(sub("^lib:", "", exp_id), root); ou <- library_dataset(sub("^lib:", "", out_id), root)
@@ -592,8 +601,8 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   eaf_rows <- do.call(rbind, lapply(ec, `[[`, "rows")); led$eaf_check <- lapply(ec, function(z) z[setdiff(names(z), "rows")])
   if (is.data.frame(eaf_rows) && "side" %in% names(eaf_rows)) { mp_ <- c(ds_identity_recipe(ex$recipe)$label, ds_identity_recipe(ou$recipe)$label); names(mp_) <- c(ex$recipe$trait, ou$recipe$trait)   # Round 119 (I-121): the table names datasets by trait and ID
     hit_ <- eaf_rows$side %in% names(mp_); eaf_rows$side[hit_] <- unname(mp_[eaf_rows$side[hit_]]) }
-  sc <- if (identical(ou$recipe$facts$kind, "binary")) "log_or" else "beta"
-  scx <- if (identical(ex$recipe$facts$kind, "binary")) "log_or" else "beta"
+  sc <- .eff_scale(ou$recipe, sub("^lib:", "", out_id), root)   # Round 120 (I-421): beta when a binary dataset is still on the 0/1 scale
+  scx <- .eff_scale(ex$recipe, sub("^lib:", "", exp_id), root)
   list(exposure_label = ex$recipe$trait, outcome_label = ou$recipe$trait, simulated = FALSE, ledger = led, selection = sel, eaf_rows = eaf_rows,
        anc_x = ex$recipe$facts$ancestry %||% "?", anc_y = ou$recipe$facts$ancestry %||% "?", gpop_x = .gwas_pop(ex$recipe), gpop_y = .gwas_pop(ou$recipe), ukb_both = isTRUE(ex$recipe$facts$ukb) && isTRUE(ou$recipe$facts$ukb),   # Round 80: gpop_*: the GWAS's own population (OpenGWAS) besides the panel used
        source_x = ex$recipe$source$id %||% NULL, source_y = ou$recipe$source$id %||% NULL,

@@ -382,7 +382,7 @@ ogw_mv_input <- function(exp_ids, out_id, root = studies_root()) {
   list(exposure_label = paste(ex, collapse = " + "), outcome_label = od$recipe$trait, simulated = FALSE, gpop_x = .gwas_pop(ds[[1]]$recipe), gpop_y = .gwas_pop(od$recipe), anc_x = ds[[1]]$recipe$facts$ancestry %||% "?", anc_y = od$recipe$facts$ancestry %||% "?",
        exposure_labels = ex, ledger = list(mv = s$recipe$ledger), from_opengwas = TRUE,
        input = list(kind = "multi_iv", data = d, exposure_id = paste(unlist(exp_ids), collapse = "|"), outcome_id = out_id,
-                    outcome_scale = if (identical(od$recipe$facts$kind, "binary")) "log_or" else "beta", exposure_scale = "beta"))
+                    outcome_scale = .eff_scale(od$recipe, sub("^lib:", "", out_id), root), exposure_scale = "beta"))   # Round 120 (I-421)
 }
 
 # ---- Round 72e: which variants drive the heterogeneity of an MVMR pair -------------------------------------------------------------
@@ -409,8 +409,16 @@ mv_review <- function(h, folder) {
 # LDSC can run (GenomicSEM and LD scores installed), otherwise the correlation of the z-scores of null variants (P > 0.5 in both).
 # Both are reported when both are available. The value enters MVMR as mv_r_i_j (covariance = r x SE_i x SE_j, as phenocov_mvmr).
 MV_OVL_ANSWERS <- c("none", "some", "zero", "known")   # Round 118 (I-98): shared but not estimated (0), or a known value
-.mvo_key <- function(a, b) paste(sort(c(a, b)), collapse = " & ")
-mv_overlap_get <- function(h) { x <- tryCatch(ui_state_get(h$con, "mv_overlap"), error = function(e) NULL); if (is.list(x)) x else list() }
+#' Round 120 (I-413): the two exposures of a pair in byte order (method "radix", the order of the app's own sort), whatever the locale of
+#' the R process: the app, a background job and another system could put two names in a different order, so an answer was saved under a
+#' key that the validation did not find. Answers saved under a locale's order are found again by mv_overlap_get.
+.mvo_key <- function(a, b) paste(sort(as.character(c(a, b)), method = "radix"), collapse = " & ")
+mv_overlap_get <- function(h) { x <- tryCatch(ui_state_get(h$con, "mv_overlap"), error = function(e) NULL); if (!is.list(x) || !length(x)) return(list())
+  out <- list()
+  for (k in names(x)) { e <- x[[k]]; if (!is.list(e) || is.null(e$a) || is.null(e$b)) { if (is.null(out[[k]])) out[[k]] <- e; next }
+    ab <- sort(as.character(c(e$a, e$b)), method = "radix"); e$a <- ab[1]; e$b <- ab[2]; kk <- .mvo_key(ab[1], ab[2]); o <- out[[kk]]
+    if (is.null(o) || as.character(e$saved_at %||% "") >= as.character(o$saved_at %||% "")) out[[kk]] <- e }
+  out }
 .mvo_write <- function(h, ov) {
   rel <- "01_study_plan/exposure_overlap.json"; dir.create(file.path(h$dir, "01_study_plan"), recursive = TRUE, showWarnings = FALSE)
   atomic_write_text(file.path(h$dir, rel), jsonlite::toJSON(unname(ov), auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA))
@@ -421,7 +429,7 @@ mv_overlap_set <- function(h, a, b, answer, r = NULL, r_note = NULL, note = NULL
   if (!nzchar(a) || !nzchar(b) || identical(a, b)) stop("The pair of exposures is missing.")
   if (!(answer %in% MV_OVL_ANSWERS)) stop("Choose one of: No, different cohorts; Yes, some people are in both; Yes, but do not estimate it; or I know the correlation.")
   if (answer == "known") { r <- suppressWarnings(as.numeric(r)); if (length(r) != 1L || !is.finite(r) || abs(r) >= 1) stop("Type the correlation as a number between -1 and 1.") }
-  ov <- mv_overlap_get(h); k <- .mvo_key(a, b); old <- ov[[k]] %||% list(); ab <- sort(c(a, b))
+  ov <- mv_overlap_get(h); k <- .mvo_key(a, b); old <- ov[[k]] %||% list(); ab <- sort(c(a, b), method = "radix")
   e <- list(a = ab[1], b = ab[2], answer = answer, saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   if (answer == "some" && identical(old$answer, "some")) e <- utils::modifyList(old, e)   # a correlation already calculated is kept
   pr <- mv_overlap_prior(h, a, b); if (.ovl_conflict(pr, answer)) { nt <- trimws(substr(gsub("[[:cntrl:]]+", " ", as.character(note %||% "")), 1, 500))   # Round 118 (I-106)
