@@ -422,6 +422,19 @@ eaf_panel_check <- function(d, eaf, ds_dir, ancestry, trait, dir = ld_panel_dir(
                max_difference = if (any(judged)) max(abs(e - pan)[judged]) else NA_real_), list(rows = rows))
 }
 
+# Round 121 (I-432): the sentence of an outcome lookup about its lost instruments. An ancestry without a panel (Mixed, not reported) stopped
+# with an error that was read as "the panel is not installed". Such an outcome is now judged with the European panel, and this is said.
+proxy_why <- function(missing, rsq = 0.8, maf = 0.42, label = "", dir = ld_panel_dir(), bin = plink_bin()) {
+  pc <- ogw_pop_code(label); own <- !is.na(pc) && !is.na(ld_pop_for(pc)); pop <- if (own) pc else "EUR"; lb <- as.character(label %||% "")[1]
+  note <- if (own) "" else sprintf(" The ancestry of this GWAS (%s) has no 1000 Genomes panel of its own, so the European panel was used.", if (is.na(lb) || !nzchar(lb)) "not reported" else lb)
+  why <- tryCatch(proxy_reasons(missing, rsq, maf, pop, dir, bin), error = function(e) NULL)
+  if (!is.null(why)) return(list(why = why, text = paste0("Why no proxy: ", paste(sprintf("%s: %s", why$variant_id, why$why), collapse = "; "), ".", note)))
+  text <- if (!any(grepl("^rs[0-9]+$", missing))) "The lost variants have no rsID, so no proxy could be searched." else
+    if (!all(file.exists(file.path(dir, paste0(pop, c(".bed", ".bim", ".fam")))))) sprintf("Why no proxy was found cannot be told without the 1000 Genomes %s reference panel (Settings > Data and access).", pop) else
+    "Why no proxy was found could not be worked out: PLINK is missing or stopped with an error."
+  list(why = NULL, text = text)
+}
+
 # ---- Round 109: why an instrument missing in the outcome had no proxy ----
 #' For each instrument OpenGWAS could not find in the outcome (directly or by proxy), the reason, from the 1000 Genomes panel of the
 #' outcome's ancestry: not in the panel; no other variant with r2 >= rsq within 500 kb (with the best r2 found); every proxy at that r2

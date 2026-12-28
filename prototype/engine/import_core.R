@@ -659,6 +659,7 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
               build_saved = if ((facts$build %||% "unknown") %in% c("37", "38")) "GRCh37" else "as in the file (build not known)", liftover = if (identical(facts$build, "38")) LIFTOVER_CHAIN[c("file", "sha256", "source")] else NULL,
               usable_as_exposure = isTRUE(facts$role %in% c("exposure", "either")) && (identical(facts$independent, "yes") || identical(facts$independent, "clump")),
               usable_as_outcome = facts$role %in% c("outcome", "either"), usable_in_runs = TRUE, sample_size_note = IMPORT_N_NOTE)
+  rec$n_file <- n_range(d$n)
   if (!is.null(fcn)) rec$file_counts <- fcn
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
   rec
@@ -705,6 +706,29 @@ library_dataset <- function(trait, root = studies_root()) {
 }
 #' Round 84: the recipe of a Data library dataset, without reading its table (a complete GWAS has millions of rows: reading one to know
 #' its variant count held up the Results page for 10 to 14 s).
+# Round 121 (I-431): the sample size of a dataset. One total from the source or the user; otherwise the file's own column, which gives N
+# per variant. Before, only a typed total was read, so a file with an N column was shown as "N unknown" and its N was left out of the draft.
+n_range <- function(n) { n <- suppressWarnings(as.numeric(n)); n <- n[is.finite(n) & n > 0]; if (length(n)) list(min = min(n), max = max(n)) else NULL }
+.n_file_cache <- new.env(parent = emptyenv())
+#' The range of N in the saved table of a dataset imported before the range was kept in its recipe. A table over 20 MB is not read for this.
+n_range_saved <- function(trait, root = studies_root()) {
+  f <- lib_table_path(file.path(library_dir(root), basename(trait)), "standardised"); i <- file.info(f)
+  if (is.na(i$size) || i$size > 20e6) return(NULL)
+  k <- paste(f, i$size, as.numeric(i$mtime))
+  if (is.null(.n_file_cache[[k]])) .n_file_cache[[k]] <- list(r = tryCatch(n_range(lib_table_read(dirname(f), "standardised")$n), error = function(e) NULL))
+  .n_file_cache[[k]]$r
+}
+#' "188,577", or "170,000 to 188,577 per variant"; "" when no sample size is known.
+dataset_n_text <- function(rec, root = studies_root()) {
+  num <- function(x) { x <- suppressWarnings(as.numeric(x %||% NA)); if (length(x) == 1L && is.finite(x) && x > 0) x else NA_real_ }
+  fm <- function(x) format(round(x), big.mark = ",", scientific = FALSE, trim = TRUE)
+  n <- num(rec$facts$n); if (is.na(n)) n <- num(rec$facts$ncase) + num(rec$facts$ncontrol)
+  if (is.finite(n)) return(fm(n))
+  r <- rec$n_file %||% (if (length(rec$trait)) n_range_saved(rec$trait, root) else NULL)
+  if (is.null(r)) "" else if (round(r$min) == round(r$max)) fm(r$max) else sprintf("%s to %s per variant", fm(r$min), fm(r$max))
+}
+#' The same text for a data source of the report; a source without it falls back to its total N.
+src_n <- function(s) { if (length(s$n_txt)) return(as.character(s$n_txt)[1]); n <- as.character(s$n %||% "")[1]; if (is.na(n) || !nzchar(n)) "" else format(as.numeric(n), big.mark = ",", scientific = FALSE) }
 library_recipe <- function(trait, root = studies_root()) {
   rf <- file.path(library_dir(root), basename(trait), "recipe.json")
   if (!file.exists(rf)) stop("The dataset \"", trait, "\" is not in the Data library any more.")

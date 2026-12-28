@@ -494,7 +494,7 @@ mr_server <- function(engine_dir) {
         keep_awake_stop()
         if (!lab_mode() && isTRUE(settings_read()$notify)) notify_done("MR Studio", sprintf("%s %s: %d of %d pair%s saved.", if (nzchar(rq$study)) rq$study else "The analysis", if (stopped) "stopped" else "finished", rq$ok + rq$done_before, rq$total, if (rq$total == 1) "" else "s"))
         evs(rq$name, "run_queue_done", stopped = stopped); return(invisible()) }
-      a <- rq$pairs[[rq$k]]; rq$k <- rq$k + 1L; rq$t_start <- Sys.time()
+      a <- rq$pairs[[rq$k]]; a$check <- rq$check; rq$k <- rq$k + 1L; rq$t_start <- Sys.time()
       # Round 83: the pair runs in a background process; its messages reach the screen as it sends them, and the next pair starts when it ends
       job <- tryCatch(bg_start(rq$dir, "run_pair", a, act = "run_all"), error = function(e) e)
       if (inherits(job, "error")) { evs(rq$name, "pair_done", i = a$i, ok = FALSE, msg = conditionMessage(job)); later::later(run_queue_step, 0.05); return(invisible()) }
@@ -569,7 +569,7 @@ mr_server <- function(engine_dir) {
       for (o in orph) bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev("bg_finished", study = name))
       intr <- tryCatch(bg_interrupted_runs(h$dir), error = function(e) list())   # Round 119 (I-345): after bg_orphan_runs, which marks the dead ones
       orph <- lapply(orph, function(o) o[c("started", "pair")])
-      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
+      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, check = check_opts_get(h), notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
     }
 
     # Round 55: individual-level file for the MVMR covariances. Only its header is read here; the covariances are computed on request.
@@ -612,6 +612,7 @@ mr_server <- function(engine_dir) {
     observeEvent(input$act, {
       a <- input$act; t <- a$t
       old_act <- options(mrstudio.act = t); on.exit({ options(old_act); if (!identical(t, "run_all") && !(t %in% names(BG_ACTIONS))) ev("live_end", act = t) }, add = TRUE)   # Round 80: the screen closes this action's box
+      tryCatch(check_opts_use(check_opts_for(rv$h, a)), error = function(e) check_opts_use(NULL))   # Round 121 (I-428, I-430): the open study's instrument settings, or those of the saved pair the action names
       tryCatch((function() switch(t,
         init = {
           s <- settings_read(); root <- studies_root()
@@ -707,6 +708,8 @@ mr_server <- function(engine_dir) {
         scale_convert = bg_go("scale_convert", a),   # Round 119 (I-291, option 3)
         scale_counts = { r <- tryCatch(library_scale_counts_set(sub("^lib:", "", as.character(a$id %||% "")), a$ncase, a$ncontrol, a$source), error = function(e) e)   # Round 119 (I-294)
           ev("scale_counts_done", id = a$id, ok = !inherits(r, "error"), msg = if (inherits(r, "error")) conditionMessage(r) else "") },
+        check_opts_save = { req(rv$h); r <- tryCatch(check_opts_set(rv$h, a$opts %||% list()), error = function(e) e)   # Round 121 (I-428, I-430)
+          ev("check_opts", ok = !inherits(r, "error"), opts = if (inherits(r, "error")) check_opts_get(rv$h) else r, msg = if (inherits(r, "error")) conditionMessage(r) else "") },
         plan_update = { req(rv$h); study_plan_save(rv$h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg))) },
         journal_presets = ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list())),   # Round 119 (I-154)
         journal_presets_save = { er <- tryCatch({ journal_presets_save(a$presets %||% list()); NULL }, error = function(e) conditionMessage(e)); ev("journal_presets", data = tryCatch(journal_presets(), error = function(e) list()), error = er) },
@@ -787,7 +790,7 @@ mr_server <- function(engine_dir) {
           if (length(orph)) stop(sprintf("A run is already going on in \"%s\": the pair %s, started at %s before MR Studio was closed, is still finishing in the background. Wait until it ends (a message appears), then run again: pairs already saved are reused.", basename(rv$h$dir), orph[[1]]$pair, orph[[1]]$started))
           if (is.null(protocol_get(rv$h)) && !any(vapply(ui_state_get(rv$h$con, "pairs") %||% list(), function(p) !is.null(p$folder), TRUE))) { pr0 <- tryCatch(protocol_write(rv$h, a$pairs), error = function(e) NULL)   # Round 119 (I-148): the plan before the first result
             if (!is.null(pr0)) ev("annot", notes = annot_screen(rv$h), what = "protocol_auto") }
-          rq$dir <- rv$h$dir; rq$name <- study_id(rv$h$dir); rq$pairs <- a$pairs; rq$k <- 1L; rq$pause <- FALSE; rq$stop <- FALSE; rq$ok <- 0L; rq$total <- as.integer(a$total %||% length(a$pairs)); rq$study <- a$study %||% ""
+          rq$dir <- rv$h$dir; rq$name <- study_id(rv$h$dir); rq$pairs <- a$pairs; rq$check <- check_opts_get(rv$h); rq$k <- 1L; rq$pause <- FALSE; rq$stop <- FALSE; rq$ok <- 0L; rq$total <- as.integer(a$total %||% length(a$pairs)); rq$study <- a$study %||% ""
           if (identical(length(a$pairs), rq$total)) tryCatch(prune_pairs(rv$h$con, a$pairs), error = function(e) NULL)   # Round 101: a full run drops pairs no longer in the design
           if (length(a$design)) tryCatch(ui_state_set(rv$h$con, "design", a$design), error = function(e) NULL)   # Round 108: the pairs of this run, kept so a study reopened before they all finished still shows them
           if (identical(length(a$pairs), rq$total)) tryCatch(ui_state_set(rv$h$con, "left_out", a$left_out %||% list()), error = function(e) NULL)   # Round 117 (I-61): planned pairs left out, for the package

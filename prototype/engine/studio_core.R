@@ -390,7 +390,7 @@ unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u
   if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
 library_catalogue <- function(root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list())
-  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, conv = r$scale_conversion$date %||% "", gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = { nv <- suppressWarnings(as.numeric(r$facts$n %||% NA)); if (length(nv) == 1L && is.finite(nv)) format(nv, big.mark = ",") else "unknown" }, anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
+  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, conv = r$scale_conversion$date %||% "", gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = { nt <- dataset_n_text(r, root); if (nzchar(nt)) nt else "unknown" }, anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
   list(exposures = lapply(Filter(function(r) isTRUE(r$usable_as_exposure), recs), mk, role = "exposure"),
        outcomes = lapply(Filter(function(r) isTRUE(r$usable_as_outcome), recs), mk, role = "outcome"))
 }
@@ -481,7 +481,7 @@ pthr_words <- function(pt, ex_ids, root = studies_root()) {
   r <- tryCatch(dataset_validate_cached(name, root), error = function(e) NULL)
   if (is.data.frame(r) && nrow(r) && any(r$code %in% "B10" & r$level %in% "REVIEW" & r$what %in% "Effects on the 0/1 scale")) "beta" else "log_or"
 }
-library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = MAF_MIN, action = NULL, pal = NULL, clump = NULL) {
+library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = check_opt("maf_min"), action = NULL, pal = NULL, clump = NULL) {
   ties <- match.arg(ties)
   ex <- library_dataset(sub("^lib:", "", exp_id), root); ou <- library_dataset(sub("^lib:", "", out_id), root)
   if (!isTRUE(ex$recipe$usable_as_exposure)) stop("\"", ex$recipe$trait, "\" is neither marked as a set of independent instruments nor set to be clumped on this computer, so it cannot be an exposure. Import it again and answer the question about independent variants. Import a file that holds only clumped, genome-wide significant variants and answer \"Yes\" to the question about independent variants.")
@@ -1833,6 +1833,37 @@ sci_thr_text <- function(s) {
 
 # ---- Round 109: minimum minor allele frequency and the three F statistics of the instruments ----
 MAF_MIN <- 0.01   # instruments with MAF below 1% are removed at Check
+# Round 121 (I-428, I-430): instrument settings of a study, chosen at Check: the MAF cut-off (0 = no filter) and the joint clumping of the
+# instruments of a multivariable model. They are kept in the study and used by every reading of its data through check_opt(); the defaults
+# are the values that were fixed before. A saved pair is always rebuilt with the settings it was run with (check_opts_for).
+CHECK_OPTS <- list(maf_min = MAF_MIN, mv_r2 = 0.001, mv_kb = 10000)
+check_opts_clean <- function(x) {
+  x <- as.list(x); num <- function(k) { v <- suppressWarnings(as.numeric(unlist(x[[k]] %||% CHECK_OPTS[[k]]))); if (length(v) == 1L) v else NA_real_ }
+  o <- list(maf_min = num("maf_min"), mv_r2 = num("mv_r2"), mv_kb = num("mv_kb"))
+  if (!is.finite(o$maf_min) || o$maf_min < 0 || o$maf_min >= 0.5) stop("The MAF cut-off must be 0 (no filter) or a number below 0.5, for example 0.01.", call. = FALSE)
+  if (!is.finite(o$mv_r2) || o$mv_r2 <= 0 || o$mv_r2 > 0.5) stop("The joint clumping r\u00b2 must be above 0 and at most 0.5.", call. = FALSE)
+  if (!is.finite(o$mv_kb) || o$mv_kb < 10 || o$mv_kb > 100000) stop("The joint clumping window must be between 10 and 100,000 kb.", call. = FALSE)
+  o
+}
+check_opts_use <- function(x = NULL) options(mrgui.check = if (is.null(x)) NULL else check_opts_clean(x))
+check_opt <- function(k) (getOption("mrgui.check") %||% CHECK_OPTS)[[k]] %||% CHECK_OPTS[[k]]
+check_opts_get <- function(h) { x <- if (is.null(h)) NULL else tryCatch(ui_state_get(h$con, "check_opts"), error = function(e) NULL)
+  tryCatch(check_opts_clean(x %||% list()), error = function(e) CHECK_OPTS) }
+check_opts_set <- function(h, x) { o <- check_opts_clean(x); ui_state_set(h$con, "check_opts", o); o }
+#' The settings a saved pair was run with, from its own ledger. Pairs saved before the settings existed had the fixed values.
+check_opts_pair <- function(led) { m <- led$mv
+  list(maf_min = as.numeric((if (is.null(m)) led$maf$min else m$maf_min) %||% CHECK_OPTS$maf_min), mv_r2 = as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), mv_kb = as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb)) }
+#' The settings for one action: the ones sent with it (a queued run keeps those it was started with), those of the saved pair it names, or the study's.
+check_opts_for <- function(h, a = list()) {
+  if (!is.null(a$check)) return(check_opts_clean(a$check))
+  if (!is.null(h) && length(a$folder) == 1L && is.character(a$folder)) {
+    p <- Find(function(q) identical(q$folder, a$folder), tryCatch(ui_state_get(h$con, "pairs"), error = function(e) NULL) %||% list())
+    if (!is.null(p)) return(check_opts_clean(check_opts_pair(p$ledger))) }
+  check_opts_get(h)
+}
+#' "r2 < 0.001 within 10,000 kb", from the ledger of a multivariable pair.
+mv_clump_words <- function(m) sprintf("r2 < %s within %s kb", format(as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), scientific = FALSE), format(as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb), big.mark = ",", scientific = FALSE))
+mv_clump_note <- function(m, f = " (%s)") if (is.null(m$clump_r2)) "" else sprintf(f, mv_clump_words(m))   # nothing for simulated traits, which are not clumped, and for sets saved before
 #' Remove kept instruments whose MAF is below maf_min. MAF comes from the exposure EAF, else the outcome EAF.
 maf_filter <- function(d, maf_min = MAF_MIN) {
   e <- if ("eaf_x" %in% names(d)) suppressWarnings(as.numeric(d$eaf_x)) else rep(NA_real_, nrow(d))
@@ -1922,6 +1953,7 @@ f_stats_prose <- function(fs, n_weak = NA, n_all = NA, min_f = 0) {
 #' One sentence on the MAF filter for Check, the report and STROBE-MR.
 maf_text <- function(m) {
   if (is.null(m)) return("")
+  if (isTRUE(as.numeric(m$min) == 0)) return("No filter on the minor allele frequency was applied.")   # Round 121 (I-430)
   k <- as.integer(m$removed); s <- sprintf("%s with a minor allele frequency (MAF = min(EAF, 1 - EAF)) below %s %s removed.", if (k == 0L) "No instrument" else if (k == 1L) "One instrument" else sprintf("%d instruments", k), format(m$min), if (k > 1L) "were" else "was")   # Round 119 (I-125c): a full sentence
   if (isTRUE(m$not_checked > 0)) s <- paste(s, sprintf("%d %s no allele frequency in either dataset, so %s MAF could not be checked (kept).", as.integer(m$not_checked), if (m$not_checked == 1) "instrument has" else "instruments have", if (m$not_checked == 1) "its" else "their"))
   if (isTRUE(m$from_outcome > 0)) s <- paste(s, sprintf("For %d, the outcome EAF was used because the exposure has none.", as.integer(m$from_outcome)))

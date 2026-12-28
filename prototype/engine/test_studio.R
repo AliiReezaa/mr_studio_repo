@@ -2921,7 +2921,7 @@ expect("Round 109: the instrument review reruns every estimating method of the s
     all(c("m_cml", "m_cml_lo", "m_cml_hi") %in% names(outlier_stats(list(), c("ivw_mre", "cml")))) })
 expect("Round 109: an outcome lookup says per variant why there was no proxy (or that the panel is needed to tell)", {
   b <- list(info = function(jwt, id = NULL) data.frame(id = "x-1", trait = "T", population = "European", sample_size = 1000, stringsAsFactors = FALSE))
-  r <- proxy_reasons(c("rs1", "rs2"), dir = file.path(tempdir(), "no_panel")); is.null(r) && grepl("Why no proxy: ", paste(deparse(.ogw_outcome_build), collapse = " "), fixed = TRUE) })
+  r <- proxy_reasons(c("rs1", "rs2"), dir = file.path(tempdir(), "no_panel")); is.null(r) && grepl("proxy_why(missing", paste(deparse(.ogw_outcome_build), collapse = " "), fixed = TRUE) })
 pnl <- file.path(Sys.getenv("HOME"), "Library", "Application Support", "org.R-project.R", "R", "MRStudio.before-clean-test", "ld_ref", "1kg.v3")
 if (!file.exists(file.path(pnl, "EUR.bed"))) pnl <- ld_panel_dir()
 real_pnl <- file.exists(file.path(pnl, "EUR.bed")) && file.info(file.path(pnl, "EUR.bed"))$size > 1e8   # the full 1000 Genomes panel, not the small test fixture
@@ -6015,7 +6015,7 @@ local({
     grepl("suppressWarnings(suppressMessages(requireNamespace(p, quietly = TRUE)))", sc, fixed = TRUE) &&
     wm_found && grepl("aw <- if (file.exists(file.path(\\\"03_pairs\\\", m$xm, \\\"04_tables\\\", \\\"wm_estimates.csv\\\"))) tryCatch(one(", mc, fixed = TRUE) &&
     grepl("fl <- snp_flow(cx$ledger, nrow(cx$kept)); if (is.null(fl)) return(NULL); data.frame(", rc, fixed = TRUE) &&
-    grepl("nv <- suppressWarnings(as.numeric(r$facts$n %||% NA)); if (length(nv) == 1L && is.finite(nv)) format(nv, big.mark = \",\") else \"unknown\"", sc, fixed = TRUE) &&
+    identical(dataset_n_text(list(facts = list(n = "not reported"))), "") && identical(dataset_n_text(list(facts = list(n = 5000))), "5,000") && grepl("nt <- dataset_n_text(r, root); if (nzchar(nt)) nt else \"unknown\"", sc, fixed = TRUE) &&
     grepl("atomic_write_text(file.path(h$dir, md), paste0(paste(ln, collapse = \"\\n\"), \"\\n\"))", rc, fixed = TRUE) &&
     grepl("xd <- suppressMessages(cowplot::axis_canvas(", rc, fixed = TRUE) && grepl("yd <- suppressMessages(cowplot::axis_canvas(", rc, fixed = TRUE) &&
     wn == 0L && identical(d_new$y, d_old$y) && grepl("weights = w / sum(w), bw = stats::bw.nrd0(lf$wr[ok]))", rc, fixed = TRUE) &&
@@ -7556,5 +7556,102 @@ local({   # Round 120 (I-413): the key of a pair of exposures does not depend on
   expect("Round 120 I-413: the key of a pair of exposures is in byte order in every locale (as the app sorts it), and an answer saved under another order is found under it",
     identical(k1, "lib:B1 & lib:a2") && identical(k2, k1) && identical(k3, k1) && identical(names(g), "lib:B1 & lib:a2") && identical(g[[1]]$a, "lib:B1") && identical(g[[1]]$answer, "zero") &&
     length(Filter(function(pr) is.null(g[[.mvo_key(pr[1], pr[2])]]), mv_overlap_pairs(c("lib:a2", "lib:B1")))) == 0L)
+})
+# ---- Round 121: instrument settings of a study (I-428, I-430), kept OpenGWAS checks (I-427), import steps from the top (I-429) ----
+local({
+  old <- options(mrgui.check = NULL); on.exit(options(old)); set.seed(121)
+  n <- 40L; s <- sprintf("rs%d", 121000 + seq_len(n)); f <- c(.005, .02, rep(.3, n - 2L)); f[3] <- .998
+  mk <- function(b, nm, role, ind) { p <- tempfile(fileext = ".csv"); utils::write.csv(data.frame(snp = s, ea = "A", oa = "G", eaf = f, beta = b, se = .005, p = 2 * pnorm(-abs(b / .005)), n = 100000), p, row.names = FALSE)
+    invisible(import_save(p, paste0(nm, ".csv"), ",", c("snp", "ea", "oa", "eaf", "beta", "se", "p", "n"), mpl, fct(nm, role, ind))) }
+  x1 <- runif(n, .05, .1); x2 <- runif(n, .05, .1); mk(x1, "R121 X1", "either", "yes"); mk(x2, "R121 X2", "either", "yes"); mk(.3 * x1 + rnorm(n, 0, .005), "R121 Y", "outcome", "no")
+  ex <- "lib:R121 X1"; ou <- "lib:R121 Y"; k <- function(p) sum(p$input$data$mr_keep)
+  p0 <- pair_input(ex, ou); check_opts_use(list(maf_min = 0)); p1 <- pair_input(ex, ou); check_opts_use(list(maf_min = .03)); p2 <- pair_input(ex, ou); check_opts_use(NULL)
+  expect("Round 121 I-430: the MAF cut-off is 1% unless changed; 0 turns the filter off and another value is used, and the text and the flow table say so",
+    k(p0) == n - 2L && k(p1) == n && k(p2) == n - 3L && identical(p0$ledger$maf$min, 0.01) && grepl("below 0.01 were removed", maf_text(p0$ledger$maf), fixed = TRUE) &&
+    identical(maf_text(p1$ledger$maf), "No filter on the minor allele frequency was applied.") && any(snp_flow(p1$ledger)$steps$step == "MAF filter (none)") && any(grepl("MAF >= 0.03", snp_flow(p2$ledger)$steps$step, fixed = TRUE)))
+  expect("Round 121: settings outside their range are refused", grepl("MAF cut-off", err_of(check_opts_clean(list(maf_min = .5)))) && grepl("MAF cut-off", err_of(check_opts_clean(list(maf_min = "a")))) && grepl("window", err_of(check_opts_clean(list(mv_kb = 5)))) && grepl("above 0 and at most 0.5", err_of(check_opts_clean(list(mv_r2 = 0)))) && identical(check_opts_clean(list()), CHECK_OPTS))
+  h <- studio_new("Round 121 settings"); on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
+  o <- check_opts_set(h, list(maf_min = "0", mv_r2 = "0.00005", mv_kb = "1000"))
+  ui_state_set(h$con, "pairs", list(list(ex = ex, out = ou, folder = "P01_a", ledger = p0$ledger), list(ex = c("a", "b"), out = "c", folder = "P02_b", ledger = list(mv = list(union = 3, clump_r2 = 0.01, clump_kb = 250, maf_min = 0.02)))))
+  expect("Round 121: the settings are kept in the study without rounding; a saved pair is rebuilt with its own settings, a queued run with those it was started with",
+    identical(check_opts_get(h), o) && o$mv_r2 == 5e-5 && identical(check_opts_for(h, list(ex = ex)), o) && identical(check_opts_for(h, list(folder = "P01_a")), CHECK_OPTS) &&
+    identical(check_opts_for(h, list(folder = "P02_b")), list(maf_min = 0.02, mv_r2 = 0.01, mv_kb = 250)) && identical(check_opts_for(h, list(folder = "P01_a", check = list(mv_kb = 500)))$mv_kb, 500) && identical(check_opts_get(NULL), CHECK_OPTS))
+  # the joint clumping of imported exposures gets the study's r2 and window
+  ge <- globalenv(); ol <- get("ld_clump_here", envir = ge); on.exit(assign("ld_clump_here", ol, envir = ge), add = TRUE); seen <- list()
+  assign("ld_clump_here", function(snp, p, r2 = 0.001, kb = 10000, pop = "EUR", ...) { seen[[length(seen) + 1L]] <<- c(r2, kb); data.frame(variant_id = snp, status = "index", stringsAsFactors = FALSE) }, envir = ge)
+  m0 <- mv_pair_input(c(ex, "lib:R121 X2"), ou); check_opts_use(list(maf_min = 0, mv_r2 = .01, mv_kb = 1000)); m1 <- mv_pair_input(c(ex, "lib:R121 X2"), ou); check_opts_use(NULL)
+  tx <- function(m) .mv_inst_text(list(p = list(ex = c(ex, "lib:R121 X2")), pthr = 5e-8, ledger = m$ledger$mv))
+  expect("Round 121 I-428: imported exposures are clumped jointly with the settings of the study (0.001 and 10,000 kb by default), in the ledger, the Methods text, STROBE and the flow table",
+    identical(seen, list(c(0.001, 10000), c(0.01, 1000))) && m1$ledger$mv$clump_kb == 1000 && k(m1) == n && k(m0) == n - 2L && grepl("r2 < 0.001 within 10,000 kb", tx(m0), fixed = TRUE) && grepl("frequency below 0.01 were left out", tx(m0), fixed = TRUE) &&
+    grepl("r2 < 0.01 within 1,000 kb", tx(m1), fixed = TRUE) && grepl("No filter on the minor allele frequency", tx(m1), fixed = TRUE) && grepl("after joint clumping (r2 < 0.01 within 1,000 kb)", .strobe_mv_flow(list(ledger = m1$ledger, labels = c("a", "b"))), fixed = TRUE) &&
+    any(grepl("joint clumping at r2 < 0.01 within 1,000 kb", snp_flow(m1$ledger)$steps$reason, fixed = TRUE)))
+})
+local({   # I-428: a set prepared from OpenGWAS downloads is identified by its joint clumping settings
+  old <- options(mrgui.check = NULL); on.exit(options(old)); root <- file.path(tempfile("ogw121"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE); snps <- sprintf("rs%d", 100 + 1:20)
+  w <- function(nm, rec) { d <- file.path(library_dir(root), nm); dir.create(d); lib_table_write(data.frame(snp = snps, ea = "A", oa = "C", eaf = .3, beta = seq(.05, .1, length.out = 20), se = .002, p = 1e-12 / 1:20), d, "standardised"); atomic_write_text(file.path(d, "recipe.json"), jsonlite::toJSON(c(list(trait = nm), rec), auto_unbox = TRUE)) }
+  for (i in 1:2) w(paste0("X", i), list(usable_as_exposure = TRUE, usable_as_outcome = FALSE, facts = list(ancestry = "EUR", n = 1e5, kind = "continuous"), original = list(sha256 = paste0("h", i)), source = list(type = "opengwas", role = "exposure", id = paste0("ieu-x", i), params = list(pval = 5e-8))))
+  w("Y", list(usable_as_exposure = FALSE, usable_as_outcome = TRUE, facts = list(ancestry = "EUR", kind = "continuous"), original = list(sha256 = "hy"), source = list(type = "opengwas", role = "outcome", id = "ieu-y", for_exposure = "X1", params = list(proxies = TRUE, rsq = .8, maf_threshold = .3))))
+  cl <- list(); bk <- list(clump = function(snps, p, r2, kb, pop, jwt) { cl[[length(cl) + 1L]] <<- c(r2, kb); if (kb < 10000) snps else snps[1:12] },
+    outcome = function(q, id, proxies, rsq, maf, jwt) data.frame(SNP = q, effect_allele.outcome = "A", other_allele.outcome = "C", eaf.outcome = .3, beta.outcome = .05 + match(q, snps) * (if (id == "ieu-x1") .001 else -.001), se.outcome = .002, pval.outcome = .01, samplesize.outcome = 1e5, stringsAsFactors = FALSE))
+  b <- function() ogw_mv_build(c("lib:X1", "lib:X2"), "lib:Y", "tok", root = root, backend = bk, panel = FALSE); inp <- function() nrow(ogw_mv_input(c("lib:X1", "lib:X2"), "lib:Y", root = root)$input$data)
+  a1 <- b(); n1 <- inp(); check_opts_use(list(mv_kb = 1000)); e1 <- err_of(inp()); a2 <- b(); n2 <- inp(); a3 <- b(); check_opts_use(NULL)
+  f <- file.path(library_dir(root), a1$name, "recipe.json"); r <- jsonlite::fromJSON(f, simplifyVector = FALSE); r$source$joint_clump <- NULL; atomic_write_text(f, jsonlite::toJSON(r, auto_unbox = TRUE)); a4 <- b()
+  expect("Round 121 I-428: another joint window makes its own OpenGWAS set and never reuses the other one; a set saved before the setting existed counts as 0.001 and 10,000 kb",
+    identical(cl, list(c(.001, 10000), c(.001, 1000))) && n1 == 12L && n2 == 20L && grepl("not prepared yet", e1) && !identical(a1$name, a2$name) && grepl("1000 kb", a2$name, fixed = TRUE) && isTRUE(a3$reused) && identical(a3$name, a2$name) && isTRUE(a4$reused) && identical(a4$name, a1$name))
+})
+local({   # I-427: what a check found is there for the download, which runs in another process
+  oc <- Sys.getenv("MRGUI_CONFIG_DIR"); cd <- tempfile("cfg121"); Sys.setenv(MRGUI_CONFIG_DIR = cd); on.exit(Sys.setenv(MRGUI_CONFIG_DIR = oc))
+  op <- options(mrgui.engine_dir = args_dir); on.exit(options(op), add = TRUE)   # as main.R and a background job set it: the build number is part of the key
+  pr <- list(pval = 5e-8, r2 = .001); .ogw_prev_put("exposure", "ieu-a-2", pr, list(std = data.frame(beta = 1.5), w = "note"))
+  code <- sprintf("args_dir <- %s; source(file.path(args_dir, 'studio_core.R')); load_contracts(find_contracts_dir(args_dir)); source(file.path(args_dir, 'opengwas_core.R')); options(mrgui.engine_dir = args_dir); x <- .ogw_prev_take('exposure', 'ieu-a-2', list(pval = 5e-8, r2 = .001)); y <- .ogw_prev_take('exposure', 'ieu-a-2', list(pval = 5e-7, r2 = .001)); z <- .ogw_prev_take('outcome', 'ieu-a-2', list(pval = 5e-8, r2 = .001)); cat('GOT', x$std$beta, is.null(y), is.null(z))", encodeString(args_dir, quote = "'"))
+  sf <- tempfile(fileext = ".R"); writeLines(code, sf)
+  o <- suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(sf)), stdout = TRUE, stderr = FALSE))
+  expect("Round 121 I-427: the result of Check instruments is found by the download in its own process, only for the same dataset, role and settings", any(grepl("GOT 1.5 TRUE TRUE", o, fixed = TRUE)))
+  g <- list.files(.ogw_prev_dir(), full.names = TRUE); file.rename(g, sub("_[0-9.]+_", sprintf("_%.6f_", as.numeric(Sys.time()) - 3700), g))
+  expect("Round 121 I-427: a kept check is dropped after an hour", length(g) == 1L && is.null(.ogw_prev_take("exposure", "ieu-a-2", pr)) && !length(list.files(.ogw_prev_dir())))
+})
+expect("Round 121: the settings reach every reading of the data: background jobs, the window's own actions and a queued run", {
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n")
+  grepl("check_opts_use(check_opts_for(h, x$a))", bg, fixed = TRUE) && grepl("check_opts_use(check_opts_for(rv$h, a))", ap, fixed = TRUE) && grepl("a$check <- rq$check", ap, fixed = TRUE) && grepl("rq$check <- check_opts_get(rv$h)", ap, fixed = TRUE) && grepl("check_opts_save = {", ap, fixed = TRUE) })
+if (nzchar(Sys.which("node"))) local({
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+const line = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('\n', i)).replace('const ', 'var '); };
+let sent = [], went = [], tops = 0; global.send = (t, p) => sent.push([t, p]); global.go = (s) => went.push(s); global.render = () => 0; global.window = { scrollTo: () => { tops++; } }; global.esc = String; global.INP = '';
+eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'chkSend', 'chkApplied', 'impNext'].map(grab).join('\n'));
+global.S = { pairs: [{ ex: 'lib:a', out: 'lib:b' }], screen: 'check' }; const b1 = chkBox(); S.pairs = [{ ex: 'demo', out: 'd' }]; const b0 = chkBox();
+S.pairs = [{ ex: ['lib:a', 'lib:c'], out: 'lib:b', mv: true, mvReady: true }]; S.revFailed = [{ ex: ['lib:a', 'lib:d'], out: 'lib:b', mv: true, revFail: 'x', mvReady: true }]; S.facts = [1]; const b2 = chkBox();
+chkSend({ mv_kb: '1000' }); const busy = S.chkBusy; chkApplied({ ok: false, msg: 'bad', opts: CHK_DEF }); const kept = S.facts.length === 1 && S.chkMsg === 'bad' && !S.chkBusy && went.length === 0;
+chkApplied({ ok: true, opts: { maf_min: 0, mv_r2: 0.001, mv_kb: 1000 } });
+const okA = b0 === '' && b1.includes('MAF cut-off') && !b1.includes('Joint clumping window') && b2.includes('Joint clumping window') && b2.includes('value="10000"') && busy && sent[0][0] === 'check_opts_save' && kept;
+const okB = S.facts === null && S.pairs.length === 2 && S.pairs.every((p) => p.mvReady === false && !p.revFail) && S.revFailed.length === 0 && went[0] === 'check' && chkBox().includes('Use the defaults') && mvClump({ clump_r2: 0.001, clump_kb: 1000 }).includes('1,000 kb') && mvClump({}) === '';
+global.IMP_ROLES = []; S.imp = { step: 2, mapping: { beta: 'b', se: 's' }, facts: { name: 'x', frq: 'none' }, head: { name: 'x' } }; impNext(); const okC = S.imp.step === 3 && tops === 1;
+const n = (src.match(/window\.scrollTo\(0, 0\)/g) || []).length;
+const okD = /I\.step = 4; I\.report = null; render\(\); window\.scrollTo\(0, 0\);/.test(src) && /S\.imp\.report = null; render\(\); window\.scrollTo\(0, 0\); break;/.test(src) && /if \(S\.screen === 'import'\) window\.scrollTo\(0, 0\); break; }/.test(src);
+console.log('A' + okA + ' B' + okB + ' C' + okC + ' D' + okD);)---", f)
+  o <- tryCatch(paste(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE), collapse = " "), error = function(e) "")
+  expect("Round 121: Check has the instrument settings (joint clumping only with a multivariable model); a refused value changes nothing, an accepted one prepares the joint sets and checks again", grepl("Atrue Btrue", o))
+  expect("Round 121 I-429: every step of an import starts at the top of the screen", grepl("Ctrue Dtrue", o))
+})
+local({
+  s <- sprintf("rs%d", 122001:122010); mk <- function(nm, n) { d <- data.frame(snp = s, ea = "A", oa = "G", eaf = .3, beta = seq(.05, .1, length.out = 10), se = seq(.004, .006, length.out = 10)); d$p <- 2 * pnorm(-abs(d$beta / d$se)); if (!is.null(n)) d$n <- n
+    p <- tempfile(fileext = ".csv"); utils::write.csv(d, p, row.names = FALSE); invisible(import_save(p, paste0(nm, ".csv"), ",", c("snp", "ea", "oa", "eaf", "beta", "se", "p", if (!is.null(n)) "n"), if (is.null(n)) mpl[names(mpl) != "n"] else mpl, { f <- fct(nm, "either", "yes"); f$n <- ""; f })) }
+  mk("R121 N same", 188577); mk("R121 N varies", seq(170000, 188000, by = 2000)); mk("R121 N none", NULL)
+  shown <- function() { l <- library_catalogue()$exposures; vapply(c("same", "varies", "none"), function(k) as.character(Filter(function(e) identical(e$name, paste("R121 N", k)), l)[[1]]$n), "") }
+  want <- c(same = "188,577", varies = "170,000 to 188,000 per variant", none = "unknown"); a <- shown()
+  rf <- file.path(library_dir(), "R121 N same", "recipe.json"); r <- jsonlite::fromJSON(rf, simplifyVector = FALSE); r$n_file <- NULL; writeLines(jsonlite::toJSON(r, auto_unbox = TRUE, null = "null", digits = NA), rf); b <- shown()
+  expect("Round 121 I-431: a dataset whose file has a sample-size column shows it (also one imported before), and the draft uses it; without a column it stays unknown",
+    identical(a, want) && identical(b, want) && identical(src_n(list(n = "", n_txt = dataset_n_text(library_recipe("R121 N varies")))), "170,000 to 188,000 per variant") && identical(src_n(list(n = 5000)), "5,000") && identical(src_n(list(n = "")), "") &&
+    identical(dataset_n_text(list(facts = list(n = "", ncase = 60000, ncontrol = 40000))), "100,000") && all(vapply(c("report_core.R", "strobe_core.R"), function(f) any(grepl("src_n(s)", readLines(file.path(args_dir, f), encoding = "UTF-8", warn = FALSE), fixed = TRUE)), NA)))
+})
+local({
+  keep <- proxy_reasons; on.exit(assign("proxy_reasons", keep, globalenv())); d <- tempfile("pnl-"); dir.create(d); asked <- NULL
+  none <- proxy_why("rs1", label = "Mixed", dir = d)$text; norsid <- proxy_why("1:100:A:G", label = "European", dir = d)$text
+  file.create(file.path(d, paste0("EUR", c(".bed", ".bim", ".fam")))); noplink <- proxy_why("rs1", label = "Mixed", dir = d, bin = NA_character_)$text
+  assign("proxy_reasons", function(missing, rsq, maf, pop, dir, bin) { asked <<- c(asked, pop); data.frame(variant_id = missing, why = "test reason") }, globalenv())
+  m <- proxy_why("rs1", label = "Mixed", dir = d); e <- proxy_why("rs1", label = "East Asian", dir = d)
+  expect("Round 121 I-432: an outcome of mixed ancestry gets the reasons for its lost instruments from the European panel and says so; a missing panel is named only when it is missing",
+    identical(asked, c("EUR", "EAS")) && grepl("Why no proxy: rs1: test reason.", m$text, fixed = TRUE) && grepl("(Mixed) has no 1000 Genomes panel of its own, so the European panel was used", m$text, fixed = TRUE) && !grepl("European", e$text) &&
+    grepl("without the 1000 Genomes EUR reference panel", none, fixed = TRUE) && grepl("no rsID", norsid, fixed = TRUE) && grepl("PLINK is missing", noplink, fixed = TRUE) && any(grepl("proxy_why(missing", deparse(.ogw_outcome_build), fixed = TRUE)))
 })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

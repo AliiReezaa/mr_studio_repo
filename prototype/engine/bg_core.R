@@ -177,6 +177,7 @@ bg_job_run <- function(engine, job) {
             mrstudio.script_progress = function(dir, console_name) live_scripts(dir, console_name))
     if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)
     h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
+    check_opts_use(check_opts_for(h, x$a))   # Round 121 (I-428, I-430): the study's instrument settings, or those the saved pair was run with
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE
   }, error = function(e) { ev("error", msg = conditionMessage(e), job_t = x$t %||% ""); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait

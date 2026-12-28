@@ -576,19 +576,33 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
 #' 10,000 kb) a plain server request ("server") returns OpenGWAS's stored, pre-computed clumps instead (tophits sets preclumped = 1);
 #' on BMI (ieu-b-40) those kept a weaker lead variant in 183 regions, while live and local clumping gave the same 510 instruments.
 ogw_stored_clumps <- function(params) is.null(params$where) && isTRUE(params$clump == 1) && isTRUE(params$pval == 5e-8) && isTRUE(params$r2 == 0.001) && isTRUE(params$kb == 10000)
-# Round 111: Check instruments. The results of the last 6 checks for each role (exposure, outcome) are kept in memory for an hour,
-# so the download that follows saves exactly the instruments that were shown and asks OpenGWAS nothing more, also after going back
-# to an earlier check in the window's history. The key is the dataset ID and every setting; any other setting is a new request.
+# Round 111: Check instruments. The results of the last 6 checks for each role (exposure, outcome) are kept for an hour, so the download
+# that follows saves exactly the instruments that were shown and asks OpenGWAS nothing more, also after going back to an earlier check in
+# the window's history. The key is the dataset ID and every setting; any other setting is a new request.
+# Round 121 (I-427): a check and its download each run in their own background process, so what was kept in memory was gone and the
+# download asked for everything again. The checks are kept in files of the settings folder (public summary statistics, never the token).
 .ogw_prev_key <- function(id, params) paste(id, jsonlite::toJSON(params, auto_unbox = TRUE, digits = NA))
-OGW_PREV_KEEP <- 6L
-.ogw_prev_all <- function(role) { k <- paste0("prev_", role); x <- if (exists(k, envir = .ogw_mem, inherits = FALSE)) get(k, envir = .ogw_mem) else list()
-  Filter(function(e) as.numeric(difftime(Sys.time(), e$at, units = "mins")) < 60, x) }
-.ogw_prev_put <- function(role, id, params, b) {
-  key <- .ogw_prev_key(id, params); x <- .ogw_prev_all(role); x[[key]] <- NULL; x[[key]] <- list(at = Sys.time(), b = b)
-  if (length(x) > OGW_PREV_KEEP) x <- utils::tail(x, OGW_PREV_KEEP)
-  assign(paste0("prev_", role), x, envir = .ogw_mem)
+OGW_PREV_KEEP <- 6L; OGW_PREV_MINS <- 60
+.ogw_prev_dir <- function() file.path(settings_dir(), "opengwas_checks")
+.ogw_prev_hash <- function(key) digest::digest(paste(mrs_version_text(), key), algo = "md5", serialize = FALSE)
+#' The kept checks of a role, oldest first; the ones past their time are deleted. File names carry the time and the key's checksum.
+.ogw_prev_files <- function(role) {
+  f <- list.files(.ogw_prev_dir(), pattern = sprintf("^%s_[0-9.]+_[0-9a-f]{32}[.]rds$", role), full.names = TRUE); if (!length(f)) return(character())
+  at <- as.numeric(sub("^[a-z]+_([0-9.]+)_.*$", "\\1", basename(f))); old <- !is.finite(at) | abs(as.numeric(Sys.time()) - at) >= OGW_PREV_MINS * 60
+  unlink(f[old]); f <- f[!old]; f[order(at[!old])]
 }
-.ogw_prev_take <- function(role, id, params) { e <- .ogw_prev_all(role)[[.ogw_prev_key(id, params)]]; if (is.null(e)) NULL else e$b }
+.ogw_prev_put <- function(role, id, params, b) tryCatch({   # a check that cannot be kept is only asked again
+  d <- .ogw_prev_dir(); dir.create(d, recursive = TRUE, showWarnings = FALSE); key <- .ogw_prev_key(id, params); hs <- .ogw_prev_hash(key)
+  unlink(grep(hs, .ogw_prev_files(role), fixed = TRUE, value = TRUE))
+  f <- file.path(d, sprintf("%s_%.6f_%s.rds", role, as.numeric(Sys.time()), hs)); tmp <- paste0(f, ".", Sys.getpid(), ".tmp")
+  saveRDS(list(key = key, b = b), tmp); file.rename(tmp, f)
+  k <- .ogw_prev_files(role); if (length(k) > OGW_PREV_KEEP) unlink(utils::head(k, length(k) - OGW_PREV_KEEP))
+  invisible(TRUE)
+}, error = function(e) invisible(FALSE))
+.ogw_prev_take <- function(role, id, params) {
+  key <- .ogw_prev_key(id, params); f <- grep(.ogw_prev_hash(key), .ogw_prev_files(role), fixed = TRUE, value = TRUE); if (!length(f)) return(NULL)
+  e <- tryCatch(readRDS(utils::tail(f, 1)), error = function(z) NULL); if (is.null(e) || !identical(e$key, key)) NULL else e$b
+}
 .ogw_exposure_args <- function(id, jwt, p, r2, kb, pop, offline, backend, where) {
   where <- if (identical(where, "local")) "local" else if (identical(where, "server_live")) "server_live" else "server"
   .ogw_need(jwt, offline)
@@ -717,8 +731,8 @@ ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = 
   if (found < 2L) stop("Only ", found, " of ", length(snps), " instruments were found in this outcome. At least 2 are needed.", call. = FALSE)
   if (length(missing)) w <- c(w, sprintf("%d of %d instruments are not in this outcome%s and are lost: %s.", length(missing), length(snps), if (isTRUE(proxies)) " and had no proxy" else " (proxies were off)", paste(utils::head(missing, 8), collapse = ", ")))
   # Round 109: why each lost instrument had no proxy, from the 1000 Genomes panel of the outcome's ancestry when it is installed
-  why <- if (length(missing) && isTRUE(proxies)) tryCatch(proxy_reasons(missing, rsq, maf, ld_pop_for(OGW_POP_LABELS[[meta$population %||% ""]] %||% "EUR")), error = function(e) NULL) else NULL
-  if (length(missing)) w <- c(w, if (!isTRUE(proxies)) "Proxies were off, so no proxy was searched." else if (is.null(why)) "Why no proxy was found cannot be told without the 1000 Genomes reference panel of this ancestry (Settings > Data and access)." else paste0("Why no proxy: ", paste(sprintf("%s: %s", why$variant_id, why$why), collapse = "; "), "."))
+  pw <- if (length(missing) && isTRUE(proxies)) proxy_why(missing, rsq, maf, meta$population) else NULL; why <- pw$why
+  if (length(missing)) w <- c(w, if (is.null(pw)) "Proxies were off, so no proxy was searched." else pw$text)
   if (n_prox) w <- c(w, sprintf("%d instruments were replaced by a proxy variant (r\u00b2 at least %s). The proxy's own ID is in the column proxy_snp.", n_prox, format(rsq)))
   list(o = o, std = std, w = w, found = found, n_prox = n_prox, missing = missing, why = why)
 }
