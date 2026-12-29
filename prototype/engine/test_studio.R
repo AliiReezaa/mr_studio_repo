@@ -8173,4 +8173,65 @@ console.log([cleared, clears, shows].join(' '));)---", f)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
   ok <- identical(o, "true true true"); if (!ok) message(o); ok })
 
+# ---- Round 125: a draft study keeps its choices (I-515), and the bundled Rscript runs (I-516) ----
+local({
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 125 I-515: the engine takes a draft design and the step reached, and sends the step back when the study is reopened",
+    grepl("draft_save = {", ap, fixed = TRUE) && grepl('ui_state_set(rv$h$con, "draft_step", as.integer(a$step %||% 0L))', ap, fixed = TRUE) &&
+    grepl('draft_step = tryCatch(ui_state_get(h$con, "draft_step")', ap, fixed = TRUE))
+  expect("Round 125 I-515: the screens write the draft when a step is left and when a method card is ticked",
+    grepl("function draftSave()", js, fixed = TRUE) && grepl("draftSave();   // Round 125 (I-515)", js, fixed = TRUE) &&
+    grepl("draftSave(); render(); break;   // Round 125 (I-515)", js, fixed = TRUE) &&
+    grepl("parseInt(m.draft_step, 10) || 1", js, fixed = TRUE))
+  h <- studio_new("Round 125 draft")
+  ui_state_set(h$con, "design", list(list(ex = "lib:A", out = "lib:B", rev = FALSE, methods = list("ivw", "egger"))))
+  ui_state_set(h$con, "draft_step", 3L)
+  d <- ui_state_get(h$con, "design"); st <- ui_state_get(h$con, "draft_step")
+  expect("Round 125 I-515: the design and the step of a study that has not run read back from the study",
+    length(d) == 1L && identical(d[[1]]$ex, "lib:A") && identical(as.character(unlist(d[[1]]$methods)), c("ivw", "egger")) && identical(as.integer(st), 3L))
+  DBI::dbDisconnect(h$con)
+})
+if (nzchar(Sys.which("node"))) expect("Round 125 I-515: a draft sends its datasets, methods and step, and a study that already has results is left alone", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', src.indexOf(')', i)); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+let sent = [];
+global.send = (t, a) => { sent.push([t, a]); };
+eval(grab('draftSave') + 'global.draftSave = draftSave;');
+global.S = { study: { name: 'S1' }, pairs: [{ ex: 'lib:A', out: 'lib:B', folder: null }], methods: ['ivw'], steiger: true, loo: false, params: {}, maxStep: 3 };
+draftSave();
+const one = sent.length === 1 && sent[0][0] === 'draft_save' && sent[0][1].step === 3 && sent[0][1].name === 'S1' &&
+  sent[0][1].design[0].ex === 'lib:A' && sent[0][1].design[0].methods.join(',') === 'ivw,steiger';
+draftSave();
+const twice = sent.length === 1;
+S.pairs = [{ ex: 'lib:A', out: 'lib:B', folder: 'P01_A__to__B' }]; S._draftKey = null;
+draftSave();
+const ran = sent.length === 1;
+console.log([one, twice, ran].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
+local({
+  rd <- normalizePath(file.path(args_dir, "..", "..")); rl <- file.path(rd, "prototype", "ci", "relocate_macos.py")
+  src <- paste(readLines(rl, warn = FALSE), collapse = "\n")
+  expect("Round 125 I-516: the packaging step turns each Rscript into a wrapper that points RHOME at the runtime",
+    grepl("Rscript.bin", src, fixed = TRUE) && grepl('RHOME="$(cd "$(dirname "$0")/%s" && pwd -P)"; export RHOME', src, fixed = TRUE))
+  py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]
+  if (!is.na(py)) {
+    w <- tempfile("rs516_"); dir.create(file.path(w, "lib", "R", "bin"), recursive = TRUE); dir.create(file.path(w, "bin"), recursive = TRUE)
+    for (q in c(file.path(w, "lib", "R", "bin", "Rscript"), file.path(w, "bin", "Rscript"))) { writeBin(as.raw(c(0xcf, 0xfa, 0xed, 0xfe, 0x07)), q); Sys.chmod(q, "0755") }
+    f <- tempfile(fileext = ".py")
+    writeLines(c("import sys", sprintf("sys.path.insert(0, %s)", shQuote(file.path(rd, "prototype", "ci"))),
+                 "import relocate_macos", sprintf("relocate_macos.relocate_text_files('/Users/runner/work/_temp/build_runtime', %s)", shQuote(w))), f)
+    o <- system2(py, shQuote(f), stdout = TRUE, stderr = TRUE)
+    wr <- file.path(w, "lib", "R", "bin", "Rscript"); tp <- file.path(w, "bin", "Rscript")
+    txt <- if (file.exists(wr)) paste(readLines(wr, warn = FALSE), collapse = "\n") else ""
+    ttxt <- if (file.exists(tp)) paste(readLines(tp, warn = FALSE), collapse = "\n") else ""
+    expect("Round 125 I-516: both copies become wrappers, the front-end is kept beside them, and each points RHOME at its own runtime",
+      file.exists(file.path(w, "lib", "R", "bin", "Rscript.bin")) && file.exists(file.path(w, "bin", "Rscript.bin")) &&
+      grepl('dirname "$0")/.." && pwd -P)"; export RHOME', txt, fixed = TRUE) && grepl('dirname "$0")/../lib/R" && pwd -P)"; export RHOME', ttxt, fixed = TRUE) &&
+      grepl("Rscript.bin", txt, fixed = TRUE) && file.access(wr, 1) == 0L)
+    unlink(w, recursive = TRUE)
+  }
+})
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

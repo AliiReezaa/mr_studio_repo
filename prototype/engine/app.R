@@ -575,7 +575,7 @@ mr_server <- function(engine_dir) {
       for (o in orph) bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev("bg_finished", study = name))
       intr <- tryCatch(bg_interrupted_runs(h$dir), error = function(e) list())   # Round 119 (I-345): after bg_orphan_runs, which marks the dead ones
       orph <- lapply(orph, function(o) o[c("started", "pair")])
-      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, check = check_opts_get(h), notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), rev_p = tryCatch(bidir_rev_p(if (length(pairs)) pairs else ui_state_get(h$con, "design") %||% list()), error = function(e) ""), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
+      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, check = check_opts_get(h), notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), rev_p = tryCatch(bidir_rev_p(if (length(pairs)) pairs else ui_state_get(h$con, "design") %||% list()), error = function(e) ""), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), draft_step = tryCatch(ui_state_get(h$con, "draft_step"), error = function(e) NULL), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
     }
 
     # Round 55: individual-level file for the MVMR covariances. Only its header is read here; the covariances are computed on request.
@@ -789,6 +789,15 @@ mr_server <- function(engine_dir) {
           ev("mvcov_saved", mvcov = st)
         },
         mvcov_clear = { req(rv$h); ev("mvcov_saved", mvcov = mv_cov_clear(rv$h, a$ex)) },
+        draft_save = {   # Round 125 (I-515): the design of a study that has not run yet, kept as the analyst builds it
+          # Before this round the chosen datasets and methods were written only when a run started (run_all below), so a study set
+          # up over half an hour and left at Methods came back empty after MR Studio was closed. The same "design" slot is written
+          # here as each step is left, with the step reached, so the study reopens where it was with its choices in place.
+          if (!is.null(rv$h) && length(a$design) && identical(as.character(a$name %||% study_id(rv$h$dir)), study_id(rv$h$dir))) {
+            tryCatch(ui_state_set(rv$h$con, "design", a$design), error = function(e) NULL)
+            tryCatch(ui_state_set(rv$h$con, "draft_step", as.integer(a$step %||% 0L)), error = function(e) NULL)
+          }
+        },
         run_pair = bg_go("run_pair", a),   # Round 83: in the background
         run_all = {   # Round 75f: the engine runs the queue of pairs itself (see run_queue_step)
           req(rv$h); if (!is.null(rq$pairs)) stop(sprintf("A run is already going on in \"%s\". Wait until it ends, or stop it there, before starting another.", rq$name))

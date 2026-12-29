@@ -143,6 +143,26 @@ def relocate_text_files(old, new):
             with open(top, "w", encoding="utf-8") as fh:
                 fh.write('#!/bin/sh\n# MR Studio: runs R\'s own launcher, which finds its folder wherever the runtime lives.\n'
                          'exec "$(cd "$(dirname "$0")/.." && pwd -P)/lib/R/bin/R" "$@"\n')
+    # Round 125 (I-516): Rscript is a compiled front-end, not a script, so the rewriting above never reached it. It holds the build
+    # machine's R_HOME and runs "<that folder>/bin/R", which exists on no other computer, so every call ended in
+    # "Rscript execution error: No such file or directory". It reads the folder from the RHOME variable when that is set, so each
+    # copy becomes a small wrapper that sets RHOME from its own location and runs the front-end, kept beside it as Rscript.bin.
+    for rel, up in (("lib/R/bin/Rscript", ".."), ("bin/Rscript", "../lib/R")):
+        rs = os.path.join(new, *rel.split("/"))
+        if not os.path.isfile(rs) or os.path.islink(rs):
+            continue
+        with open(rs, "rb") as fh:
+            head = fh.read(2)
+        if head == b"#!":
+            continue   # already a wrapper (this script run twice on one runtime)
+        binary = os.path.join(os.path.dirname(rs), "Rscript.bin")
+        os.replace(rs, binary)
+        with open(rs, "w", encoding="utf-8") as fh:
+            fh.write('#!/bin/sh\n'
+                     '# MR Studio: Rscript has the build machine\'s R_HOME compiled in; RHOME points it at this runtime.\n'
+                     'RHOME="$(cd "$(dirname "$0")/%s" && pwd -P)"; export RHOME\n'
+                     'exec "$(dirname "$0")/Rscript.bin" "$@"\n' % up)
+        os.chmod(rs, 0o755)
     # fontconfig's first cache folder was the build folder (it cannot be written there); the per-user cache folders stay
     fc = os.path.join(new, "etc", "fonts", "fonts.conf")
     if os.path.isfile(fc):

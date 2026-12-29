@@ -3703,6 +3703,16 @@ function render() {
 function openStudy(name, to) { if (S._opening && S._opening.name === name) return; S._opening = { name: name, nav: S._nav || 0 }; send('study_open', { name: name, to: to }); }
 // Round 123 (I-507): new frequencies change the outcome or an exposure of a joint set, so the joint sets are prepared again (sets that still fit are reused)
 function eafStale(pairs) { (pairs || []).forEach((p) => { if (p.med) p.medReady = false; else if (p.mv) p.mvReady = false; }); }
+// Round 125 (I-515): a study that has not run yet keeps the datasets, the methods and the step it reached, so closing MR Studio
+// halfway through setting one up loses nothing. A study with results keeps the design its run saved, so it is left alone here.
+function draftSave() {
+  if (!S.study || S._quiet || !(S.pairs || []).length) return;
+  if ((S.pairs || []).some((p) => p.folder)) return;
+  const ms = (S.methods || []).concat(S.steiger ? ['steiger'] : []).concat(S.loo ? ['loo'] : []);
+  const d = S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params }));
+  const key = JSON.stringify([d, S.maxStep || 0]); if (key === S._draftKey) return;   // the same choices are not written twice
+  S._draftKey = key; send('draft_save', { name: S.study.name, design: d, step: Math.max(0, S.maxStep || 0) });
+}
 function go(screen, internal) {
   if (S._quiet) return;
   if (!internal) S._nav = (S._nav || 0) + 1;   // Round 119 (I-174): only the user's moves count; a preparation result that reenters its screen does not
@@ -3713,6 +3723,7 @@ function go(screen, internal) {
   if (screen === 'export' && !S.jpre) send('journal_presets');   // Round 119 (I-154)   // Round 119: fresh rescaled and observational sentences and deviations
   if (['library', 'import', 'settings'].indexOf(screen) < 0) { S.back = null; S.backKey = null; }   // I-46: the trip from the Data step ends on any other screen
   S.screen = screen; S.notice = null; const i = STEPS.findIndex((s) => s[1] === screen); if (i > S.maxStep) S.maxStep = i;
+  draftSave();   // Round 125 (I-515): the choices of a study that has not run yet are kept as each step is left
   // Round 72c: a bidirectional study prepares its reverse pairs first (OpenGWAS downloads of each trait in the other role)
   const unprepared = (S.pairs || []).filter((p) => p.rev && !p.revReady);
   if ((screen === 'methods' || screen === 'check') && unprepared.length && !S.revBusy) { S.revBusy = true; S.factsBusy = true; send('bidir_prepare', { pairs: unprepared.map((p) => p.revOf), rev_p: S.revp || '' }); window.scrollTo(0, 0); render(); return; }
@@ -3941,8 +3952,8 @@ function onClick(e) {
     case 'back_data': { if (S.imp && S.imp.saved) S.imp = null; go('data'); break; }   // I-46: what was saved on the trip is selected by pendApply, whatever the way back
     case 'd_next': if (S.kind === 'mediation') { const bad = S.ex.length !== 1 ? 'Choose exactly one exposure.' : S.out.length !== 1 ? 'Choose exactly one outcome.' : !(S.med || []).length ? 'Choose at least one mediator.' : S.med.length > 5 ? 'Choose no more than five mediators.' : S.med.indexOf(S.ex[0]) >= 0 ? 'The exposure cannot also be a mediator.' : null; if (bad) { S.notice = { kind: 'err', msg: bad }; render(); break; } } if (S.kind === 'multi' && (S.ex.length < 2 || S.ex.length > 6)) { S.notice = { kind: 'err', msg: 'Multivariable MR needs two to six exposures. Choose ' + (S.ex.length < 2 ? 'at least one more.' : 'no more than six.') }; render(); break; } if (S.kind === 'bidir' && revpBad()) { S.notice = { kind: 'err', msg: 'The P threshold of the reverse direction must be a number between 1e-30 and 0.001, for example 5e-8. Leave it empty to use the threshold of the forward direction.' }; render(); break; } buildPairs(); S.facts = null; S.factsBusy = false; go('check'); break;
     case 'mfilter': S.mfilter = v; S.mord = null; render(); break;   // Round 124 (I-512)
-    case 'select_all': S.detOff = []; S.methods = kindMethods().filter((m) => m.built && methodState(m).st !== 'locked').map((m) => m.id); if (S.kind !== 'multi') { S.steiger = true; S.loo = true; } render(); break;   // Round 80: a full test without ticking every card
-    case 'pick_method': S.methods = S.methods.indexOf(v) >= 0 ? S.methods.filter((x) => x !== v) : S.methods.concat([v]); if (DET_IDS.indexOf(v) >= 0) S.detOff = S.methods.indexOf(v) >= 0 ? (S.detOff || []).filter((x) => x !== v) : (S.detOff || []).concat([v]); render(); break;
+    case 'select_all': S.detOff = []; S.methods = kindMethods().filter((m) => m.built && methodState(m).st !== 'locked').map((m) => m.id); if (S.kind !== 'multi') { S.steiger = true; S.loo = true; } draftSave(); render(); break;   // Round 80: a full test without ticking every card
+    case 'pick_method': S.methods = S.methods.indexOf(v) >= 0 ? S.methods.filter((x) => x !== v) : S.methods.concat([v]); if (DET_IDS.indexOf(v) >= 0) S.detOff = S.methods.indexOf(v) >= 0 ? (S.detOff || []).filter((x) => x !== v) : (S.detOff || []).concat([v]); draftSave(); render(); break;   // Round 125 (I-515): each tick is kept with the study
     case 'chk_inst': case 'chk_save': { const g = (id, k) => { const el = document.getElementById(id); return el ? el.value.trim().replace(/,/g, id === 'chk_kb' ? '' : '.') : String(chkOpts()[k]); }; const o = { maf_min: g('chk_maf', 'maf_min'), mv_r2: g('chk_r2', 'mv_r2'), mv_kb: g('chk_kb', 'mv_kb'), mv_inst: a === 'chk_inst' ? v : (S.chkDraft && S.chkDraft.mv_inst) || chkOpts().mv_inst }; S.chkDraft = o; if (a === 'chk_inst') { S.chkMsg = ''; render(); break; } if (Object.keys(o).some((k) => k !== 'mv_inst' && (o[k] === '' || !isFinite(Number(o[k]))))) { S.chkMsg = 'Type a number in every field.'; render(); break; } chkSend(o); break; }   // Round 121 (I-428, I-430)
     case 'chk_reset': S.chkDraft = null; chkSend(Object.assign({}, CHK_DEF)); break;
     case 'power': { const P = S.pw || {}, g = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; }; P.effect = g('pw_eff'); P.bols = g('pw_bols'); P.alpha = g('pw_alpha') || '0.05'; P.target = g('pw_target') || '0.8'; P.i = Number(g('pw_i') || P.i || 0);
@@ -4272,7 +4283,9 @@ function applyStudy(m) {
   S.detOff = [].concat(m.det_off || []); if (S.kind !== 'multi') S.methods = Array.from(new Set(S.methods.concat(DET_IDS.filter((id) => S.detOff.indexOf(id) < 0))));   // Round 116: a study with no saved methods starts from the defaults
   S.prev = {}; pairs.forEach((p) => { const pv = p.prev || {}; if (prevOk(pv.x)) S.prev[p.ex] = pv.x; if (prevOk(pv.y)) S.prev[p.out] = pv.y; }); S.params = Object.assign({}, PARAM_DEFAULTS, pairs.length && pairs[0].params ? pairs[0].params : {}); if (pairs.length && !pairs[0].params && pairs[0].ci) S.params.ci_level = pairs[0].ci;   // Round 116: never the previous study's values
   S.mvcov = m.mvcov || []; S.mvc = null; S.mvov = {}; S.mvfull = {}; S.mvoPrefilled = false; S.mvoConf = null; S.ovlConf = []; S.mvoAsked = false; S.mvoBusy = null; S.mvoTried = {}; S.mvoMsg = {}; S.mvoOpen = false; S.valid = null; S.validAsked = false; S.validBusy = false; S.validOpen = false; S.payloads = m.payloads || {}; if (typeof calLearn === 'function') Object.keys(S.payloads).forEach((f) => calLearn(S.payloads[f])); S.sens = m.sens || []; S.outl = {}; (m.outliers || []).forEach((o) => { S.outl[o.parent] = o; }); S.outBusy = false; S.sensLast = {}; S.inst = null; S.sel = []; S.facts = null; S.factsBusy = false; S.run = null; S.pkg = null; S.pkgBusy = false;
-  S.maxStep = pairs.length ? (Object.keys(S.payloads).length ? 6 : 1) : 0;
+  // Round 125 (I-515): a draft reopens at the step it reached (saved by draftSave), never past Run, which needs results
+  S.maxStep = pairs.length ? (Object.keys(S.payloads).length ? 6 : Math.max(1, Math.min(4, parseInt(m.draft_step, 10) || 1))) : 0;
+  S._draftKey = null;
 }
 function handle(m) {
   if (/_ready$/.test(m.t || '') && m.items) { S.lib = m.items; if (m.catalogue) S.cat = m.catalogue; }   // Round 122 (I-444): datasets the app downloaded for the checks
@@ -4300,7 +4313,7 @@ function handle(m) {
       S.orphan = (m.orphan || []).map((o) => Object.assign({ seen: Date.now() }, o)); S.orphanStudy = m.name;
       // Round 119 (I-345): a run cut off by a shutdown or restart said nothing, and Run stayed blocked; now it is reported once, with the way on
       if (m.interrupted && m.interrupted.length && !(m.orphan && m.orphan.length)) S.dialog = { title: 'The last run was interrupted', body: 'The pair ' + m.interrupted.map((o) => { const q = [].concat(m.pairs || []).find((x) => x && JSON.stringify([].concat(x.ex)) === JSON.stringify([].concat(o.ex)) && JSON.stringify([].concat(x.out)) === JSON.stringify([].concat(o.out))); return (q && q.exName ? q.exName + ' on ' + q.outName : o.pair || 'of this study') + ' (started at ' + o.started + ' on ' + o.day + ')'; }).join(', ') + ' was being calculated when the computer or MR Studio stopped, for example a shutdown, a restart or a closed laptop. Nothing is running now.\n\nThe pairs that finished before are saved. To finish the study, go to Methods and press Run analysis: the saved pairs are reused and only the rest are calculated.', buttons: [{ label: 'Later', a: 'dialog_close' }, { label: 'Go to Methods', a: 'intr_methods', primary: true }] };
-      if (applyStudy(m) && S.run && S.run.state !== 'done') { go('run'); break; } if (orphanBusy()) { S.maxStep = Math.max(S.maxStep, 4); go('run'); break; } if (S._kept) { S._kept = false; go(S._stepScreen || 'data'); break; } if (m.to === 'results' || (m.to === 'auto' && Object.keys(S.payloads).length)) { S.rp = 0; go('results'); } else if (m.to === 'auto' && S.pairs.length) go('data'); else go(S.pairs.length ? 'data' : 'question'); break;
+      if (applyStudy(m) && S.run && S.run.state !== 'done') { go('run'); break; } if (orphanBusy()) { S.maxStep = Math.max(S.maxStep, 4); go('run'); break; } if (S._kept) { S._kept = false; go(S._stepScreen || 'data'); break; } if (m.to === 'results' || (m.to === 'auto' && Object.keys(S.payloads).length)) { S.rp = 0; go('results'); } else if (m.to === 'auto' && S.pairs.length) go(STEPS[Math.max(1, Math.min(S.maxStep, STEPS.length - 1))][1]);   // Round 125 (I-515): back at the step the draft was left on else go(S.pairs.length ? 'data' : 'question'); break;
     case 'check_opts': chkApplied(m); break;   // Round 121 (I-428, I-430)
     case 'validation': S.validBusy = false; S.valid = { rows: m.rows || [], msg: m.msg || '', scale: m.scale || [] }; if (S.screen === 'check') render(); break;   // Round 116 (I-23)
     case 'mv_overlap': { if (m.saved && S.facts && S.validAsked) valAsk();   // Round 122 (I-442)
