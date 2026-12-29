@@ -8229,7 +8229,10 @@ local({
     expect("Round 125 I-516: both copies become wrappers, the front-end is kept beside them, and each points RHOME at its own runtime",
       file.exists(file.path(w, "lib", "R", "bin", "Rscript.bin")) && file.exists(file.path(w, "bin", "Rscript.bin")) &&
       grepl('dirname "$0")/.." && pwd -P)"; export RHOME', txt, fixed = TRUE) && grepl('dirname "$0")/../lib/R" && pwd -P)"; export RHOME', ttxt, fixed = TRUE) &&
-      grepl("Rscript.bin", txt, fixed = TRUE) && file.access(wr, 1) == 0L)
+      grepl("Rscript.bin", txt, fixed = TRUE) && file.access(wr, 1) == 0L &&
+      # Round 125: the wrapper also points libcurl and OpenSSL at the runtime's own certificate file, and leaves a value already set alone
+      grepl('if [ -z "$CURL_CA_BUNDLE" ] && [ -f "$RHOME/../../ssl/cacert.pem" ]', txt, fixed = TRUE) &&
+      grepl("SSL_CERT_FILE", ttxt, fixed = TRUE))
     unlink(w, recursive = TRUE)
   }
 })

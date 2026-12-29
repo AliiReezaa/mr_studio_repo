@@ -570,6 +570,13 @@ jobs:
               "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_load.R
             env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \
               "$RH/bin/exec/R" --vanilla --no-echo --file=prototype/ci/check_bundle_jobs.R --args "$RES"
+            # Round 125 (I-516): every front-end of the moved copy must find its own R home with nothing in the environment. The checks above
+            # all set RHOME or R_HOME before launching, so the compiled-in build path of Rscript went unnoticed through five builds.
+            for f in "$RES/runtime/bin/Rscript" "$RH/bin/Rscript" "$RES/runtime/bin/R" "$RH/bin/R"; do
+              out="$(env -i HOME="$HOME" PATH=/usr/bin:/bin LANG=en_US.UTF-8 "$f" --vanilla --no-echo -e 'cat(R.home())' 2>&1)" \
+                || { echo "$f does not run from the moved copy: $out"; exit 1; }
+              [[ "$(cd "$out" 2>/dev/null && pwd -P)" == "$(cd "$RH" && pwd -P)" ]] || { echo "$f reports the wrong R home: $out"; exit 1; }
+            done
             # Round 119 (I-234): no text file of the final app may name a build folder (reviewed allowlist), and real work must run from the copy
             python3 prototype/ci/check_build_paths.py "$MOVED/MR Studio.app"
             env -i HOME="$HOME" PATH=/usr/bin:/bin R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" LANG=en_US.UTF-8 \

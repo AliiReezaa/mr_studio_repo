@@ -161,6 +161,12 @@ def relocate_text_files(old, new):
             fh.write('#!/bin/sh\n'
                      '# MR Studio: Rscript has the build machine\'s R_HOME compiled in; RHOME points it at this runtime.\n'
                      'RHOME="$(cd "$(dirname "$0")/%s" && pwd -P)"; export RHOME\n'
+                     '# Round 125: libcurl and OpenSSL also hold the build machine\'s certificate file, so an HTTPS call from a\n'
+                     '# script run through this front-end fails with "error adding trust anchors". The runtime ships its own.\n'
+                     'if [ -z "$CURL_CA_BUNDLE" ] && [ -f "$RHOME/../../ssl/cacert.pem" ]; then\n'
+                     '  CURL_CA_BUNDLE="$(cd "$RHOME/../../ssl" && pwd -P)/cacert.pem"; export CURL_CA_BUNDLE\n'
+                     '  [ -z "$SSL_CERT_FILE" ] && { SSL_CERT_FILE="$CURL_CA_BUNDLE"; export SSL_CERT_FILE; }\n'
+                     'fi\n'
                      'exec "$(dirname "$0")/Rscript.bin" "$@"\n' % up)
         os.chmod(rs, 0o755)
     # fontconfig's first cache folder was the build folder (it cannot be written there); the per-user cache folders stay
