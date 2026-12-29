@@ -311,6 +311,7 @@ demo_catalogue <- function() {
       if (!nzchar(panel) || !file.exists(file.path(panel, paste0(pop, ".bed")))) return(list(txt = sprintf("Clumped here at Check: needs the 1000 Genomes %s panel (Settings, LD reference panel)", pop), lvl = "warn"))
       return(list(txt = if (identical(st, "opengwas_vcf")) "Complete GWAS: clumped here at Check; genome-wide methods" else "Clumped here at Check (PLINK, 1000 Genomes)", lvl = "ok"))
     }
+    if (identical(st, "opengwas") && identical(r$source$params$where, "list")) return(list(txt = "Instruments listed by you, values from OpenGWAS (not clumped here)", lvl = "ok"))   # Round 123 (I-485)
     if (identical(st, "opengwas") && identical(r$source$params$where, "local")) return(list(txt = sprintf("Instruments, clumped on this computer when downloaded (1000 Genomes %s)", r$source$params$pop %||% "EUR"), lvl = "ok"))
     return(list(txt = if (identical(st, "opengwas")) "Instruments, clumped on OpenGWAS" else "Independent instruments, as imported", lvl = "ok"))
   }
@@ -483,6 +484,10 @@ pthr_words <- function(pt, ex_ids, root = studies_root()) {
   r <- tryCatch(dataset_validate_cached(name, root), error = function(e) NULL)
   if (is.data.frame(r) && nrow(r) && any(r$code %in% "B10" & r$level %in% "REVIEW" & r$what %in% "Effects on the 0/1 scale")) "beta" else "log_or"
 }
+#' Round 123 (I-504): the instruments below the threshold. OpenGWAS selects P <= threshold and rounds P, so a variant it returned with P exactly
+#' at the threshold of the download is an instrument (as in TwoSampleMR and in a joint set); for any other threshold P < threshold.
+.below_p <- function(p, thr, rec) { t0 <- suppressWarnings(as.numeric(rec$source$params$pval %||% NA)); own <- identical(rec$source$type, "opengwas") && length(t0) == 1L && is.finite(t0) && isTRUE(all.equal(t0, thr, tolerance = 1e-9))
+  is.finite(p) & (p < thr | (own & p <= thr * (1 + 1e-9))) }
 library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(), ties = c("server", "strongest"), maf_min = check_opt("maf_min"), action = NULL, pal = NULL, clump = NULL) {
   ties <- match.arg(ties)
   ex <- library_dataset(sub("^lib:", "", exp_id), root); ou <- library_dataset(sub("^lib:", "", out_id), root)
@@ -497,7 +502,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   X <- ex$data; X$key <- kx$key; Y <- ou$data; Y$key <- ky$key
   if (!("p" %in% names(X))) X$p <- 2 * stats::pnorm(-abs(X$beta / X$se))
   led <- list(candidates = nrow(X)); pthr <- lib_pthr(ex$recipe, pthr)   # Round 113
-  X <- X[is.finite(X$p) & X$p < pthr, , drop = FALSE]; led$instruments <- nrow(X)
+  X <- X[.below_p(X$p, pthr, ex$recipe), , drop = FALSE]; led$instruments <- nrow(X)
   sel <- NULL
   if (identical(ex$recipe$facts$independent, "clump")) {   # Round 19: clump the candidates on this computer (PLINK + 1000 Genomes)
     f <- ex$recipe$facts; num <- function(v, d) { v <- suppressWarnings(as.numeric(v %||% d)); if (length(v) == 1L && is.finite(v)) v else d }
@@ -518,11 +523,11 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
       s0 <- lib_table_read(ex$dir, "instrument_selection")
       # Clumping keeps variants in order of P, so the clumped set of the candidates below a stricter threshold is exactly the
       # clumped set restricted to that threshold: the selection is cut, not clumped again.
-      sel <- s0[is.finite(s0$p) & s0$p < pthr, , drop = FALSE]; rownames(sel) <- NULL
+      sel <- s0[.below_p(s0$p, pthr, ex$recipe), , drop = FALSE]; rownames(sel) <- NULL
       st0 <- ex$recipe$clump[intersect(c("r2", "kb", "pop", "panel", "plink", "command", "tie_break", "tie_order"), names(ex$recipe$clump))]
       if (lib_table_exists(ex$dir, "instrument_selection_ties")) {   # Round 28: the same candidates with equal P broken by |beta/SE|
         a0 <- lib_table_read(ex$dir, "instrument_selection_ties")
-        alt <- a0[is.finite(a0$p) & a0$p < pthr, , drop = FALSE]; rownames(alt) <- NULL
+        alt <- a0[.below_p(a0$p, pthr, ex$recipe), , drop = FALSE]; rownames(alt) <- NULL
         led$ties <- ld_tie_summary(sel, alt)
         if (identical(ties, "strongest")) {
           if (!lib_table_exists(ex$dir, "candidates")) stop("The downloaded candidates of \"", ex$recipe$trait, "\" are missing, so the tie sensitivity analysis cannot be built. Download the exposure again.")
@@ -536,12 +541,12 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
       led$clump <- c(attr(sel, "settings"), list(clumped = sum(sel$status == "clumped"), not_in_panel = sum(sel$status == "not_in_panel"), kept = sum(sel$status == "index"), at_download = TRUE))
     }
   }
-  if (is.null(sel) && identical(ex$recipe$source$type, "opengwas")) {   # Round 28: clumped on the server; the ties cannot be checked here
+  if (is.null(sel) && identical(ex$recipe$source$type, "opengwas") && !identical(ex$recipe$source$params$where, "list")) {   # Round 28: clumped on the server; the ties cannot be checked here
     pt <- X$p[is.finite(X$p)]   # Round 31: floor_tied says whether the smallest P itself is shared (a storage floor such as 0 or 1e-200)
     led$ties <- list(server = TRUE, tied = .n_tied(pt), floor = if (length(pt)) min(pt) else NA_real_, floor_tied = length(pt) > 0 && sum(pt == min(pt)) > 1L)
   }
   if (identical(ties, "strongest")) {
-    if (is.null(led$ties)) stop(if (is.null(sel)) paste0("MR Studio did not clump the instruments of \"", ex$recipe$trait, "\" (the file was declared to hold independent variants), so there are no ties to break.") else paste0("No two candidates of \"", ex$recipe$trait, "\" share a P value, so there is no tie sensitivity analysis to run."))
+    if (is.null(led$ties)) stop(if (is.null(sel)) paste0("MR Studio did not clump the instruments of \"", ex$recipe$trait, "\" (", if (identical(ex$recipe$source$params$where, "list")) "they were listed by you" else "the file was declared to hold independent variants", "), so there are no ties to break.") else paste0("No two candidates of \"", ex$recipe$trait, "\" share a P value, so there is no tie sensitivity analysis to run."))
     if (isTRUE(led$ties$server)) stop("The instruments of \"", ex$recipe$trait, "\" were clumped on the OpenGWAS server, so MR Studio cannot see which tied variants were left out. Download the exposure with clumping on this computer to run the tie sensitivity analysis.")
     if (!isTRUE(led$ties$regions > 0)) stop("No tied P value changed an instrument of \"", ex$recipe$trait, "\", so the tie sensitivity analysis would repeat the primary analysis.")
     lk <- ou$recipe$lookup
@@ -591,7 +596,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   else { led$pal_no_eaf_x <- 0L; led$pal_no_eaf_y <- 0L; led$pal_maf <- 0L }
   # Round 119 (I-158): every palindromic variant without a frequency in either dataset, dropped or kept as forward strand (for the Methods note on reference panels)
   pk_ <- d$variant_id[pal_v]; led$pal_nofreq_all <- if (length(pk_)) sum(!is.finite(if ("eaf" %in% names(X)) X$eaf[match(pk_, X$key)] else rep(NA_real_, length(pk_))) | !is.finite(if ("eaf" %in% names(Y)) Y$eaf[match(pk_, Y$key)] else rep(NA_real_, length(pk_)))) else 0L
-  led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel")); led$eaf_y_missing <- !("eaf" %in% names(Y)) || !any(is.finite(Y$eaf)); led$eaf_y_panel <- isTRUE(identical(ou$recipe$facts$eaf_fill, "panel"))
+  led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel")); led$eaf_y_missing <- !("eaf" %in% names(Y)) || !any(is.finite(Y$eaf)); led$eaf_y_panel <- isTRUE(identical(ou$recipe$facts$eaf_fill, "panel")); led$eaf_x_nopop <- is.na(ld_pop_for(ex$recipe$facts$ancestry)); led$eaf_y_nopop <- is.na(ld_pop_for(ou$recipe$facts$ancestry))
   # Round 109: minimum minor allele frequency (MAF = min(EAF, 1 - EAF)), from the exposure EAF, else the outcome EAF; a variant with neither is kept
   # and counted as not checked. Rare variants give unstable associations and are poorly tagged by the reference panel.
   mf <- maf_filter(d, maf_min); d <- mf$d; led$maf <- mf$led; led$kept <- sum(d$mr_keep)
@@ -1927,7 +1932,11 @@ instrument_f_stats <- function(d, scale = "unknown") {
   e <- if ("eaf_x" %in% names(d)) suppressWarnings(as.numeric(d$eaf_x)) else rep(NA_real_, k)
   r2_eaf <- ifelse(is.finite(e) & e > 0 & e < 1, 2 * d$beta_x^2 * e * (1 - e), NA_real_)
   r2_n <- ifelse(is.finite(N) & N > 0, d$beta_x^2 / (d$beta_x^2 + N * d$se_x^2), NA_real_)
-  if (identical(scale, "other")) r2_eaf <- rep(NA_real_, k)
+  # Round 123 (I-486): without a recorded unit, beta, SE, N and EAF give the variance of the exposure, 2 EAF (1 - EAF) (N SE^2 + beta^2).
+  # It is 1 in SD units. Outside 0.5 to 2 (median over the variants) the exposure is not in SD units, and R2 must not come from EAF.
+  if (identical(scale, "unknown")) { v <- 2 * e * (1 - e) * (N * d$se_x^2 + d$beta_x^2); v <- v[is.finite(v) & v > 0]
+    if (length(v)) { v <- stats::median(v); if (v < 0.5 || v > 2) { out$scale <- scale <- "implied"; out$implied_sd <- sqrt(v) } } }
+  if (scale %in% c("other", "implied")) r2_eaf <- rep(NA_real_, k)
   r2 <- ifelse(is.finite(r2_eaf), r2_eaf, r2_n); src <- if (all(is.finite(r2_eaf))) "EAF" else if (any(is.finite(r2_eaf))) "EAF, else beta, SE and N" else "beta, SE and N"
   if (identical(scale, "binary")) { w <- "the exposure is binary (log odds), so it has no variance explained on the observed scale; F = (beta / SE)^2 above is the measure of strength"
     out$f_r2 <- list(why = w, formula = "F = R2 (N - 2) / (1 - R2)"); out$f_all <- list(why = w, formula = "F = R2 (N - k - 1) / (k (1 - R2))"); return(out) }
@@ -1940,6 +1949,9 @@ instrument_f_stats <- function(d, scale = "unknown") {
   else out$f_all <- list(why = out$f_r2$why, formula = "F = R2 (N - k - 1) / (k (1 - R2))")
   out
 }
+#' Round 123 (I-486): the sentence for an exposure without a recorded unit whose numbers show that it is not in SD units.
+.implied_unit_text <- function(fs, verb = "is") sprintf("The units of the exposure are not recorded, but its beta, SE, N and EAF imply a standard deviation of about %s rather than 1, so it is not in SD units; R2 %s computed from beta, SE and N, which does not depend on the unit.",
+  formatC(fs$implied_sd %||% NA_real_, digits = 2, format = "g"), verb)
 #' One sentence for Check, the report and STROBE-MR item 10 (instrument strength).
 f_stats_text <- function(fs) {
   if (is.null(fs) || !isTRUE(fs$k > 0)) return("")
@@ -1949,6 +1961,7 @@ f_stats_text <- function(fs) {
   b <- if (!is.null(fs$f_r2$why)) sprintf("F from the variance explained %s: %s.", if (identical(sc, "binary")) "is not given" else "could not be computed", fs$f_r2$why) else sprintf("Per variant from the variance explained (%s; F = R2 (N - 2) / (1 - R2)): mean %s, minimum %s.", r2f, r(fs$f_r2$mean), r(fs$f_r2$min))
   if (is.null(fs$f_r2$why) && !identical(fs$f_r2$r2_from, "beta, SE and N") && identical(sc, "unknown")) b <- paste(b, "The units of the exposure are not recorded; this R2 assumes the exposure is in standard deviation (SD) units, and is not the variance explained otherwise.")
   if (is.null(fs$f_r2$why) && identical(sc, "other")) b <- paste(b, "The exposure is not in SD units, so R2 is computed from beta, SE and N, which does not depend on the unit, and not from EAF.")
+  if (is.null(fs$f_r2$why) && identical(sc, "implied")) b <- paste(b, .implied_unit_text(fs, "is"))
   c <- if (identical(sc, "binary")) "" else if (!is.null(fs$f_all$why)) sprintf("The overall F of all instruments could not be computed: %s.", fs$f_all$why) else sprintf("Overall F of the %d instruments together (F = R2 (N - k - 1) / (k (1 - R2)), R2 = %s summed over them, N = %s): %s.", fs$k, formatC(fs$f_all$r2, digits = 3, format = "g"), format(round(fs$f_all$n), big.mark = ",", scientific = FALSE), r(fs$f_all$value))
   trimws(paste(a, b, c))
 }
@@ -1969,6 +1982,7 @@ f_stats_prose <- function(fs, n_weak = NA, n_all = NA, min_f = 0) {
        else sprintf("From the variance explained by each variant (%s, and F = R2 (N - 2) / (1 - R2)), the mean F was %s and the minimum %s.", r2f, r(fs$f_r2$mean), r(fs$f_r2$min))
   if (is.null(fs$f_r2$why) && !identical(fs$f_r2$r2_from, "beta, SE and N") && identical(sc, "unknown")) b <- paste(b, "The units of the exposure are not recorded, so this R2 assumes the exposure is in standard deviation (SD) units.")
   if (is.null(fs$f_r2$why) && identical(sc, "other")) b <- paste(b, "The exposure is not in SD units, so R2 was computed from beta, SE and N, which does not depend on the unit.")
+  if (is.null(fs$f_r2$why) && identical(sc, "implied")) b <- paste(b, .implied_unit_text(fs, "was"))
   c <- if (identical(sc, "binary") || !is.null(fs$f_r2$why)) "" else if (!is.null(fs$f_all$why)) sprintf("The overall F of all instruments could not be computed, because %s.", fs$f_all$why)
        else sprintf("The overall F of the %d instruments together (F = R2 (N - k - 1) / (k (1 - R2)), with R2 = %s summed over them and N = %s, the median exposure sample size) was %s.", fs$k, formatC(fs$f_all$r2, digits = 3, format = "g"), format(round(fs$f_all$n), big.mark = ",", scientific = FALSE), r(fs$f_all$value))
   trimws(paste(a, b, c))
@@ -2045,7 +2059,8 @@ mr_power_binary <- function(N = NULL, alpha = 0.05, K, OR, R2xz, power_target = 
   out
 }
 #' R2xz of a pair's instruments: the sum over the kept instruments of R2 = 2 beta^2 EAF (1 - EAF), else beta^2 / (beta^2 + N SE^2).
-pair_r2xz <- function(d) { fs <- instrument_f_stats(d); if (!is.null(fs$f_all$r2)) fs$f_all$r2 else NA_real_ }
+#' Round 123 (I-486): on the exposure's scale, as the F statistics (from beta, SE and N when the exposure is not in SD units).
+pair_r2xz <- function(d, scale = "unknown") { fs <- instrument_f_stats(d, scale); if (!is.null(fs$f_all$r2)) fs$f_all$r2 else NA_real_ }
 #' The Methods sentence and STROBE-MR item for a power calculation (pw from one of the three functions).
 # Round 119 (I-361): a power that is not a number (saved before the check above) is never written as "NaN%"
 power_text <- function(pw, alpha, effect_txt) if (!is.finite(pw$power %||% NA_real_) || !is.finite(pw$ncp %||% NA_real_)) sprintf("Statistical power was not reported: the calculation for %s did not give a valid result (the hypothesised effect is outside the range the formula of Brion et al. allows).", effect_txt) else sprintf("Statistical power was calculated as by Brion et al. (mRnd; %s) for %s at alpha %s: with N = %s and the variance of the exposure explained by the instruments R2 = %s, power was %.0f%% (non-centrality parameter %s)%s.",
@@ -2055,7 +2070,9 @@ power_text <- function(pw, alpha, effect_txt) if (!is.finite(pw$power %||% NA_re
 #' effect: beta per SD of the exposure (continuous outcome) or the odds ratio per SD (binary outcome).
 pair_power <- function(exp_id, out_id, effect, alpha = 0.05, power_target = 0.8, bOLS = NA_real_, pthr = 5e-8, p = NULL) {
   if (is.null(p)) p <- pair_input(exp_id, out_id, pthr)
-  d <- p$input$data; d <- d[d$mr_keep %in% TRUE, , drop = FALSE]; r2 <- pair_r2xz(d); effect <- suppressWarnings(as.numeric(effect))
+  d <- p$input$data; d <- d[d$mr_keep %in% TRUE, , drop = FALSE]; sx <- p$ledger$x_scale %||% "unknown"
+  if (identical(sx, "binary")) stop("Power is not calculated for a binary exposure: its effects are log odds, which have no variance explained on the observed scale, and the formula needs one.", call. = FALSE)
+  r2 <- pair_r2xz(d, sx); effect <- suppressWarnings(as.numeric(effect))
   if (!is.finite(r2)) stop("The variance of the exposure explained by the instruments cannot be computed: the exposure needs EAF or sample sizes.", call. = FALSE)
   if (!is.finite(effect)) stop("Enter the effect you want to detect.", call. = FALSE)
   if (identical(p$input$outcome_scale, "log_or")) {
@@ -2123,7 +2140,7 @@ studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "e
 dataset_validate_cached <- function(name, root = studies_root()) {
   dir <- file.path(library_dir(root), basename(name)); fs <- c(lib_table_path(dir, "standardised"), file.path(dir, "standardised.csv"), file.path(dir, "recipe.json"))
   fs <- fs[file.exists(fs)]; sig <- paste(vapply(fs, function(f) paste(file.size(f), format(file.mtime(f), "%Y%m%d%H%M%OS3")), ""), collapse = ";")
-  sig <- paste0("rules-5;", sig)   # Round 117 (I-47, I-48): results saved under the earlier P value and sex rules are checked again
+  sig <- paste0("rules-6;", sig)   # Round 117 (I-47, I-48): results saved under the earlier P value and sex rules are checked again
   cf <- file.path(dir, "validation.json"); c0 <- if (file.exists(cf)) tryCatch(jsonlite::fromJSON(cf), error = function(e) NULL) else NULL
   if (!is.null(c0) && identical(c0$sig, sig)) { r <- as.data.frame(c0$rows, stringsAsFactors = FALSE); if (!nrow(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE); return(r) }
   ds <- library_dataset(name, root); f <- ds$recipe$facts %||% list(); f$unit <- ds$recipe$source$unit %||% f$unit

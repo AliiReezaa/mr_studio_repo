@@ -597,6 +597,11 @@ steiger_limitations <- function(ctxs) {
 AVAIL_SIM <- "No external data were used: the traits are simulated by MR Studio."
 AVAIL_SCRIPTS <- "The analysis scripts, the harmonised data tables used in every calculation, all result tables and the replay check are provided in the reproducibility package of this study; every figure can be redrawn from the figures script of its pair (05_figures/make_figures.R)."
 #' Round 99: the Data availability sentence; OpenGWAS dataset IDs and imported files are named separately when a study has both.
+#' Round 123 (I-485): the listed variants that the exposure dataset does not have, named in the Methods text.
+.listed_lost <- function(pr, ex) {
+  r <- tryCatch(library_recipe(sub("^lib:", "", as.character(unlist(ex))[1])), error = function(e) NULL); a <- unlist(r$listed$absent); if (!length(a)) return("")
+  sprintf(" (not in the dataset: %s)", paste(a, collapse = ", "))
+}
 .ogw_both <- function(sx, sy) (!is.null(sx$og) || !is.null(sx$vcf)) && (!is.null(sy$og) || !is.null(sy$vcf))   # Round 100
 .avail_sentence <- function(src) {
   # Round 116 (I-31): one entry per dataset; the entry with its citation wins over a bare ID from a multivariable or mediation step
@@ -605,12 +610,22 @@ AVAIL_SCRIPTS <- "The analysis scripts, the harmonised data tables used in every
   sprintf("Summary statistics were %s.", paste(c(if (any(og)) sprintf("obtained from the public OpenGWAS database (api.opengwas.io), dataset IDs: %s", paste(sub("^OpenGWAS:", "", src[og]), collapse = "; ")),
     if (any(!og)) sprintf("read from the files %s [Add the public source, accession number or DOI of each file.]", paste(src[!og], collapse = "; "))), collapse = "; and ")) }
 #' Round 50: univariable pairs go through the text below; multivariable ones get their own paragraphs (mv_add_text).
+#' Round 123 (I-503): a dataset whose ancestry is mixed or not reported is a limitation, as the Check step says (known ancestries that differ
+#' are described by pop_facts).
+ancestry_limitations <- function(ctxs) { nm <- list()
+  for (cx in ctxs) if (!isTRUE(cx$simulated)) { ex <- as.character(unlist(cx$p$ex)); lb <- if (isTRUE(cx$mv)) as.character(unlist(cx$labels)) else cx$p$exName
+    if (length(lb) == length(ex)) nm[ex] <- lb; if (length(cx$p$out) == 1L && length(cx$p$outName) == 1L) nm[[cx$p$out]] <- cx$p$outName }
+  a <- vapply(names(nm), function(i) if (!startsWith(i, "lib:")) "skip" else tryCatch({ r <- library_recipe(sub("^lib:", "", i)); v <- .gwas_pop(r) %||% r$facts$ancestry; if (.is_placeholder(v %||% "")) "none" else if (grepl("^mixed", v, ignore.case = TRUE)) "mixed" else "known" }, error = function(e) "skip"), "")
+  w <- function(k) unique(unlist(nm[a == k])); n0 <- w("none"); mx <- w("mixed")
+  c(if (length(n0)) sprintf("The ancestry of the GWAS of %s is not reported in %s, so whether the exposure and outcome samples come from the same population could not be established; a difference can bias two-sample MR estimates, usually toward the null [Li 2026].", .plain_and(n0), if (length(n0) == 1L) "its dataset record" else "their dataset records"),
+    if (length(mx)) sprintf("The GWAS of %s pooled participants of more than one ancestry, so %s allele frequencies and linkage disequilibrium can differ from those of the other samples and of the reference panel.", .plain_and(mx), if (length(mx) == 1L) "its" else "their")) }
 report_text <- function(ctxs, study_name) {
   mvx <- Filter(function(cx) isTRUE(cx$mv), ctxs); uni <- Filter(function(cx) !isTRUE(cx$mv), ctxs)
   txt <- if (length(uni)) .report_text_uni(uni, study_name) else list(methods = sub("run in MR Studio,", sprintf("run in MR Studio %s,", .mrs_ver()), MV_INTRO_TEXT, fixed = TRUE), results = character(), limitations = "The three core MR assumptions (relevance, independence from confounders, and no effect of the variants on the outcome except through the exposures) cannot be proven from summary data.",
     availability = character(), legends = character(), supp = list(), supp_out = list())
   if (length(mvx)) txt <- mv_add_text(txt, mvx)
   if (length(mvx)) txt <- mv_scale_text(txt, mvx, uni)   # Round 119 (I-296)
+  txt$limitations <- c(txt$limitations, ancestry_limitations(ctxs))   # Round 123 (I-503)
   for (cx in uni) for (hs in cx$harm_sens %||% list()) { iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), hs$pay$estimates %||% list())   # Round 109: harmonisation action as a sensitivity analysis
     if (identical(hs$kind, "palcut")) next   # Round 119 (I-127F): described in the palindromic paragraph
     txt$methods <- c(txt$methods, sprintf("As a sensitivity analysis, %s -> %s was harmonised again with TwoSampleMR action %d (%s; primary analysis action %s): %s flipped, %s palindromic dropped, %s instruments kept%s.", cx$p$exName, cx$p$outName, as.integer(hs$action), HARM_ACTIONS[[as.character(hs$action)]], cx$ledger$harmonise_action %||% "2", hs$counts$flipped %||% "?", hs$counts$dropped_palindromic %||% "?", hs$counts$kept %||% "?",
@@ -656,6 +671,12 @@ report_text <- function(ctxs, study_name) {
       L <- cx$ledger
       if (!is.null(L) && !is.null(sx$og) && is.null(L$clump)) {
         pr <- sx$og$params; po <- if (!is.null(sy$og)) sy$og$params else NULL
+        if (identical(pr$where, "list")) {   # Round 123 (I-485): the analyst's own list of variants
+          txt$methods <- c(txt$methods, sprintf("Instruments were %d variants listed by the analyst%s, not selected by MR Studio. Their associations with the exposure were read from the exposure dataset (ieugwasr::associations without proxies; ieugwasr %s); %d of the %d listed variants could be used%s. No P-value threshold and no clumping was applied, so the independence of the instruments rests on the source of the list. %s Of %d instruments, %d %s absent from the outcome%s. Exposure and outcome alleles were aligned with TwoSampleMR::harmonise_data (action 2: palindromic variants are aligned using allele frequency and dropped when the strand is ambiguous): %s",
+            as.integer(pr$n_listed), .ogw_list_from(pr), sx$og$packages$ieugwasr %||% "unknown", as.integer(L$candidates), as.integer(pr$n_listed), .listed_lost(pr, cx$p$ex),
+            if (!is.null(po)) sprintf("The same variants were extracted from the outcome dataset with TwoSampleMR::extract_outcome_data (%s; TwoSampleMR %s).", if (isTRUE(po$proxies)) sprintf("proxies allowed at r\u00b2 of at least %s, palindromic variants aligned by allele frequency only when the minor allele frequency was below %s", format(po$rsq), format(po$maf_threshold)) else "no proxies", sy$og$packages$TwoSampleMR %||% "unknown") else "The outcome associations were read from an imported file; instruments missing from it were not replaced by proxy variants.",
+            as.integer(L$instruments), as.integer(L$missing_in_outcome), if (L$missing_in_outcome == 1) "was" else "were", if (!is.null(L$by_proxy) && L$by_proxy > 0) sprintf(" (a further %d %s found only through proxy variants)", L$by_proxy, if (L$by_proxy == 1) "was" else "were") else "", .harm_counts(L$flipped, L$dropped_palindromic, L$dropped_mismatch, L$kept)))
+        } else
         txt$methods <- c(txt$methods, sprintf("Instruments were the %s of the exposure dataset (P < %s), %s (r\u00b2 < %s within %s kb, 1000 Genomes %s reference panel; ieugwasr %s). %s Of %d instruments, %d %s absent from the outcome%s. Exposure and outcome alleles were aligned with TwoSampleMR::harmonise_data (action 2: palindromic variants are aligned using allele frequency and dropped when the strand is ambiguous): %s",
           if (isTRUE(as.numeric(pr$pval %||% 5e-8) <= 5e-8 * 1.0001)) "genome-wide significant variants" else "variants below a threshold less strict than genome-wide significance (5e-8)", .fmt_or(pr$pval), if (identical(pr$where, "server_live")) "clumped live on the OpenGWAS server with ieugwasr::tophits (force_server = TRUE)" else if (ogw_stored_clumps(pr)) "as returned by ieugwasr::tophits from the stored, pre-computed clumps of OpenGWAS (default settings, preclumped = 1)" else "clumped on the OpenGWAS server with ieugwasr::tophits",
           .fmt_or(pr$r2), .fmt_or(pr$kb, big.mark = ","), .fmt_or(pr$pop), sx$og$packages$ieugwasr %||% "unknown",
@@ -791,11 +812,16 @@ report_text <- function(ctxs, study_name) {
   nfw <- sum(fw & !fog)
   if (nfw) lim <- c(lim, sprintf("In %s, palindromic variants (A/T or C/G) were kept because the analyst declared that both datasets report alleles on the forward strand. This was not verified: if either dataset uses another strand convention, these variants enter with the wrong sign. A sensitivity analysis without them is advisable.", if (nfw == 1L) "one pair" else sprintf("%d pairs", nfw)))
   if (anyog) {   # Round 119 (I-125e): what this analysis did (server or local clumping, proxies used or not), not conditional boilerplate
-    og <- Filter(function(cx) !cx$simulated && !is.null(cx$src_x$og), ctxs); loc <- vapply(og, function(cx) !is.null(cx$ledger$clump), TRUE)
+    og <- Filter(function(cx) !cx$simulated && !is.null(cx$src_x$og), ctxs); lst <- vapply(og, function(cx) identical(cx$src_x$og$params$where, "list"), TRUE)   # Round 123 (I-485)
+    if (any(lst)) lim <- c(lim, paste0(if (all(lst)) "The instruments were" else sprintf("In %d of the pairs the instruments were", sum(lst)), " a list of variants given by the analyst. MR Studio did not clump them or test them against a P-value threshold; linkage disequilibrium between them was not checked, and correlated instruments make the confidence intervals too narrow."))
+    og <- og[!lst]
+    if (length(og)) {
+    loc <- vapply(og, function(cx) !is.null(cx$ledger$clump), TRUE)
     npx <- sum(vapply(og, function(cx) as.integer(.px_used(cx)), 0L), na.rm = TRUE)
     where <- if (all(loc)) "on the analyst's computer with the 1000 Genomes reference panel" else if (!any(loc)) "on the OpenGWAS server against its 1000 Genomes reference panels" else "on the OpenGWAS server for some pairs and on the analyst's computer for others, both against 1000 Genomes reference panels"
     lim <- c(lim, paste0(sprintf("Instruments from OpenGWAS were clumped %s, so linkage disequilibrium was estimated in a reference sample and not in the study population.", where),
       if (npx > 0) sprintf(" %d instrument%s entered through proxy variants, which stand in for variants missing from the outcome and are listed in the harmonised data table.", npx, if (npx == 1L) "" else "s") else " No proxy variants were used."))
+    }
   }
   { nf <- vapply(ctxs, function(cx) length(unique(unlist(lapply(cx$ledger$eaf_check %||% list(), function(e) if (isTRUE(e$run)) unlist(e$flagged_ids) else NULL)))), 0L)   # Round 33, distinct variants
     done <- all(vapply(ctxs[nf > 0], function(cx) !is.null(cx$eaf_sens), TRUE))   # Round 34: every affected pair has the analysis without them
@@ -868,10 +894,10 @@ package_dir <- function(h) { root <- file.path(h$dir, "05_publication"); dir.cre
 #' Round 116 (I-31): in a mediation study the total effect and the direct effects rest on different variants; say so with the counts.
 .med_sets_note <- function(ctxs, spec) {
   uv <- Filter(function(cx) !isTRUE(cx$mv) && !is.null(cx$ce) && nrow(cx$ce) && identical(as.character(unlist(cx$p$ex)), as.character(spec$x_id)) && identical(as.character(cx$p$out), as.character(spec$y_id)), ctxs)
-  mv <- Filter(function(cx) isTRUE(cx$mv) && !is.null(cx$ledger$final), ctxs)
+  mv <- Filter(function(cx) isTRUE(cx$mv) && !is.null(cx$ledger$mv$final), ctxs)   # Round 123 (I-483): the joint set is in ledger$mv
   if (!length(uv) || !length(mv)) return(character())
-  if (!is.null(mv[[1]]$ledger$main)) return(sprintf("The total effect used the %d instruments of the exposure itself; the direct effects used those of them that every exposure in the model also has (%d variants).", as.integer(uv[[1]]$ce$n_ivs[1]), as.integer(mv[[1]]$ledger$final)))   # Round 122 (I-439)
-  sprintf("The total effect used the %d instruments of the exposure itself; the direct effects used the %d joint instruments of the exposure and the mediator%s, so the two are estimated on different sets of variants.", as.integer(uv[[1]]$ce$n_ivs[1]), as.integer(mv[[1]]$ledger$final), if (length(spec$mediators) > 1) "s" else "")
+  if (!is.null(mv[[1]]$ledger$mv$main)) return(sprintf("The total effect used the %d instruments of the exposure itself; the direct effects used those of them that every exposure in the model also has (%d variants).", as.integer(uv[[1]]$ce$n_ivs[1]), as.integer(mv[[1]]$ledger$mv$final)))   # Round 122 (I-439)
+  sprintf("The total effect used the %d instruments of the exposure itself; the direct effects used the %d joint instruments of the exposure and the mediator%s, so the two are estimated on different sets of variants.", as.integer(uv[[1]]$ce$n_ivs[1]), as.integer(mv[[1]]$ledger$mv$final), if (length(spec$mediators) > 1) "s" else "")
 }
 #' Round 116 (I-31): the mediation assumption of no sample overlap, against the analyst's answers.
 .med_overlap_note <- function(ctxs) {
@@ -891,6 +917,7 @@ pubmed_cite <- function(pmid) {
   cf <- tryCatch(file.path(settings_dir(), "pubmed_cache.json"), error = function(e) ""); cache <- if (nzchar(cf) && file.exists(cf)) tryCatch(jsonlite::fromJSON(cf, simplifyVector = FALSE), error = function(e) list()) else list()
   if (!is.null(cache[[pmid]])) return(cache[[pmid]])
   if (identical(tolower(Sys.getenv("MRGUI_PUBMED", "on")), "off") || !requireNamespace("httr", quietly = TRUE)) return(NULL)
+  if (exists("ogw_ca_setup", mode = "function")) try(ogw_ca_setup(), silent = TRUE)   # Round 123 (I-482)
   x <- tryCatch({ r <- httr::GET("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi", query = list(db = "pubmed", id = pmid, retmode = "json"), httr::timeout(8))
     if (httr::status_code(r) != 200L) NULL else httr::content(r, as = "parsed", simplifyVector = FALSE)$result[[pmid]] }, error = function(e) NULL)
   if (is.null(x) || is.null(x$title) || !nzchar(.ok_txt(x$title))) return(NULL)
@@ -983,7 +1010,7 @@ ds_sheet <- function(ctxs) {
 #' Round 116 (I-10): the name a text uses for a dataset. MR Studio's own default names ("LDL cholesterol (ieu-a-300) live clump",
 #' "Coronary heart disease (ieu-a-7) for ieu-a-300 live clump") become the trait ("LDL cholesterol", "Coronary heart disease"); a name the
 #' analyst chose is kept. The dataset IDs are given in the data availability statement.
-disp_name <- function(x) { x <- as.character(x); m <- regmatches(x, regexec("^(.+?) \\((?:ieu|ebi|ukb|finn|bbj|met|prot|eqtl|ubm|eqtl)-[A-Za-z0-9_.-]+\\)( live clump| clumped here| stored clumps)?( for .+)?$", x, perl = TRUE))
+disp_name <- function(x) { x <- as.character(x); m <- regmatches(x, regexec("^(.+?) \\((?:ieu|ebi|ukb|finn|bbj|met|prot|eqtl|ubm|eqtl)-[A-Za-z0-9_.-]+\\)( live clump| clumped here| stored clumps| listed SNPs)?( for .+)?$", x, perl = TRUE))
   vapply(seq_along(x), function(i) if (length(m[[i]]) >= 2L && nzchar(m[[i]][2])) m[[i]][2] else x[i], "") }
 # Round 117 (I-56): the trait its GWAS source gives, whatever the analyst called the dataset in the Data library ("Glo Burgess Bidir" reads
 # "Estimated glomerular filtration rate (creatinine)"); an import without a stated trait keeps its library name.
@@ -1225,7 +1252,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
         md <- tryCatch(manhattan_data(cx$pay$variants %||% list(), cx$ledger$pos, gn_), error = function(e) NULL)
         if (!is.null(md) && nrow(md)) { b <- tryCatch(ds_identity(as.character(unlist(cx$p$ex))[1])$build %||% "GRCh37", error = function(e) "GRCh37"); b <- if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37"; mf <- manhattan_fig(md, b, cx$ledger$threshold %||% 5e-8)
           mw <- fig_write_spec(file.path(pk, "figures", paste0("instrument_map_", fo)), mf); if (length(mw)) sx[[length(sx) + 1L]] <- list(key = paste0("manh_", fo), files = mw, h = fig_mm(mf)[["h"]],
-            caption = sprintf("Instruments of %s by chromosome position (%s) and exposure P-value (-log10), chromosomes in alternating blues. Filled points were used for %s; open grey points were removed before the analysis. The red dashed line is the genome-wide threshold (P = 5e-8)%s.%s%s", disp_name(cx$p$exName), b, disp_name(cx$p$outName), if (abs(log10(cx$ledger$threshold %||% 5e-8) - log10(5e-8)) > 1e-6) sprintf("; the grey dashed line is the instrument threshold (P < %s)", format(cx$ledger$threshold)) else "",
+            caption = sprintf("Instruments of %s by chromosome position (%s) and exposure P-value (-log10), chromosomes in alternating blues. Filled points were used for %s; open grey points were removed before the analysis. The red dashed line is the genome-wide threshold (P = 5e-8)%s.%s%s", disp_name(cx$p$exName), b, disp_name(cx$p$outName), if (abs(log10(cx$ledger$threshold %||% 5e-8) - log10(5e-8)) > 1e-6 && as.numeric(cx$ledger$threshold) < 1) sprintf("; the grey dashed line is the instrument threshold (P < %s)", format(cx$ledger$threshold)) else "",
               if (any(nzchar(md$gene))) " Italic labels give the nearest gene of each instrument (Ensembl VEP), strongest first where space allows: black kept, red removed." else "",
               if (any(md$p <= 1.01e-200)) " Points at 200 or above have P values at or below the smallest value the source stores (1e-200)." else "")); for (f in mw) add(f) } }
       for (z in obf) { of <- .fig_write(file.path(pk, "figures", paste0("obs_compare_", gsub("[^A-Za-z0-9]", "_", z$row$pair))), wmm, 40, function() draw_obs_compare(z))
@@ -2651,13 +2678,14 @@ snp_flow <- function(led, n_final = NULL, sets = list(), og = NULL, labels = NUL
     return(list(steps = st, mv = TRUE, ok = TRUE, sets = data.frame())) }
   i <- function(v) if (is.null(v) || !length(v) || is.na(v[1])) NA_integer_ else as.integer(v[1]); i0 <- function(v) { z <- i(v); if (is.na(z)) 0L else z }
   below <- i(led$below_threshold %||% led$instruments); cl <- led$clump; after_cl <- i(led$instruments)
+  ogl <- identical(og$where, "list")   # Round 123 (I-485)
   thr <- led$threshold %||% NA; proxy <- i0(led$by_proxy)
   harm <- i(led$in_outcome) - i0(led$dropped_palindromic) - i0(led$dropped_mismatch); mafr <- i0(led$maf$removed); after_maf <- harm - mafr
   fin <- i(led$kept); rows <- list(
-    c("Variants in the exposure dataset", i(led$candidates), NA, ""),
-    c(sprintf("Below the P threshold (P < %s)", format(thr)), below, i(led$candidates) - below, "not associated at the threshold"),
-    c(if (ogc) sprintf("Independent variants, clumped by OpenGWAS before the download (r2 < %s, %s kb)", format(og$r2), format(as.numeric(og$kb), big.mark = ",", scientific = FALSE)) else if (is.null(cl)) "Variants as provided (no clumping step recorded)" else if (isTRUE(cl$at_download)) "After clumping (OpenGWAS, at download)" else "After clumping", after_cl, if (is.null(cl)) NA else below - after_cl,
-      if (ogc) "the number before clumping is not given by OpenGWAS" else if (is.null(cl)) "the instruments were supplied as independent" else sprintf("in LD with a stronger variant%s%s", if (!is.null(cl$r2)) sprintf(" (r2 > %s, %s kb)", cl$r2, cl$kb %||% cl$window_kb %||% "?") else "", if (i0(cl$not_in_panel) > 0L) sprintf("; %d not in the LD panel", i0(cl$not_in_panel)) else "")),
+    if (ogl) c(sprintf("Listed variants (%d) found in the exposure dataset", as.integer(og$n_listed)), i(led$candidates), NA, "") else c("Variants in the exposure dataset", i(led$candidates), NA, ""),
+    c(if (ogl) "P threshold (none applied)" else sprintf("Below the P threshold (P < %s)", format(thr)), below, i(led$candidates) - below, if (ogl) "the variants were taken as listed" else "not associated at the threshold"),
+    c(if (ogc) sprintf("Independent variants, clumped by OpenGWAS before the download (r2 < %s, %s kb)", format(og$r2), format(as.numeric(og$kb), big.mark = ",", scientific = FALSE)) else if (ogl) "Variants as listed (not clumped)" else if (is.null(cl)) "Variants as provided (no clumping step recorded)" else if (isTRUE(cl$at_download)) "After clumping (OpenGWAS, at download)" else "After clumping", after_cl, if (is.null(cl)) NA else below - after_cl,
+      if (ogc) "the number before clumping is not given by OpenGWAS" else if (ogl) "independence rests on the source of the list" else if (is.null(cl)) "the instruments were supplied as independent" else sprintf("in LD with a stronger variant%s%s", if (!is.null(cl$r2)) sprintf(" (r2 > %s, %s kb)", cl$r2, cl$kb %||% cl$window_kb %||% "?") else "", if (i0(cl$not_in_panel) > 0L) sprintf("; %d not in the LD panel", i0(cl$not_in_panel)) else "")),
     c(sprintf("Present in the outcome%s", if (proxy > 0L) sprintf(" (%d through a proxy)", proxy) else ""), i(led$in_outcome), i(led$missing_in_outcome), "not found in the outcome dataset"),
     c("After harmonisation", harm, i(led$in_outcome) - harm, sprintf("%d palindromic, %d allele mismatch", i0(led$dropped_palindromic), i0(led$dropped_mismatch))),
     c(if (isTRUE(as.numeric(led$maf$min) == 0)) "MAF filter (none)" else sprintf("After the MAF filter (MAF >= %s)", format(led$maf$min %||% MAF_MIN)), after_maf, mafr, if (isTRUE(as.numeric(led$maf$min) == 0)) "no filter was applied" else "minor allele frequency below the cut-off"),
@@ -2811,7 +2839,7 @@ manhattan_fig <- function(d, build = "GRCh37", thr = 5e-8, title = "", label_top
     if (cx_ - hw > xr + 1.5 || k == max(chrs[chrs <= 22 | vapply(chrs, function(z) any(d$chr == z), TRUE)])) { f <- fig_text(f, cx_, H - B + 9, s_, 5.5, adj = 0.5, col = "#555555"); xr <- cx_ + hw } }
   f <- fig_text(f, (L + W - R) / 2, H - 8, sprintf("Chromosome (positions on %s)", build), 7, adj = 0.5)
   f <- fig_line(f, c(L, W - R), rep(gy(-log10(gw)), 2), col = "#d62728", dash = TRUE)
-  two <- is.finite(thr) && abs(log10(thr) - log10(gw)) > 1e-6; if (two) f <- fig_line(f, c(L, W - R), rep(gy(-log10(thr)), 2), col = "#7f7f7f", dash = TRUE)
+  two <- is.finite(thr) && thr < 1 && abs(log10(thr) - log10(gw)) > 1e-6; if (two) f <- fig_line(f, c(L, W - R), rep(gy(-log10(thr)), 2), col = "#7f7f7f", dash = TRUE)
   f <- fig_pts(f, gx(d$chr, d$pos), gy(lp), col = ifelse(d$kept, ifelse(d$chr %% 2 == 1, "#2b6cb0", "#63a4e0"), "#a0a0a0"), fill = d$kept, r = 1.5,
                ids = if (isTRUE(hover) && "id" %in% names(d)) d$id, tips = if (isTRUE(hover) && "id" %in% names(d)) sprintf("%s: chr %s:%s, P %s%s%s%s. Click to select.", d$id, ifelse(d$chr == 23, "X", ifelse(d$chr == 24, "Y", d$chr)), trimws(format(d$pos, big.mark = ",", scientific = FALSE)), trimws(formatC(d$p, format = "g", digits = 3)), ifelse(nzchar(d$gene %||% ""), paste0(", near ", d$gene), ""), ifelse(d$kept, "", ", removed"), .manh_vals(d)))
   lab <- manhattan_labels(d, gx, gy, lp, L, W - R, T, H - B, n_max = label_top, line_y = c(gy(-log10(gw)), if (two) gy(-log10(thr))))
@@ -3000,7 +3028,7 @@ grid_options <- function(h, p) {
                proxies = "on", pal = as.character(led$harmonise_action %||% "2"), outliers = "off")
   out_ids <- .grid_outliers(h, p); npx <- length(led$proxies %||% list())
   why <- list(
-    pthr = if (sim) "simulated traits have fixed instruments" else if (!clump) sprintf("the dataset holds only its instruments (P < %s); a looser threshold needs the full GWAS, and a stricter one is offered", .grid_num(t0)) else "",
+    pthr = if (sim) "simulated traits have fixed instruments" else if (!clump && t0 >= 1) "the instruments are a given list of variants with no P threshold; a stricter one is offered" else if (!clump) sprintf("the dataset holds only its instruments (P < %s); a looser threshold needs the full GWAS, and a stricter one is offered", .grid_num(t0)) else "",
     clump_r2 = if (clump) "" else "the instruments were made independent by their source, so clumping is not repeated here",
     clump_kb = if (clump) "" else "the instruments were made independent by their source, so clumping is not repeated here",
     fmin = "", proxies = if (npx) "" else "no outcome proxy was used",

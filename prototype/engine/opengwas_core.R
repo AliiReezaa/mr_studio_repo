@@ -147,6 +147,8 @@ ogw_ca_next <- function() {
 .ogw_real_backend <- function() { ogw_ca_setup(); list(
   info = function(jwt, id = NULL) as.data.frame(ieugwasr::gwasinfo(id, opengwas_jwt = jwt), stringsAsFactors = FALSE),
   tophits = function(id, p, r2, kb, pop, jwt, clump = 1, force = FALSE) as.data.frame(ieugwasr::tophits(id, pval = p, clump = clump, r2 = r2, kb = kb, pop = pop, force_server = force, opengwas_jwt = jwt), stringsAsFactors = FALSE),
+  # Round 123 (I-485): the exposure's own associations of the variants the user listed; no proxies, alleles as OpenGWAS stores them
+  assoc = function(snps, id, jwt) as.data.frame(ieugwasr::associations(snps, id, proxies = 0, opengwas_jwt = jwt), stringsAsFactors = FALSE),
   outcome = function(snps, id, proxies, rsq, maf, jwt) as.data.frame(suppressMessages(TwoSampleMR::extract_outcome_data(snps, id, proxies = proxies, rsq = rsq, maf_threshold = maf, opengwas_jwt = jwt)), stringsAsFactors = FALSE),
   # Round 72c: joint clumping on the OpenGWAS server (multivariable sets when no 1000 Genomes panel is installed); returns the kept rsIDs
   clump = function(snps, p, r2, kb, pop, jwt) as.character(ieugwasr::ld_clump(data.frame(rsid = snps, pval = p, stringsAsFactors = FALSE), clump_kb = kb, clump_r2 = r2, pop = pop, opengwas_jwt = jwt)$rsid),
@@ -603,7 +605,33 @@ OGW_PREV_KEEP <- 6L; OGW_PREV_MINS <- 60
   key <- .ogw_prev_key(id, params); f <- grep(.ogw_prev_hash(key), .ogw_prev_files(role), fixed = TRUE, value = TRUE); if (!length(f)) return(NULL)
   e <- tryCatch(readRDS(utils::tail(f, 1)), error = function(z) NULL); if (is.null(e) || !identical(e$key, key)) NULL else e$b
 }
-.ogw_exposure_args <- function(id, jwt, p, r2, kb, pop, offline, backend, where) {
+#' The first names of a long list, with how many more there are.
+.list_some <- function(v, n = 12L) paste0(paste(utils::head(v, n), collapse = ", "), if (length(v) > n) sprintf(" and %d more", length(v) - n) else "")
+# Round 123 (I-485): where = "list": the instruments are the variants the user listed (for example the instrument table of a published
+# study). Their effects are read from the chosen OpenGWAS dataset; no P threshold and no clumping is applied, and what is not found is named.
+OGW_LIST_MAX <- 2000L
+#' A pasted list of rsIDs: list(ids, bad, repeated). Separators are spaces, commas, semicolons, quotes and line ends.
+ogw_snp_list <- function(x) {
+  v <- unlist(strsplit(paste(as.character(unlist(x)), collapse = " "), "[^A-Za-z0-9_:.+-]+")); v <- v[nzchar(v)]
+  ok <- grepl("^[rR][sS][0-9]+$", v); ids <- tolower(v[ok])
+  list(ids = unique(ids), bad = unique(v[!ok]), repeated = sum(duplicated(ids)))
+}
+#' The listed rsIDs of a download made from a list (its recipe settings), or character().
+ogw_listed <- function(params) if (identical(params$where, "list")) strsplit(as.character(params$snps %||% ""), " ", fixed = TRUE)[[1]] else character()
+#' The source the user gave for the list, as words for a sentence ("" when none was given).
+.ogw_list_from <- function(params) { s <- trimws(as.character(params$list_source %||% "")); if (nzchar(s)) sprintf(" (source given by the analyst: %s)", s) else "" }
+.ogw_exposure_args <- function(id, jwt, p, r2, kb, pop, offline, backend, where, snps = NULL, list_source = "") {
+  if (identical(where, "list")) {
+    .ogw_need(jwt, offline); L <- ogw_snp_list(snps)
+    if (length(L$bad)) stop(sprintf("%d %s not an rsID (for example rs1421085): %s. Correct or remove %s and check again.", length(L$bad), if (length(L$bad) == 1L) "entry of the list is" else "entries of the list are", paste(utils::head(L$bad, 8), collapse = ", "), if (length(L$bad) == 1L) "it" else "them"), call. = FALSE)
+    if (length(L$ids) < 2L) stop("Paste at least 2 rsIDs, for example rs1421085 rs17024393.", call. = FALSE)
+    if (length(L$ids) > OGW_LIST_MAX) stop(sprintf("The list holds %s variants; at most %s can be looked up at once.", format(length(L$ids), big.mark = ","), format(OGW_LIST_MAX, big.mark = ",")), call. = FALSE)
+    meta <- ogw_meta(id, jwt, backend); pop <- pop %||% ogw_pop_code(meta$population)
+    if (is.null(pop) || is.na(pop) || !pop %in% names(OGW_POPS)) stop("The ancestry of this dataset is not one of the reference populations. Choose the closest one yourself.", call. = FALSE)
+    params <- list(pval = 1, clump = 0, pop = pop, where = "list", snps = paste(L$ids, collapse = " "), n_listed = length(L$ids))
+    ls <- substr(trimws(gsub("[[:space:]]+", " ", as.character(list_source %||% ""))), 1L, 200L); if (length(ls) && !is.na(ls) && nzchar(ls)) params$list_source <- ls
+    return(list(where = "list", meta = meta, pop = pop, params = params, repeated = L$repeated))
+  }
   where <- if (identical(where, "local")) "local" else if (identical(where, "server_live")) "server_live" else "server"
   .ogw_need(jwt, offline)
   if (!is.finite(p) || p < 1e-30 || p > 1e-3) stop("The instrument P-value threshold must be between 1e-30 and 0.001.", call. = FALSE)
@@ -621,14 +649,30 @@ OGW_PREV_KEEP <- 6L; OGW_PREV_MINS <- 60
 }
 .ogw_exposure_build <- function(id, jwt, a, p, r2, kb, backend) {
   where <- a$where; meta <- a$meta; pop <- a$pop
+  if (where == "list") {
+    ids <- ogw_listed(a$params)
+    .say(sprintf("Asking OpenGWAS for the %d listed variants in %s (%s)", length(ids), meta$trait %||% id, id), "The instruments are the variants you listed; their effects come from this dataset. No P-value threshold and no clumping is applied.")
+    d <- .ogw_do(backend$assoc(ids, id, jwt))
+    if (!is.data.frame(d) || !nrow(d)) stop("None of the ", length(ids), " listed variants was found in this dataset. Check the dataset ID and the rsIDs.", call. = FALSE)
+  } else {
   .say(sprintf("Asking OpenGWAS for the variants of %s (%s) with P < %s%s", meta$trait %||% id, id, format(p), if (where == "local") ", unclumped, to clump on this computer" else if (where == "server_live") sprintf(", clumped live on the server (r\u00b2 < %s within %s kb, %s)", r2, format(kb, big.mark = ","), pop) else ", using the stored clumps"), "These become the instruments: genome-wide significant variants, one per region, so that they are independent.")
   d <- if (where == "local") .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt, clump = 0)) else if (where == "server_live") .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt, force = TRUE)) else .ogw_do(backend$tophits(id, p, r2, kb, pop, jwt))
   if (!is.data.frame(d) || !nrow(d)) stop("No variants reach P < ", format(p, scientific = TRUE), " in this dataset", if (where != "local") " after clumping", ". A less strict threshold (for example 5e-6) would find some, but they are weaker instruments.", call. = FALSE)
+  }
   std <- data.frame(snp = as.character(d$rsid), chr = as.character(d$chr), pos = suppressWarnings(as.numeric(d$position)), ea = d$ea, oa = d$nea, eaf = suppressWarnings(as.numeric(d$eaf)),
                     beta = suppressWarnings(as.numeric(d$beta)), se = suppressWarnings(as.numeric(d$se)), p = suppressWarnings(as.numeric(d$p)), n = suppressWarnings(as.numeric(d$n)), stringsAsFactors = FALSE)
   std$n[!is.finite(std$n)] <- meta$sample_size
+  if (where == "list") std <- std[tolower(std$snp) %in% ids, , drop = FALSE]
+  absent <- if (where == "list") setdiff(ids, tolower(std$snp)) else character()
   cl <- .ogw_clean_rows(std, "exposure"); std <- cl$d; std <- std[order(std$p), , drop = FALSE]; rownames(std) <- NULL
-  w <- cl$warnings
+  w <- cl$warnings; lrec <- NULL
+  if (where == "list") {
+    above <- sum(is.finite(std$p) & std$p >= 5e-8); lrec <- list(listed = length(ids), found = length(ids) - length(absent), kept = nrow(std), absent = as.list(absent), above_gws = above)
+    if (length(absent)) w <- c(w, sprintf("%d of the %d listed variants %s not in this dataset under that rsID: %s.", length(absent), length(ids), if (length(absent) == 1L) "is" else "are", .list_some(absent)))
+    if (above) w <- c(w, sprintf("%d of the %d variants found %s P of 5e-8 or more in this dataset. They were kept because you listed them; they are weaker instruments.", above, nrow(std), if (above == 1L) "has a" else "have a"))
+    if (isTRUE(a$repeated > 0)) w <- c(w, sprintf("%d repeated %s in the list counted once.", a$repeated, if (a$repeated == 1L) "rsID was" else "rsIDs were"))
+    w <- c(w, "The variants were taken as listed: MR Studio did not clump them, so their independence rests on the source of the list.")
+  }
   cand <- NULL; sel <- NULL; alt <- NULL; crec <- NULL
   if (where == "local") {
     if (!nrow(std)) stop("None of the variants below the threshold could be used (see the reasons above), so there is nothing to clump.", call. = FALSE)
@@ -640,13 +684,13 @@ OGW_PREV_KEEP <- 6L; OGW_PREV_MINS <- 60
     tsum <- ld_tie_summary(sel, alt); if (!is.null(tsum)) crec$ties <- tsum
     if (crec$not_in_panel > 0) w <- c(w, sprintf("%d of %d candidate %s not in the reference panel, so %s LD could not be judged and %s removed (as the OpenGWAS server does).", crec$not_in_panel, crec$candidates, if (crec$not_in_panel == 1) "variant is" else "variants are", if (crec$not_in_panel == 1) "its" else "their", if (crec$not_in_panel == 1) "it was" else "they were"))
   }
-  if (nrow(std) < 2L) stop("Fewer than 2 usable instruments remained (", nrow(std), "). A less strict threshold would find more, but weaker, instruments.", call. = FALSE)
+  if (nrow(std) < 2L) stop("Fewer than 2 usable instruments remained (", nrow(std), "). ", if (where == "list") "Check the dataset ID and the list." else "A less strict threshold would find more, but weaker, instruments.", call. = FALSE)
   if (nrow(std) < 10L) w <- c(w, sprintf("Only %d instruments. MR-Egger, the median methods and the outlier detectors need more variants to be informative.", nrow(std)))
-  list(d = d, std = std, cand = cand, sel = sel, alt = alt, crec = crec, w = w)
+  list(d = d, std = std, cand = cand, sel = sel, alt = alt, crec = crec, w = w, lrec = lrec)
 }
-ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend(), where = "server", replace = "", search = NULL) {
-  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where); where <- a$where; meta <- a$meta; pop <- a$pop; params <- a$params
-  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (where == "server") 60L else 48L), switch(where, local = " clumped here", server_live = " live clump", "")) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
+ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend(), where = "server", replace = "", search = NULL, snps = NULL, list_source = "") {
+  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where, snps, list_source); where <- a$where; meta <- a$meta; pop <- a$pop; params <- a$params
+  nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (where == "server") 60L else 48L), switch(where, local = " clumped here", server_live = " live clump", list = " listed SNPs", "")) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   dest <- file.path(library_dir(root), nm)
   if (dir.exists(dest)) {
     old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
@@ -666,8 +710,9 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
               usable_as_exposure = TRUE, usable_as_outcome = FALSE, usable_in_runs = TRUE,
               source = list(type = "opengwas", role = "exposure", id = id, trait = meta$trait, population = meta$population, sex = meta$sex, sample_size = meta$sample_size, ncase = meta$ncase, ncontrol = meta$ncontrol,
                             consortium = meta$consortium, author = meta$author, year = meta$year, pmid = meta$pmid, unit = meta$unit, build = meta$build, category = meta$category, subcategory = meta$subcategory, nsnp = meta$nsnp, gwas_note = meta$note, params = params, downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
-                            packages = .ogw_versions(), search = search, note = if (where == "local") "Every variant below the threshold was downloaded without clumping (ieugwasr::tophits, clump = 0) and clumped on this computer with PLINK against the 1000 Genomes reference panel of the chosen population. The Data library table candidates (candidates.parquet) holds the downloaded variants and instrument_selection (instrument_selection.parquet) the status of each." else if (where == "server_live") "Instruments clumped live on the OpenGWAS server (ieugwasr::tophits with force_server = TRUE) against the 1000 Genomes reference panel of the chosen population." else if (ogw_stored_clumps(params)) "Instruments taken from the stored, pre-computed clumps of OpenGWAS (ieugwasr::tophits with the default settings uses preclumped = 1), made against the 1000 Genomes reference panel of the chosen population." else "Instruments clumped on the OpenGWAS server (ieugwasr::tophits) against the 1000 Genomes reference panel of the chosen population."))
+                            packages = .ogw_versions(), search = search, note = if (where == "list") "The instruments are the variants listed by the analyst (params: snps); their associations with the exposure were read from this dataset (ieugwasr::associations without proxies). No P-value threshold and no clumping was applied by MR Studio." else if (where == "local") "Every variant below the threshold was downloaded without clumping (ieugwasr::tophits, clump = 0) and clumped on this computer with PLINK against the 1000 Genomes reference panel of the chosen population. The Data library table candidates (candidates.parquet) holds the downloaded variants and instrument_selection (instrument_selection.parquet) the status of each." else if (where == "server_live") "Instruments clumped live on the OpenGWAS server (ieugwasr::tophits with force_server = TRUE) against the 1000 Genomes reference panel of the chosen population." else if (ogw_stored_clumps(params)) "Instruments taken from the stored, pre-computed clumps of OpenGWAS (ieugwasr::tophits with the default settings uses preclumped = 1), made against the 1000 Genomes reference panel of the chosen population." else "Instruments clumped on the OpenGWAS server (ieugwasr::tophits) against the 1000 Genomes reference panel of the chosen population."))
   if (!is.null(crec)) rec$clump <- crec
+  if (!is.null(b$lrec)) rec$listed <- b$lrec
   rec <- .ogw_write(nm, std, rec, root)
   if (!is.null(sel)) {
     dest <- file.path(library_dir(root), nm)
@@ -678,8 +723,8 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
 }
 
 #' Round 111: how many instruments these settings give, before anything is saved. The same request and clumping as the download.
-ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, offline = FALSE, backend = ogw_backend(), where = "server") {
-  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where)
+ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, offline = FALSE, backend = ogw_backend(), where = "server", snps = NULL, list_source = "") {
+  a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where, snps, list_source)
   b <- .ogw_prev_take("exposure", id, a$params) %||% .ogw_exposure_build(id, jwt, a, p, r2, kb, backend)
   .ogw_prev_put("exposure", id, a$params, b)
   f <- (b$std$beta / b$std$se)^2
@@ -688,7 +733,7 @@ ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = 
   fa <- fs$f_all
   # NULL fields (the clumping counts exist only for clumping on this computer) are left out: the screen would receive them as {}
   Filter(Negate(is.null), list(role = "exposure", id = id, kept = nrow(b$std), rows = nrow(b$d), candidates = b$crec$candidates, clumped = b$crec$clumped, not_in_panel = b$crec$not_in_panel,
-       f_mean = mean(f), f_min = min(f), r2_total = fa$r2, f_all = fa$value, f_n = fa$n, r2_from = fs$f_r2$r2_from, f_why = fa$why, where = a$where, pop = a$pop, p = p, r2 = r2, kb = kb, stored = ogw_stored_clumps(a$params), warnings = as.list(b$w)))
+       f_mean = mean(f), f_min = min(f), r2_total = fa$r2, f_all = fa$value, f_n = fa$n, r2_from = fs$f_r2$r2_from, f_why = fa$why, where = a$where, pop = a$pop, p = p, r2 = r2, kb = kb, listed = b$lrec$listed, found = b$lrec$found, absent = if (length(b$lrec$absent)) b$lrec$absent, above_gws = b$lrec$above_gws, stored = ogw_stored_clumps(a$params), warnings = as.list(b$w)))
 }
 
 .ogw_outcome_args <- function(id, exposure_name, jwt, proxies, rsq, maf, offline, root, backend) {

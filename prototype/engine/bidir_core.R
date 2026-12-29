@@ -50,7 +50,7 @@ bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = 
     r <- Filter(function(q) isTRUE(q$rev) && identical(tk(q$ex), tk(p$out)) && identical(tk(q$out), tk(p$ex)), pr)
     if (!length(r)) { out[[p$folder]] <- structure(list(error = sprintf("No reverse pair was found for %s on %s, so MR-cML in both directions was not run for it.", p$exName %||% p$ex, p$outName %||% p$out)), class = "bidir_cml_error"); next }
     rel <- file.path("04_across_pairs", "bidirectional_cml"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
-    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .seed_of(paste("bidircml", p$folder)), p$pthr %||% pthr)
+    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .seed_of(paste("bidircml", p$folder)), { cu <- suppressWarnings(as.numeric(p$pthr %||% pthr)); if (length(cu) == 1L && is.finite(cu) && cu >= 1) 5e-8 else p$pthr %||% pthr })   # Round 123 (I-485): a list has no threshold, but this method needs one to tell the instruments of each trait
     # Round 119 (I-296): both directions must have run on the same scale of each dataset; the scales go into the script, so a saved
     # result is not reused once a dataset was converted to log odds ratios (or the conversion undone) and the pairs ran again
     st <- pairs_scale_state(h$dir, c(p$folder, r[[1]]$folder))
@@ -98,8 +98,18 @@ bidir_cml_text <- function(res) {
 .user_ds_name <- function(r) { t0 <- as.character(r$trait %||% ""); s <- as.character(r$source$trait %||% ""); fe <- as.character(r$source$for_exposure %||% ""); if (length(s) != 1L || is.na(s)) s <- ""
   if (nzchar(fe) && endsWith(t0, paste0(" for ", fe))) t0 <- substr(t0, 1L, nchar(t0) - nchar(fe) - 5L)
   if (!nzchar(t0) || (nzchar(s) && startsWith(t0, s))) s else t0 }
+#' A P threshold typed for the reverse direction, checked; NULL when the field was left empty.
+.rev_p <- function(x) { x <- trimws(as.character(unlist(x) %||% "")); if (!length(x) || is.na(x[1]) || !nzchar(x[1])) return(NULL)
+  v <- suppressWarnings(as.numeric(x[1])); if (!is.finite(v) || v < 1e-30 || v > 1e-3) stop("The P threshold of the reverse direction must be a number between 1e-30 and 0.001, for example 5e-8.", call. = FALSE); v }
+#' The reverse threshold of a saved study: that of its reverse instruments when it differs from the forward one, else empty.
+bidir_rev_p <- function(pairs, root = studies_root()) {
+  g <- function(id) { id <- unlist(id); if (length(id) != 1L || !startsWith(id, "lib:")) return(NA_real_); r <- tryCatch(library_recipe(sub("^lib:", "", id), root), error = function(e) NULL)
+    if (is.null(r) || identical(r$source$params$where, "list")) NA_real_ else suppressWarnings(as.numeric(r$source$params$pval %||% NA)) }
+  rv <- Filter(function(p) isTRUE(p$rev), pairs); fw <- Filter(function(p) !isTRUE(p$rev), pairs); if (!length(rv) || !length(fw)) return("")
+  a <- g(rv[[1]]$ex); b <- g(fw[[1]]$ex); if (is.finite(a) && (!is.finite(b) || abs(log10(a) - log10(b)) > 1e-9)) sub("e-0", "e-", format(a), fixed = TRUE) else "" }
 #' Library ids for the reverse direction of the pair (exposure ex_id, outcome out_id). Returns list(ex, out, exName, outName, note).
-bidir_reverse <- function(ex_id, out_id, jwt = NULL, offline = FALSE, root = studies_root(), get_exposure = ogw_get_exposure, get_outcome = ogw_get_outcome) {
+#' Round 123 (I-489): rev_p, the P threshold of the reverse instruments when it differs from the forward one (NULL: the forward settings).
+bidir_reverse <- function(ex_id, out_id, jwt = NULL, offline = FALSE, root = studies_root(), get_exposure = ogw_get_exposure, get_outcome = ogw_get_outcome, rev_p = NULL) {
   plain <- list(ex = out_id, out = ex_id, note = "")
   if (!startsWith(ex_id, "lib:") || !startsWith(out_id, "lib:")) return(plain)   # simulated traits: the same datasets serve both directions
   e <- library_dataset(sub("^lib:", "", ex_id), root)$recipe; o <- library_dataset(sub("^lib:", "", out_id), root)$recipe
@@ -109,21 +119,24 @@ bidir_reverse <- function(ex_id, out_id, jwt = NULL, offline = FALSE, root = stu
   if (!identical(es$type, "opengwas") || !identical(os$type, "opengwas") || is.null(es$id) || is.null(os$id))
     stop(sprintf("The reverse direction needs \"%s\" as an exposure and \"%s\" as an outcome for it. Download both from OpenGWAS, or import the full summary statistics of both traits.", o$trait, e$trait), call. = FALSE)
   .say(sprintf("Reverse direction %s \u2192 %s: preparing %s as an exposure", o$trait, e$trait, o$trait), "Bidirectional MR tests each direction with its own instruments: the variants of the outcome trait become the instruments of the reverse direction.")
-  rx <- ogw_ensure_exposure(os, o$trait, es$params, jwt, offline, root, get_exposure)
+  rx <- ogw_ensure_exposure(os, o$trait, es$params, jwt, offline, root, get_exposure, pval = .rev_p(rev_p))
   ry <- ogw_ensure_outcome(es, e$trait, rx$name, os$params, jwt, offline, root, get_outcome)
   nx <- rx$name; ny <- ry$name; note <- c(rx$note, ry$note); note <- note[nzchar(note)]
   list(ex = paste0("lib:", nx), out = paste0("lib:", ny), exName = nx, outName = ny, note = paste(note, collapse = "; "))
 }
 
 #' The OpenGWAS dataset `src` (source block of a download) as an exposure with the instrument settings `px`; reused when present.
-ogw_ensure_exposure <- function(src, label, px, jwt, offline, root, get_exposure = ogw_get_exposure) {
+ogw_ensure_exposure <- function(src, label, px, jwt, offline, root, get_exposure = ogw_get_exposure, pval = NULL) {
+  # Round 123 (I-485): a list of variants belongs to the trait it was made for; another trait gets its own instruments, with the usual settings
+  if (identical(px$where, "list")) { px <- list(pval = pval %||% 5e-8, clump = 1, r2 = 0.001, kb = 10000, pop = px$pop, where = "server_live"); listed <- sprintf("; the other trait's instruments came from a list, so the usual settings were used here (P < %s, r2 < 0.001 within 10,000 kb, clumped live on OpenGWAS)", sub("e-0", "e-", format(px$pval), fixed = TRUE)) } else listed <- ""
+  if (!is.null(pval)) px$pval <- pval
   kx <- c("pval", "clump", "r2", "kb", "pop", "where")
   hit <- Filter(function(r) identical(r$source$type, "opengwas") && identical(r$source$id, src$id) && isTRUE(r$usable_as_exposure) && .same_params(r$source$params, px, kx), .lib_recipes(root))
   if (length(hit)) { .say(sprintf("%s as an exposure is already in the Data library (same settings), so it is reused", src$trait %||% label)); return(list(name = names(hit)[1], note = "")) }
   .say(sprintf("Downloading the instruments of %s (%s) from OpenGWAS: P < %s, clumped", src$trait %||% label, src$id, format(as.numeric(px$pval %||% 5e-8))), "Instruments are the variants of the trait below this threshold, one per region.")
   nx <- .free_name(sprintf("%s (%s)", src$trait %||% label, src$id), root)
   nx <- get_exposure(src$id, jwt, as.numeric(px$pval %||% 5e-8), as.numeric(px$r2 %||% 0.001), as.numeric(px$kb %||% 10000), px$pop, nx, offline, root = root, where = px$where %||% "server")$trait
-  list(name = nx, note = sprintf("downloaded \"%s\" as an exposure", nx))
+  list(name = nx, note = paste0(sprintf("downloaded \"%s\" as an exposure", nx), listed))
 }
 #' The OpenGWAS dataset `src` looked up at the instruments of the library exposure `exposure_name`, with the proxy settings `py`.
 # Round 88: a two-sample study pairs every exposure with every outcome. An OpenGWAS outcome download holds only the variants looked up at

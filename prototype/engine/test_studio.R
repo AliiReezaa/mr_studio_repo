@@ -2074,7 +2074,7 @@ local({
       "global.send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } sent.push(t); };",
       "global.handle = (m) => { if (m.t === 'pair_done') { S.run.done++; S.payloads[m.folder] = 1; } if (m.t === 'run_queue_done') { S.run.state = 'done'; send('mediation'); } render(); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
-      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('route') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('route') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running', done: 0, total: 2 }; S.ldsc = { P01: { rows: ['A'] } };",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} }); const freshB = S.name === 'B' && !S.run && !Object.keys(S.ldsc).length;",
       "drawn = 0; route({ t: 'pair_done', _study: 'A', folder: 'P01' }); route({ t: 'run_queue_done', _study: 'A' }); const quietB = S.name === 'B' && !S.payloads.P01 && sent.length === 0;",
@@ -2281,7 +2281,7 @@ local({
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
       "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0;",
       "global.S = { lives: {}, _pin: {}, _top: {} };",
-      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running' }; liveOpen('run'); liveAdd('Method 5 of 7: MR-PRESSO', '', 'run_all');",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} });",
       "S._quiet = false; inStudy('A', () => liveAdd('MR-PRESSO is still running (45 s so far)', '', 'run_all'));",
@@ -2903,7 +2903,8 @@ expect("Round 109: MAF below 0.01 is removed (exposure EAF, else outcome EAF), a
   m <- maf_filter(d); identical(m$d$mr_keep, c(FALSE, TRUE, FALSE, TRUE, FALSE)) && m$led$removed == 3L && m$led$not_checked == 1L && identical(m$d$harmonise_action[1], "dropped_low_maf") &&
     grepl("could not be checked (kept)", maf_text(m$led), fixed = TRUE) })
 expect("Round 109: the three F statistics follow their formulas, and say why when EAF or N is missing", {
-  d <- data.frame(beta_x = c(0.1, 0.2, 0.05), se_x = c(0.01, 0.02, 0.01), eaf_x = c(0.3, 0.5, 0.1), n_x = 10000, stringsAsFactors = FALSE)
+  # Round 123 (I-486): the SEs are those of a trait in SD units, so R2 comes from EAF
+  d <- data.frame(beta_x = c(0.1, 0.2, 0.05), eaf_x = c(0.3, 0.5, 0.1), n_x = 10000, stringsAsFactors = FALSE); d$se_x <- sqrt((1 / (2 * d$eaf_x * (1 - d$eaf_x)) - d$beta_x^2) / d$n_x)
   f <- instrument_f_stats(d); r2 <- 2 * d$beta_x^2 * d$eaf_x * (1 - d$eaf_x); f2 <- r2 * (10000 - 2) / (1 - r2); R2 <- sum(r2); fa <- R2 * (10000 - 3 - 1) / (3 * (1 - R2))
   g <- instrument_f_stats(d[, c("beta_x", "se_x")])
   abs(f$f_z$mean - mean((d$beta_x / d$se_x)^2)) < 1e-9 && abs(f$f_r2$mean - mean(f2)) < 1e-9 && abs(f$f_all$value - fa) < 1e-9 && !is.null(g$f_r2$why) && !is.null(g$f_all$why) &&
@@ -3203,7 +3204,7 @@ const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j
 const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0; global.scrNorm = (x) => x;   // Round 119: applyStudy also maps the saved genes and screens
-eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy'));
+eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy'));
 applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
 const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
 eval(arr('DETECTORS') + grab('detInfo'));
@@ -3399,6 +3400,62 @@ expect("R115 wiring: the engine actions, the hidden list in library_list, the Wi
   css <- paste(readLines(file.path(args_dir, "ui", "studio.css"), warn = FALSE), collapse = "\n")
   all(vapply(c("remove_preview = ", "remove_items = ", "remove_undo = { ok <- remove_undo(a$token);", "hidden_list = ", "unhide_items = ", "project_new = ", "project_rename = ", "project_delete = ", "study_move = ", "remove_commit_all()", "RM_UNDO_S + 0.5", "name <- study_id(h$dir)", "studio_new(nm, project = pj)"), function(x) grepl(x, ap, fixed = TRUE), logical(1))) &&
     grepl(".disable_drag_drop_handler()", ms, fixed = TRUE) && grepl("@keyframes mrsToast", css, fixed = TRUE) && grepl(".drop-on{", css, fixed = TRUE) })
+expect("Round 123 I-497: the page never stays drawn past its end (no overscroll), and a dialog does not pass its scrolling on", {
+  css <- readLines(file.path(args_dir, "ui", "studio.css"), warn = FALSE)
+  "html,body{overscroll-behavior:none}" %in% css && any(grepl('[role="dialog"]', css, fixed = TRUE) & grepl("overscroll-behavior:contain", css, fixed = TRUE)) })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-498: on Methods a long value stands below its label, a single pair is not named again, and a missing ancestry reads not reported", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const s = require('fs').readFileSync(process.argv[2], 'utf8'), i = s.indexOf('const factRow = '), j = s.indexOf('function vMethods() {', i), k = s.split(/\r?\n/).find((l) => /^(function ancKnown\(|const ancKnown = )/.test(l)), e0 = s.indexOf('function ancEach('), ea = s.slice(e0, s.indexOf('function ancEafNote(', e0));
+const [row, anc] = new Function('esc', 'const dsX = () => "";\n' + k + '\n' + ea + '\n' + s.slice(i, j) + '\nreturn [factRow, ancShort];')((x) => String(x).replace(/</g, '&lt;'));
+const p = { exposure: 'A', outcome: 'B', gpop_x: 'EUR', anc_x: 'EUR', gpop_y: null, anc_y: 'NA' };
+const ok = anc([p]) === 'EUR / not reported' && anc([p, p]).split('; ').length === 2 && /^A . B: EUR/.test(anc([p, p])) && anc([]).length === 1 &&
+  /flex-direction:column/.test(row('Ancestry match', anc([p, p]))) && /space-between;gap:12px/.test(row('Instruments', '263')) && /&lt;b/.test(row('x', '<b')) && s.split('factRow(').length >= 5;
+console.log(ok ? 'ok' : 'bad');)---", f)
+  identical(system2("node", c(shQuote(f), shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE), "ok") })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-499, I-500: signs are compared only for exposures with a clear main effect and the others are counted apart; MVMR-Lasso is named only when it was run; cut-off names have their full text", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const s = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = s.indexOf('function ' + n + '('); let d = 0, j = s.indexOf('{', i); for (;; j++) { if (s[j] == '{') d++; if (s[j] == '}') { d--; if (!d) break; } } return s.slice(i, j + 1) + '\n'; };
+const SH = { mvegger: 'MVMR-Egger', mvmedian: 'MVMR median', mvlasso: 'MVMR-Lasso' };
+const f = new Function('S', 'MSHORT', 'esc', 'fx', 'pEq', 'fp', 'KEY', 'cta', 'BZ', 'mvCompare', 'vLive', 'BTN2', grab('plural') + grab('hetOptions') + grab('mvReview') + 'return [hetOptions, mvReview];');
+const S = { mvrev: { P: { q_total: 10, df: 5, rows: [{ variant_id: 'rs1', q: 5, share: 0.5 }], lasso: [] } }, lives: {} };
+const [het, rev] = f(S, (m) => SH[m] || m, String, (x) => String(x), String, String, (x) => x, () => '', '', () => '', () => '', '');
+const e = (m, x, b, lo, hi) => ({ estimand: 'direct_effect', method: m, exposure_id: x, estimate: b, ci_lower: lo, ci_upper: hi });
+const dg = [{ name: 'mv_q', method: 'mvivw', p: 1e-9 }], A = [e('mvivw', 'a', -.25, -.45, -.06), e('mvegger', 'a', -.4, -.76, -.03), e('mvmedian', 'a', -.25, -.45, -.04)];
+const H = [e('mvivw', 'h', -.15, -.33, .02), e('mvegger', 'h', -.16, -.33, .02), e('mvmedian', 'h', -.25, -.42, -.07)], T = [e('mvivw', 't', .23, .05, .41), e('mvegger', 't', .23, .05, .41), e('mvmedian', 't', .16, -.01, .34)];
+const mix = het({ diagnostics: dg, estimates: A.concat(H, T) }, 'mv'), clear = het({ diagnostics: dg, estimates: A.concat(T) }, 'mv'), none = het({ diagnostics: dg, estimates: H }, 'mv');
+const c = [mix.includes('4 of 4 estimates of MVMR-Egger and MVMR median (2 methods for the 2 exposures with a clear MVMR-IVW effect) agree in direction with MVMR-IVW. For the other exposure, whose MVMR-IVW CI includes 0, the sign is not compared; 1 of 2 estimates also include 0.'),
+  clear.includes('agree in direction with MVMR-IVW for both exposures (4 of 4 estimates).'), none.includes('the sign is not compared; 1 of 2 robust estimates also include 0.')];
+const pr = { folder: 'P' }, r0 = rev(pr, { estimates: A }, ['a'], String, true), r1 = rev(pr, { estimates: A.concat([e('mvlasso', 'a', -.2, -.4, 0)]) }, ['a'], String, true);
+c.push(!/Lasso/.test(r0) && /rs1/.test(r0), /0 MVMR-Lasso flags/.test(r1) && /Flagged by MVMR-Lasso/.test(r1) && /left it out as pleiotropic/.test(r1), (s.match(/title="' \+ esc\((nm\(ids\[j\] \|\| d\.note\)|stTitle\(s\.name\)|S\.study \? stTitle)/g) || []).length === 3);
+console.log(c.every(Boolean) ? 'ok' : JSON.stringify(c) + mix.slice(0, 900));)---", f)
+  o <- system2("node", c(shQuote(f), shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE); if (!identical(o, "ok")) print(o); identical(o, "ok") })
+local({
+  # Round 123 (I-501 to I-504), found with study B16 (Yuan 2022, SHBG)
+  od <- getOption("mrstudio.lib_root"); rt <- file.path(tempfile("r123"), "MR Studio"); dir.create(library_dir(rt), recursive = TRUE)
+  fr <- rep(0.3, 6); wr <- function(nm, rec, p) { d <- file.path(library_dir(rt), nm); dir.create(d); lib_table_write(data.frame(snp = sprintf("rs%d", 1:6), ea = "A", oa = "C", eaf = fr, beta = .05, se = .009, p = p, n = 1e5), d, "standardised"); atomic_write_text(file.path(d, "recipe.json"), jsonlite::toJSON(c(list(trait = nm), rec), auto_unbox = TRUE, null = "null")) }
+  xr <- function(type) list(usable_as_exposure = TRUE, usable_as_outcome = FALSE, facts = list(ancestry = "EUR", n = 1e5, kind = "continuous", independent = "yes"), original = list(sha256 = type), source = list(type = type, role = "exposure", id = "ieu-x", population = "European", params = list(pval = 5e-8, where = "server_live")))
+  wr("Xo", xr("opengwas"), c(1e-9, 1e-9, 1e-9, 4.9e-8, 5e-8, 5e-8)); wr("Xf", xr("file"), c(1e-9, 1e-9, 1e-9, 4.9e-8, 5e-8, 5e-8))
+  yr <- function(pop) list(usable_as_exposure = FALSE, usable_as_outcome = TRUE, facts = list(ancestry = if (is.null(pop)) "NA" else "EUR", kind = "continuous", n = 1e5), original = list(sha256 = paste0("y", pop)), source = list(type = "opengwas", role = "outcome", id = "ieu-y", population = pop %||% "NA"))
+  wr("Yn", yr(NULL), rep(.1, 6)); wr("Ym", yr("Mixed"), rep(.1, 6)); n <- function(x, p) library_pair_input(x, "lib:Yn", p, rt)$ledger$instruments
+  expect("Round 123 I-504: a variant that OpenGWAS returned with P exactly at the threshold of the download is an instrument; for a file or a stricter threshold P must be below it", n("lib:Xo", 5e-8) == 6L && n("lib:Xf", 5e-8) == 4L && n("lib:Xo", 4.9e-8) == 3L)
+  ge <- globalenv(); o1 <- library_recipe; on.exit(assign("library_recipe", o1, envir = ge)); assign("library_recipe", function(name, root = rt) o1(name, rt), envir = ge)
+  cx <- list(p = list(ex = list("lib:Xo", "lib:Ym"), out = "lib:Yn", outName = "Heart disease"), mv = TRUE, labels = c("Globulin", "HDL"), ledger = list(mv = list(main = "Xo", main_id = "lib:Xo"))); al <- ancestry_limitations(list(cx))
+  expect("Round 123 I-503: mixed or unreported ancestry of a dataset is a limitation, with the trait names; known ancestries and simulated data add nothing",
+    length(al) == 2L && startsWith(al[1], "The ancestry of the GWAS of Heart disease is not reported in its dataset record") && startsWith(al[2], "The GWAS of HDL pooled participants of more than one ancestry") &&
+      !length(ancestry_limitations(list(list(p = list(ex = "lib:Xo", exName = "Globulin", out = "lib:Xf", outName = "Z"))))) && !length(ancestry_limitations(list(c(cx, simulated = TRUE)))))
+  st <- list(mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_2_3 = 0, mv_r_source = "1-2: different cohorts, 0; 1-3: different cohorts, 0; 2-3: shared participants, not estimated, set to 0"); lb <- c("Globulin", "HDL", "TG")
+  expect("Round 123 I-501, I-502: the text of a multivariable set names the trait whose instruments were used, not its Data library label, and only the exposures that share participants",
+    identical(.mv_main_lab(cx), "Globulin") && grepl("although the GWAS of HDL and TG share participants", .mv_cov_text(st, lb), fixed = TRUE) && startsWith(.mv_cov_limit(list(list(labels = lb, settings = st))), "The GWAS of HDL and TG share participants, but their correlation was not estimated") &&
+      grepl("although the exposure GWAS share participants", .mv_cov_text(list(mv_r_1_2 = 0, mv_r_source = "1-2: shared participants, not estimated, set to 0"), lb[1:2]), fixed = TRUE))
+})
+if (nzchar(Sys.which("node"))) expect("Round 123 I-505: Check and Methods give the ancestry of every exposure of a multivariable set", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const s = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = s.indexOf('function ' + n + '('); let d = 0, j = s.indexOf('{', i); for (;; j++) { if (s[j] == '{') d++; if (s[j] == '}') { d--; if (!d) break; } } return s.slice(i, j + 1) + '\n'; };
+const i = s.indexOf('const ancShort = '), j = s.indexOf('function vMethods() {', i);
+const [each, short] = new Function('dsX', grab('ancKnown') + grab('ancEach') + s.slice(i, j) + 'return [ancEach, ancShort];')((x) => x.exposure);
+const m = { mv: true, exposure: 'A + B', outcome: 'Y', exposures: ['A', 'B'], anc_x: 'EUR', gpop_x: 'EUR', gpop_y: 'EUR', anc_each: [{ anc: 'EUR', gpop: 'EUR' }, { anc: 'EUR', gpop: 'EAS' }] };
+const c = [each(m).map((a) => a.name + a.gpop).join() === 'AEUR,BEAS', short([m]) === 'EUR and EAS / EUR', each({ exposure: 'X', anc_x: 'EUR' }).length === 1, s.includes("ancEach(x).map((a) => a.name + ' ' + ancTxt(a.anc, a.gpop, x.og_x))"), s.includes('A.every((a) => ancKnown(a.gpop || a.anc) && (a.gpop || a.anc) === b)')];
+console.log(c.every(Boolean) ? 'ok' : JSON.stringify(c));)---", f)
+  o <- system2("node", c(shQuote(f), shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE); if (!identical(o, "ok")) print(o); identical(o, "ok") })
 if (nzchar(Sys.which("node"))) expect("R115 screen: search, filters and sorting of the studies; the remove window starts on Remove from MR Studio with Cancel focused; the Trash choice says what goes; a running study blocks it; a renamed project stays selected", {
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
@@ -3475,7 +3532,7 @@ local({ d <- data.frame(snp = paste0("rs", 1:6), beta = c(0.5, 0.6, 0.7, 0.1, 0.
   a <- values_check(d); w <- d; w$p <- c(0.5, 0.6, 0.7, 0.8, 0.9, 0.4); w$beta[1] <- 0.9; w$se[1] <- 0.02; b <- values_check(w)
   expect("Round 116 (I-35): P values at the OpenGWAS floor of 1e-200 and z beyond the double range agree with the effect and SE; wrong P columns are still refused",
          !length(a$block) && !length(a$review) && length(b$block) == 1L && grepl("do not match the stated P", b$block) && grepl("about 1e-", b$block) &&
-         grepl('paste0("rules-5;", sig)', paste(deparse(dataset_validate_cached), collapse = "\n"), fixed = TRUE)) })
+         grepl('paste0("rules-6;", sig)', paste(deparse(dataset_validate_cached), collapse = "\n"), fixed = TRUE)) })
 if (nzchar(Sys.which("node"))) expect("Round 116 (I-33, I-34): the Check panel names what still stops the methods step, and the covariance card points to the overlap answers instead of Customise", {
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
@@ -3823,7 +3880,7 @@ if (nzchar(Sys.which("node"))) expect("Round 118 (I-99): method cards read 'Runs
 eval(grab('instFacts') + grab('instTxt') + grab('instPhrase'));
 console.log(instPhrase({ mv: false })); console.log(instPhrase({ mv: true }));)---")
   identical(o, c("the 157 to 166 instruments of the single-exposure pairs", "the 140 instruments of the multivariable set")) &&
-    grepl("'single-exposure pairs ' + r(one) + '; multivariable set, lowest per-exposure mean F ' + r(mv)", js118, fixed = TRUE) && grepl("x.exposure + ' \u2192 ' + x.outcome + ': ' + (x.gpop_x || x.anc_x) + '/'", js118, fixed = TRUE) })
+    grepl("'single-exposure pairs ' + r(one) + '; multivariable set, lowest per-exposure mean F ' + r(mv)", js118, fixed = TRUE) && grepl("fc.map((x) => x.exposure + ' \u2192 ' + x.outcome + ': ' + one(x)).join('; ')", js118, fixed = TRUE) })
 if (nzchar(Sys.which("node"))) expect("Round 118 (I-100): chosen methods come first in their own group, in the order chosen; the side panel numbers them and shows options and SIMEX added by itself; Home counts what was chosen", {
   o <- r118_node(r"---(global.S = { loo: true, steiger: true, facts: [{ i2gx: 0.8 }] }; global.METHODS = []; global.looState = () => ({ st: 'ok' }); global.steigerState = () => ({ st: 'ok' }); global.IC_OK = '+'; global.IC_NO = 'x'; global.IC_SUB = '>';
 eval(grab('selFirst') + grab('selList'));
@@ -6411,7 +6468,8 @@ try { eval(grabC('JOB_END').replace('const JOB_END', 'global.JOB_END') + grab('j
   jobBusy('prior_check', true); out.retry = S.prior.busy === true;
 } catch (e) { out.busy = 'missing'; }
 try { eval(grab('ancKnown') + grab('ancTxt'));
-  const two = (x) => { const a = x.gpop_x || x.anc_x, b = x.gpop_y || x.anc_y; return ancKnown(a) && ancKnown(b) && a === b; };
+  const dsX = () => '', ancEach = eval('(' + grab('ancEach') + ')');
+  const two = (x) => { const b = x.gpop_y || x.anc_y, A = ancEach(x); return ancKnown(b) && A.every((a) => ancKnown(a.gpop || a.anc) && (a.gpop || a.anc) === b); };
   out.anc = [two({ anc_x: '?', anc_y: '?' }), two({ anc_x: '', anc_y: '' }), two({ gpop_x: 'not reported', gpop_y: 'not reported' }), two({ anc_x: 'EUR', anc_y: 'EUR' }), ancTxt('?', '', false)];
 } catch (e) { out.anc = 'missing'; }
 console.log(JSON.stringify(out));
@@ -6422,7 +6480,7 @@ console.log(JSON.stringify(out));
     startsWith(o, '{"busy":[false,false,false,false,false,true],"valid":true,"retry":true') && grepl("jobBusy(m.job_t, false, m.msg);", js, fixed = TRUE) && grepl("jobBusy(n.job_t, true);", js, fixed = TRUE) &&
       grepl("Checking again; until it finishes, these are the results of the last check that finished.", js, fixed = TRUE))
   expect("Round 119 I-238: two unknown ancestries (?, empty, not reported) are not an Ancestry match, and an unknown one is shown as not reported",
-    grepl('"anc":[false,false,false,true,"not reported (not declared at import)"]', o, fixed = TRUE) && grepl("return ancKnown(a) && ancKnown(b) && a === b;", js, fixed = TRUE))
+    grepl('"anc":[false,false,false,true,"not reported (not declared at import)"]', o, fixed = TRUE) && grepl("two = (x) => { const b = x.gpop_y || x.anc_y, A = ancEach(x); return ancKnown(b) && A.every((a) => ancKnown(a.gpop || a.anc) && (a.gpop || a.anc) === b); };", js, fixed = TRUE))
   expect("Round 119 I-228 watcher fix: no 'They were kept' advice when no palindromic variant was kept", grepl("if (imp && fwd.length && fwdKept > 0) amb.advice", js, fixed = TRUE))
 })
 local({
@@ -7585,7 +7643,7 @@ local({
   ge <- globalenv(); ol <- get("ld_clump_here", envir = ge); on.exit(assign("ld_clump_here", ol, envir = ge), add = TRUE); seen <- list()
   assign("ld_clump_here", function(snp, p, r2 = 0.001, kb = 10000, pop = "EUR", ...) { seen[[length(seen) + 1L]] <<- c(r2, kb); data.frame(variant_id = snp, status = "index", stringsAsFactors = FALSE) }, envir = ge)
   m0 <- mv_pair_input(c(ex, "lib:R121 X2"), ou); check_opts_use(list(maf_min = 0, mv_r2 = .01, mv_kb = 1000)); m1 <- mv_pair_input(c(ex, "lib:R121 X2"), ou); check_opts_use(NULL)
-  tx <- function(m) .mv_inst_text(list(p = list(ex = c(ex, "lib:R121 X2")), pthr = 5e-8, ledger = m$ledger$mv))
+  tx <- function(m) .mv_inst_text(list(p = list(ex = c(ex, "lib:R121 X2")), pthr = 5e-8, ledger = m$ledger))
   expect("Round 121 I-428: imported exposures are clumped jointly with the settings of the study (0.001 and 10,000 kb by default), in the ledger, the Methods text, STROBE and the flow table",
     identical(seen, list(c(0.001, 10000), c(0.01, 1000))) && m1$ledger$mv$clump_kb == 1000 && k(m1) == n && k(m0) == n - 2L && grepl("r2 < 0.001 within 10,000 kb", tx(m0), fixed = TRUE) && grepl("frequency below 0.01 were left out", tx(m0), fixed = TRUE) &&
     grepl("r2 < 0.01 within 1,000 kb", tx(m1), fixed = TRUE) && grepl("No filter on the minor allele frequency", tx(m1), fixed = TRUE) && grepl("after joint clumping (r2 < 0.01 within 1,000 kb)", .strobe_mv_flow(list(ledger = m1$ledger, labels = c("a", "b"))), fixed = TRUE) &&
@@ -7716,8 +7774,19 @@ local({
     identical(unlist(L$missing_by_exposure), c(X1 = 0L, X2 = 1L)) && identical(unlist(L$left_out_by_exposure), c(X1 = 1L, X2 = 1L)) && L$missing_outcome == 1L && L$left_out_outcome == 4L && L$final == 6L)
   r <- library_fill_eaf_all("Y", root); a2 <- b(); a3 <- b(); p1 <- library_pair_input("lib:X1", "lib:Y", 5e-8, root)$ledger; k <- function(x) library_recipe(x, root)$facts$eaf_fill
   expect("Round 122 I-436: panel frequencies chosen for an OpenGWAS outcome reach every lookup of it and make a new joint set, so only the palindromic variants near 50% are lost",
-    p0$pal_no_eaf_y == 4L && isTRUE(p0$eaf_y_missing) && !p0$eaf_y_panel && r$filled == 12L && identical(k("Y"), "panel") && identical(k("Y two"), "panel") && eaf_from_panel("ieu-y", root) && !eaf_from_panel("ieu-x1", root) &&
+    p0$pal_no_eaf_y == 4L && isTRUE(p0$eaf_y_missing) && !p0$eaf_y_panel && isFALSE(p0$eaf_y_nopop) && isFALSE(p0$eaf_x_nopop) && r$filled == 12L && identical(k("Y"), "panel") && identical(k("Y two"), "panel") && eaf_from_panel("ieu-y", root) && !eaf_from_panel("ieu-x1", root) &&
       !identical(a1$name, a2$name) && a2$ledger$final == 9L && isTRUE(a3$reused) && identical(a3$name, a2$name) && p1$pal_no_eaf_y == 0L && isTRUE(p1$eaf_y_panel) && p1$kept == p0$kept + 3L)
+  z <- ys("X1"); z$facts$ancestry <- NULL; z$source$id <- "ieu-z"; w("Z", z, NA_real_); p2 <- library_pair_input("lib:X1", "lib:Z", 5e-8, root)$ledger
+  expect("Round 123 I-494: a dataset saved without an ancestry is marked as having no reference panel, and filling its frequencies is refused with the reason",
+    p2$pal_no_eaf_y == 4L && isTRUE(p2$eaf_y_nopop) && isFALSE(p2$eaf_x_nopop) && grepl("not stated", err_of(library_fill_eaf_all("Z", root)), fixed = TRUE))
+  o <- ys("X1"); o$source$params$proxies <- FALSE; o$source$id <- "ieu-o"; said <- character(0)
+  options(mrstudio.say = function(msg, why) said[length(said) + 1L] <<- msg)
+  bo <- function(y) tryCatch(ogw_mv_build(c("lib:X1", "lib:X2"), y, "tok", root = root, backend = bk, panel = FALSE), error = function(e) { message(conditionMessage(e)); list() })
+  z$original$sha256 <- "hyZ"; o$original$sha256 <- "hyZ"; w("Z two", z, NA_real_); w("O two", o, fr); m1 <- bo("lib:Z two"); m2 <- bo("lib:O two"); m3 <- bo("lib:O two"); m4 <- bo("lib:Z two"); options(mrstudio.say = NULL); said <- grep("Looking up the outcome", said, value = TRUE)
+  expect("Round 123 I-495: the live step of a joint set speaks of proxies only when the outcome was downloaded with proxies",
+    length(said) == 2L && grepl("at the joint instruments, with proxies where a variant is missing", said[1], fixed = TRUE) && !grepl("proxies", said[2], fixed = TRUE))
+  expect("Round 123 I-496: a joint set made with other proxy settings is not reused, although the two outcome downloads hold the same data; one with the same settings is",
+    isFALSE(m1$reused) && isFALSE(m2$reused) && isTRUE(m3$reused) && identical(m3$name, m2$name) && isTRUE(m4$reused) && identical(m4$name, m1$name) && !identical(m1$name, m2$name))
   if (nzchar(Sys.which("node"))) {
     t <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
@@ -7763,7 +7832,7 @@ local({
   ex <- c("lib:R439 X1", "lib:R439 X2"); ge <- globalenv(); ol <- get("ld_clump_here", envir = ge); on.exit(assign("ld_clump_here", ol, envir = ge), add = TRUE); cl <- 0L
   assign("ld_clump_here", function(snp, p, r2 = 0.001, kb = 10000, pop = "EUR", ...) { cl <<- cl + 1L; data.frame(variant_id = snp, status = "index", stringsAsFactors = FALSE) }, envir = ge)
   m0 <- mv_pair_input(ex, "lib:R439 Y"); c0 <- cl; check_opts_use(list(mv_inst = "lib:R439 X1")); m1 <- mv_pair_input(ex, "lib:R439 Y"); check_opts_use(NULL)
-  d <- m1$input$data; d <- d[d$mr_keep, ]; L <- m1$ledger$mv; tx <- .mv_inst_text(list(p = list(ex = ex), pthr = 5e-8, ledger = L)); t0 <- .mv_inst_text(list(p = list(ex = ex), pthr = 5e-8, ledger = m0$ledger$mv))
+  d <- m1$input$data; d <- d[d$mr_keep, ]; L <- m1$ledger$mv; tx <- .mv_inst_text(list(p = list(ex = ex), pthr = 5e-8, ledger = m1$ledger)); t0 <- .mv_inst_text(list(p = list(ex = ex), pthr = 5e-8, ledger = m0$ledger))
   expect("Round 122 I-439: imported exposures follow the same choice, and the draft Methods say whose instruments were used",
     c0 == 1L && cl == 1L && m0$ledger$mv$union == 40L && L$union == 25L && nrow(d) == 25L && all(d$variant_id %in% s[1:25]) && identical(L$main, "R439 X1") && grepl("were those of R439 X1 only", tx, fixed = TRUE) && !grepl("clumped|pooled", tx) && !grepl("those of R439", t0, fixed = TRUE))
 })
@@ -7851,4 +7920,212 @@ local({
   pm <- function(g) pop_match_text(list(grade = g, text = "Same continental ancestry (EUR).", fst = NA_real_))
   expect("Round 122 I-477: samples of one continental ancestry may differ in population; different continents do", grepl("may differ in population", pm("population")) && grepl("samples differ in population", pm("continent")))
 })
+# ---- Round 123, found while checking build-97 in the app (I-481 to I-484) ----
+local({
+  root <- file.path(tempfile("r123"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE); op <- options(mrgui.check = NULL); on.exit(options(op))
+  og <- Sys.getenv("MRGUI_STUDIES_DIR", NA); Sys.setenv(MRGUI_STUDIES_DIR = root); on.exit(if (is.na(og)) Sys.unsetenv("MRGUI_STUDIES_DIR") else Sys.setenv(MRGUI_STUDIES_DIR = og), add = TRUE)
+  for (i in 1:2) { d <- file.path(library_dir(root), paste0("R123 X", i)); dir.create(d); atomic_write_text(file.path(d, "recipe.json"), jsonlite::toJSON(list(trait = paste("Trait", i), source = list(type = "opengwas", id = paste0("ieu-z", i), params = list(pval = 5e-8, r2 = 0.01, kb = 10000, pop = "EUR"))), auto_unbox = TRUE)) }
+  ex <- c("lib:R123 X1", "lib:R123 X2"); tx <- function(m) .mv_inst_text(list(p = list(ex = ex), pthr = 5e-8, labels = c("Trait 1", "Trait 2"), ledger = list(mv = m)))
+  a <- tx(list(clump_r2 = 0.01, clump_kb = 1000, clumped_where = "this computer", final = 9L)); b <- tx(list(main = "R123 X2", main_id = "lib:R123 X2", final = 9L))
+  expect("Round 123 I-483: the Methods give the joint clumping the study used, read from the record a saved pair holds",
+    grepl("clumped again jointly (r2 < 0.01 within 1,000 kb, 1000 Genomes EUR panel, on this computer)", a, fixed = TRUE) && !grepl("0.001", a, fixed = TRUE))
+  expect("Round 123 I-483: instruments of one exposure only are named by the trait", grepl("were those of Trait 2 only", b, fixed = TRUE) && !grepl("clumped again jointly", b, fixed = TRUE))
+  cxs <- function(m) list(list(p = list(ex = "x", out = "y"), ce = data.frame(n_ivs = 30L)), list(mv = TRUE, p = list(ex = c("x", "m"), out = "y"), ledger = list(mv = m))); sp <- list(x_id = "x", y_id = "y", mediators = list("m"))
+  expect("Round 123 I-483: a mediation study says that the total and the direct effects use different variants", grepl("the 30 instruments of the exposure itself; the direct effects used the 21 joint instruments", .med_sets_note(cxs(list(final = 21L)), sp), fixed = TRUE) &&
+    grepl("used those of them that every exposure in the model also has (18 variants)", .med_sets_note(cxs(list(final = 18L, main = "x")), sp), fixed = TRUE))
+  sv <- paste(deparse(mr_server), collapse = "\n"); pc <- paste(deparse(pubmed_cite), collapse = "\n")
+  expect("Round 123 I-482: the certificate file is chosen when the engine starts and before a PubMed request", regexpr("ogw_ca_setup()", sv, fixed = TRUE)[1] > 0 && regexpr("ogw_ca_setup()", sv, fixed = TRUE)[1] < 200 && regexpr("ogw_ca_setup()", pc, fixed = TRUE)[1] < regexpr("httr::GET", pc, fixed = TRUE)[1])
+})
+if (nzchar(Sys.which("node"))) expect("Round 123 I-481: the Steiger card on Results names the traits, not the Data library entries, with and without the data check", {
+  src <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"); s1 <- paste(src, collapse = "\n")
+  fn <- regmatches(s1, regexpr("function steigerNotRun\\(\\) \\{[\\s\\S]*?\\n\\}", s1, perl = TRUE)); f <- tempfile(fileext = ".js")
+  writeLines(c("const prevOk = (v) => typeof v === 'number'; const S = { prev: {}, facts: [], payloads: { P1: { estimates: [{ method: 'ivw_mre', scale: 'log_or' }] } } };",
+    "const pair = { ex: 'a', out: 'b', folder: 'P1', exName: 'B09 Adiponectin', outName: 'B09 Heart failure' }; const curPair = () => pair; const dispPair = (p) => Object.assign({}, p, { exName: 'Adiponectin', outName: 'Heart failure' });",
+    "const steigerPair = () => ({ ok: false, need: true, why: 'Needs the population prevalence of B09 Heart failure (IVW card, Customise).' });", fn,
+    "const a = steigerNotRun(); S.facts = [{ ex_id: 'a', out_id: 'b', steiger: { bin_x: false, bin_y: true } }]; const b = steigerNotRun();",
+    "console.log([a, b].map((x) => /prevalence of Heart failure \\(/.test(x) && !/B09/.test(x)).join(' '));"), f)
+  o <- paste(system2("node", shQuote(f), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f); ok <- identical(o, "true true"); if (!ok) message(o); ok })
+# ---- Round 123 (I-485): the instruments are a list of SNPs given by the user, with their values from OpenGWAS ----
+local({
+  root <- file.path(tempfile("r123l"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE); og <- Sys.getenv("MRGUI_STUDIES_DIR", NA); Sys.setenv(MRGUI_STUDIES_DIR = root)
+  tk <- { b <- function(x) gsub("[=\n]", "", chartr("+/", "-_", jsonlite::base64_enc(charToRaw(x)))); paste(b('{"alg":"RS256","typ":"JWT"}'), b(sprintf('{"iss":"api.opengwas.io","iat":1,"exp":%d}', as.integer(as.numeric(Sys.time()) + 5 * 86400))), "c2lnbmF0dXJlLXNpZ25hdHVyZS1zaWduYXR1cmU", sep = ".") }
+  n <- 12L; id <- sprintf("rs%d", 4000 + 1:n); set.seed(5); bx <- runif(n, .06, .12) * rep(c(-1, 1), 6); sx <- rep(.006, n); bx[n] <- .02; al <- rep(c("A", "C"), 6); ao <- rep(c("G", "T"), 6)
+  E <- data.frame(rsid = id, chr = "1", position = 1e6 * (1:n), ea = al, nea = ao, eaf = .3, beta = bx, se = sx, p = 2 * pnorm(-abs(bx / sx)), n = 3e5, stringsAsFactors = FALSE); calls <- list(); sy <- .008
+  meta <- data.frame(id = c("sim-l1", "sim-l2", "sim-l3"), trait = c("Listed body mass", "Listed heart disease", "Listed height"), population = "European", sex = "Males and Females", build = "HG19/GRCh37", author = "Sim", consortium = "", category = "", subcategory = "", unit = "SD", note = "", pmid = "1", ncase = NA, ncontrol = NA, sample_size = 3e5, nsnp = 1e7, year = 2020, mr = 1, stringsAsFactors = FALSE)
+  be <- list(info = function(jwt, id = NULL) if (is.null(id)) meta else meta[meta$id == id, ],
+    tophits = function(id, p, r2, kb, pop, jwt, clump = 1, force = FALSE) { calls[[length(calls) + 1L]] <<- list("tophits", id, p, r2, kb, force); E[1:6, ] },
+    assoc = function(snps, id, jwt) { calls[[length(calls) + 1L]] <<- list("assoc", id, snps); E[E$rsid %in% snps, ] },
+    outcome = function(snps, id, proxies, rsq, maf, jwt) { k <- which(E$rsid %in% snps); data.frame(SNP = E$rsid[k], chr = "1", pos = E$position[k], beta.outcome = .3 * E$beta[k] + rep(c(-.004, .004), n)[k], se.outcome = sy, samplesize.outcome = 2e5, pval.outcome = 2 * pnorm(-abs(.3 * E$beta[k] / sy)), eaf.outcome = .3, effect_allele.outcome = E$ea[k], other_allele.outcome = E$nea[k], outcome = "y", id.outcome = id, proxy.outcome = FALSE, target_snp.outcome = NA_character_, proxy_snp.outcome = NA_character_, stringsAsFactors = FALSE) })
+  op <- options(mrgui.ogw_backend = be); on.exit({ options(op); if (is.na(og)) Sys.unsetenv("MRGUI_STUDIES_DIR") else Sys.setenv(MRGUI_STUDIES_DIR = og) })
+  txt <- paste0(paste(toupper(id[1:3]), collapse = ", "), "\n", paste(id[3:n], collapse = "; "), "\trs99999991")
+  L <- ogw_snp_list(paste(txt, "exm123 7:1234:A:G")); expect("Round 123 I-485: a pasted list is read with commas, semicolons, tabs and new lines, once each, and entries that are not rsIDs are reported",
+    identical(L$ids, c(id, "rs99999991")) && L$repeated == 1L && identical(L$bad, c("exm123", "7:1234:A:G")))
+  expect("Round 123 I-485: a list with other names, a single SNP or too many SNPs is refused before OpenGWAS is asked", grepl("2 entries of the list are not", err_of(ogw_check_exposure("sim-l1", tk, where = "list", snps = "rs1 rs2 exm123 abc"))) && grepl("at least 2 rsIDs", err_of(ogw_check_exposure("sim-l1", tk, where = "list", snps = "rs1"))) &&
+    grepl("at most 2,000", err_of(ogw_check_exposure("sim-l1", tk, where = "list", snps = paste0("rs", 1:2001)))) && !length(calls))
+  ck <- ogw_check_exposure("sim-l1", tk, where = "list", snps = txt, list_source = "Paper A, Table S3")
+  expect("Round 123 I-485: the check says how many listed SNPs were found, names the missing one and counts those above 5e-8, without asking for top hits", ck$kept == n && ck$listed == n + 1L && ck$found == n && identical(unlist(ck$absent), "rs99999991") && ck$above_gws == 1L && identical(ck$where, "list") && length(calls) == 1L && identical(calls[[1]][[1]], "assoc"))
+  x <- ogw_get_exposure("sim-l1", tk, name = "", where = "list", snps = txt, list_source = "Paper A, Table S3")
+  expect("Round 123 I-485: the download saves the checked result without another request, with the list, its source and what was missing in the record", length(calls) == 1L && grepl("listed SNPs$", x$trait) && x$rows_kept == n && identical(x$source$params$where, "list") && x$source$params$n_listed == n + 1L &&
+    identical(ogw_listed(x$source$params), c(id, "rs99999991")) && identical(x$source$params$list_source, "Paper A, Table S3") && isTRUE(x$usable_as_exposure) && any(grepl("did not clump them", unlist(x$warnings))) && any(grepl("rs99999991", unlist(x$warnings))) && is.null(x$clump))
+  expect("Round 123 I-485: the same name with another list is refused, not overwritten", grepl("already in the Data library", err_of(ogw_get_exposure("sim-l1", tk, name = "", where = "list", snps = id[1:5]))))
+  y <- ogw_get_outcome("sim-l2", x$trait, tk); ex <- paste0("lib:", x$trait); ou <- paste0("lib:", y$trait); P <- pair_input(ex, ou, NULL)
+  expect("Round 123 I-485: every listed SNP enters the pair, also the one above 5e-8, and no tie or clumping is claimed", P$ledger$candidates == n && P$ledger$instruments == n && is.null(P$ledger$ties) && is.null(P$ledger$clump) && grepl("listed by you", err_of(pair_input(ex, ou, NULL, ties = "strongest"))))
+  h <- studio_new("Listed SNPs"); r <- studio_run(h, P$exposure_label, P$outcome_label, P$input, c("ivw_mre"), idx = 1L)
+  ui_state_set(h$con, "pairs", list(list(ex = ex, out = ou, exName = P$exposure_label, outName = P$outcome_label, folder = r$pair_folder, methods = list("ivw_mre"), ci = 0.95, pthr = P$ledger$threshold, simulated = FALSE, ledger = P$ledger, anc_x = "EUR", anc_y = "EUR")))
+  cx <- lapply(ui_state_get(h$con, "pairs"), function(p) pair_context(h, p)); tt <- report_text(cx, "Listed SNPs"); m <- paste(tt$methods, collapse = " "); lm <- paste(tt$limitations, collapse = " "); sr <- strobe_rows(cx, tt, list(), c("strobe"))
+  expect("Round 123 I-485: the Methods, the limitations and STROBE say that the SNPs were listed, where the list is from, and that nothing was clumped", grepl("Instruments were 13 variants listed by the analyst (source given by the analyst: Paper A, Table S3)", m, fixed = TRUE) && grepl("12 of the 13 listed variants could be used (not in the dataset: rs99999991)", m, fixed = TRUE) &&
+    !grepl("tophits|clumped on|clumped live|P < 1[,) ]", m) && grepl("MR Studio did not clump them", lm, fixed = TRUE) && !grepl("Instruments from OpenGWAS were clumped", lm, fixed = TRUE) && any(grepl("13 variants listed by the analyst", unlist(sr), fixed = TRUE)))
+  pk <- build_package(h, c("report", "strobe"), 140); ht <- gsub("<[^>]+>", " ", paste(readLines(file.path(pk$dir, "report.html"), warn = FALSE), collapse = " "))
+  expect("Round 123 I-485: no part of the report gives a P threshold of 1 or says that the listed SNPs were clumped", !grepl("P (<|&lt;) 1[ ,;.)]", ht) && !grepl("clumped on the OpenGWAS|clumped live|stored clumps", ht) && identical(r$replay$status, "identical"))
+  fl <- snp_flow(P$ledger, nrow(cx[[1]]$kept), og = cx[[1]]$src_x$og$params); expect("Round 123 I-485: the flow table starts from the listed variants and claims no P threshold or clumping", identical(fl$steps$step[1:3], c("Listed variants (13) found in the exposure dataset", "P threshold (none applied)", "Variants as listed (not clumped)")) && fl$ok)
+  expect("Round 123 I-485: the Data step says that the values are from OpenGWAS and the SNPs were listed", grepl("listed", .lib_ready(x, "exposure")$txt, fixed = TRUE))
+  rv <- ogw_ensure_exposure(list(type = "opengwas", id = "sim-l3", trait = "Listed height"), "Listed height", x$source$params, tk, FALSE, root); rr <- library_recipe(rv$name, root)
+  expect("Round 123 I-485: a list belongs to its own trait: the other trait of a bidirectional or mediation study gets its own instruments with the usual settings, and a note says so", identical(rr$source$params$where, "server_live") && rr$source$params$pval == 5e-8 && rr$source$params$r2 == 0.001 && grepl("usual settings", rv$note, fixed = TRUE))
+  mt <- function(m, e = c(ex, paste0("lib:", rv$name))) .mv_inst_text(list(p = list(ex = e), pthr = 5e-8, labels = c("Body mass", "Height"), ledger = list(mv = m))); j <- mt(list(clump_r2 = .001, clump_kb = 10000, clumped_where = "this computer")); o1 <- mt(list(main = x$trait, main_id = ex)); al2 <- mt(list(clump_r2 = .001, clump_kb = 10000, clumped_where = "this computer"), c(ex, ex))
+  expect("Round 123 I-485: the multivariable Methods name the exposure whose SNPs were listed, for joint instruments and for one exposure only", grepl("The Height instruments were selected at P < 5e-08", j, fixed = TRUE) && grepl("instruments of Body mass were 13 variants listed by the analyst", j, fixed = TRUE) && grepl("those of Body mass only. The instruments of Body mass were 13 variants", o1, fixed = TRUE) && !grepl("selected at P", o1, fixed = TRUE) && !grepl("selected at P", al2, fixed = TRUE))
+  DBI::dbDisconnect(h$con)
+})
+if (nzchar(Sys.which("node"))) expect("Round 123 I-485: the download window reads the pasted list, refuses other names, and a changed list needs a new check", {
+  s1 <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); g <- function(rx) regmatches(s1, regexpr(rx, s1, perl = TRUE)); f <- tempfile(fileext = ".js")
+  writeLines(c("const V = { og_where: 'list', og_snps: 'RS12, rs13;rs12\\nrs14', og_lsrc: 'Paper A', og_pop: 'EAS', og_name: '' }; const document = { getElementById: (k) => k in V ? { value: V[k] } : null }; const render = () => {}; const S = {};",
+    g("function ogwList\\([^\\n]+"), g("function ogwSig\\([^\\n]+"), g("function ogwFresh\\([^\\n]+"), g("function ogwArgs\\([\\s\\S]*?via: P.via \\|\\| '' \\}; \\}\\n(?=//)"),
+    "const P = { role: 'exposure', row: { id: 'x' }, p: '5e-8', where: 'server_live' }; const a = ogwArgs(P); P.check = { sig: ogwSig(P) }; const f1 = ogwFresh(P); V.og_snps = 'rs12 rs13'; ogwArgs(P); const f2 = ogwFresh(P); V.og_snps = 'rs12 exm7'; const b = ogwArgs(P);",
+    "console.log(a.snps === 'rs12 rs13 rs14', a.where === 'list', a.list_source === 'Paper A', a.pop === 'EAS', P.p === '5e-8', f1, !f2, b === null && /exm7/.test(P.msg));"), f)
+  o <- paste(system2("node", shQuote(f), stdout = TRUE, stderr = TRUE), collapse = " "); unlink(f); ok <- identical(o, paste(rep("true", 8), collapse = " ")); if (!ok) message(o); ok })
+expect("Round 123 I-486: without a recorded unit, R2 comes from beta, SE and N when the numbers show that the exposure is not in SD units", {
+  n <- 34463; e <- c(.2, .35, .5, .1, .4); mk <- function(sdx) { se <- sdx / sqrt(n * 2 * e * (1 - e)); data.frame(beta_x = 7 * se, se_x = se, eaf_x = e, n_x = n) }
+  y <- instrument_f_stats(mk(4.8)); s <- instrument_f_stats(mk(1)); o <- instrument_f_stats(mk(4.8), "other"); d <- instrument_f_stats(mk(4.8), "sd"); nf <- mk(4.8); nf$eaf_x <- NA
+  identical(y$scale, "implied") && abs(y$implied_sd - 4.8) < 0.01 && identical(y$f_r2$r2_from, "beta, SE and N") && identical(y$f_all$r2, o$f_all$r2) && abs(y$f_all$r2 - 5 * 49 / n) < 1e-4 &&
+    identical(s$scale, "unknown") && identical(s$f_r2$r2_from, "EAF") && identical(d$f_r2$r2_from, "EAF") && identical(instrument_f_stats(nf)$scale, "unknown") && instrument_f_stats(mk(0.2))$scale == "implied" &&
+    grepl("imply a standard deviation of about 4.8 rather than 1", f_stats_text(y), fixed = TRUE) && !grepl("assumes", f_stats_text(y)) && grepl("R2 was computed from beta, SE and N", f_stats_prose(y), fixed = TRUE) && !grepl("imply", f_stats_text(s)) })
+expect("Round 123 I-486: the power calculation uses the exposure's scale and refuses a binary exposure", {
+  n <- 34463; e <- c(.2, .35, .5); se <- 1 / sqrt(n * 2 * e * (1 - e)); d <- data.frame(beta_x = 28 * se, se_x = 4 * se, eaf_x = e, n_x = n, n_y = 1e5, mr_keep = TRUE)
+  mkp <- function(sc) list(input = list(data = d, outcome_scale = "beta"), ledger = list(x_scale = sc), exposure_label = "x", outcome_label = "y")
+  a <- pair_power("x", "y", 0.1, p = mkp("other")); b <- pair_power("x", "y", 0.1, p = mkp("unknown")); s <- pair_power("x", "y", 0.1, p = mkp("sd"))
+  identical(a$r2xz, b$r2xz) && abs(a$r2xz - 3 * 49 / n) < 1e-4 && s$r2xz > 10 * a$r2xz && grepl("not calculated for a binary exposure", err_of(pair_power("x", "y", 0.1, p = mkp("binary")))) })
+expect("Round 123 I-487: every setting of every method, changed alone on the Customise panel, reaches the method under its own name and no other", {
+  bad <- character()
+  for (a in names(param_adapters())) { ad <- param_adapters()[[a]]; for (k in names(ad$params)) { s <- ad$params[[k]]
+    v <- if (identical(s$type, "enum")) setdiff(as.character(s$values), as.character(s$default))[1] else if (identical(s$type, "logical")) !isTRUE(s$default) else { w <- c(s$min, s$max); w <- w[!is.na(w) & is.finite(w) & w != s$default]; if (length(w)) w[1] else s$default }
+    if (length(v) != 1L || is.na(v)) next
+    r <- tryCatch(run_params(stats::setNames(list(v), k)), error = function(e) list(), warning = function(e) list(warned = TRUE)); x <- setdiff(names(r), c("ci_level", k))
+    ok <- !length(x) && !is.null(r[[k]]) && identical(as.character(r[[k]]), as.character(v)) && !inherits(tryCatch(resolve_params(ad, r[intersect(names(r), names(ad$params))]), error = function(e) e), "error")
+    if (!ok) bad <- c(bad, paste0(a, "/", k)) } }
+  if (length(bad)) message(paste(bad, collapse = " ")); !length(bad) })
+expect("Round 123 I-487: radial outliers are tested at alpha itself when only the correction is changed, and the weights choice is kept", {
+  k <- 24L
+  one <- function(p) { r <- resolve_params(param_adapters()$radial, run_params(p)[intersect(names(run_params(p)), names(param_adapters()$radial$params))]); .radial_level(r, k) }
+  abs(one(list(alpha_correction = "none")) - 0.05) < 1e-12 && abs(one(list()) - 0.05 / k) < 1e-12 && identical(run_params(list(alpha_correction = "none", weights = "3"))[["weights"]], "3") && is.null(run_params(list(alpha_correction = "none"))[["alpha"]]) })
+expect("Round 123 I-488: the MR-Clust and Cook's distance settings are passed on", { r <- run_params(list(mc_prob = 0.9, mc_min = "6", cook_mult = "3")); identical(r$mc_prob, 0.9) && identical(r$mc_min, 6L) && identical(r$cook_mult, 3) })
+# ---- Round 123 (I-489): a bidirectional study may use another P threshold for the reverse direction ----
+local({ root <- file.path(tempfile("bidirp"), "MR Studio"); dir.create(library_dir(root), recursive = TRUE)
+  mk <- function(name, src, usable_x, usable_y) { dd <- file.path(library_dir(root), name); dir.create(dd)
+    lib_table_write(data.frame(snp = "rs1", ea = "A", oa = "G", beta = 0.1, se = 0.01), dd, "standardised")
+    atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = name, usable_as_exposure = usable_x, usable_as_outcome = usable_y, source = src), auto_unbox = TRUE, digits = NA)) }
+  px <- function(p, where = "server_live") list(pval = p, clump = 1, r2 = 0.01, kb = 10000, pop = "EUR", where = where); py <- list(proxies = TRUE, rsq = 0.8, maf_threshold = 0.42)
+  mk("CRP", list(type = "opengwas", role = "exposure", id = "ieu-b-35", trait = "CRP", params = px(1e-5)), TRUE, FALSE)
+  mk("Bipolar", list(type = "opengwas", role = "outcome", id = "ieu-b-5110", trait = "Bipolar", params = py, for_exposure = "CRP"), FALSE, TRUE)
+  mk("CRP list", list(type = "opengwas", role = "exposure", id = "ieu-b-35", trait = "CRP", params = px(1, "list")), TRUE, FALSE)
+  calls <- character()
+  gx <- function(id, jwt, p, r2, kb, pop, name, offline, root, where) { calls <<- c(calls, sprintf("%s %s %s %s %s", id, format(p), format(r2), format(kb), where)); mk(name, list(type = "opengwas", role = "exposure", id = id, trait = "Bipolar", params = modifyList(px(p), list(r2 = r2))), TRUE, FALSE); list(trait = name) }
+  gy <- function(id, exposure_name, jwt, proxies, rsq, maf, name, offline, root) { mk(name, list(type = "opengwas", role = "outcome", id = id, trait = "CRP", params = py, for_exposure = exposure_name), FALSE, TRUE); list(trait = name) }
+  rv <- function(ex, p) bidir_reverse(ex, "lib:Bipolar", "tok", root = root, get_exposure = gx, get_outcome = gy, rev_p = p)
+  r1 <- rv("lib:CRP", "5e-8"); r2 <- rv("lib:CRP", ""); r3 <- rv("lib:CRP", "5e-8"); r4 <- rv("lib:CRP list", "5e-6"); r5 <- rv("lib:CRP list", NULL)
+  expect("Round 123 I-489: the reverse instruments use the typed P threshold and the other forward settings; an empty field keeps the forward threshold",
+         identical(calls[1:2], c("ieu-b-5110 5e-08 0.01 10000 server_live", "ieu-b-5110 1e-05 0.01 10000 server_live")) && !identical(r1$ex, r2$ex) && identical(r3$ex, r1$ex))
+  expect("Round 123 I-489: after a forward list of SNPs the typed threshold is used and named, else 5e-8", grepl("P < 5e-6, ", r4$note, fixed = TRUE) && grepl("P < 5e-8, ", r5$note, fixed = TRUE))
+  bad <- vapply(c("0", "abc", "0.5", "-1"), function(x) grepl("between 1e-30 and 0.001", err_of(.rev_p(x))), TRUE)
+  expect("Round 123 I-489: a threshold that is not a usable number is refused, an empty one is not", all(bad) && is.null(.rev_p("")) && is.null(.rev_p(NULL)) && identical(.rev_p(" 5e-8 "), 5e-8))
+  P <- function(rx) list(list(ex = "lib:CRP", out = "lib:Bipolar", rev = FALSE), list(ex = rx, out = "lib:x", rev = TRUE))
+  expect("Round 123 I-489: a reopened study shows its reverse threshold only when it differs from the forward one", identical(bidir_rev_p(P(r1$ex), root), "5e-8") && identical(bidir_rev_p(P(r2$ex), root), "") && identical(bidir_rev_p(list(), root), "")) })
+expect("Round 123 I-489: the Data step offers the field, checks it and sends it to the engine", { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  all(vapply(c("id=\"rev_p\"", "revpBox(S.kind === 'bidir'", "if (S.kind === 'bidir' && revpBad())", "rev_p: S.revp || ''", "S.revp = m.rev_p || ''", "'revp',"), grepl, TRUE, x = js, fixed = TRUE)) && grepl("rev_p = a$rev_p", ap, fixed = TRUE) && grepl("rev_p = tryCatch(bidir_rev_p(", ap, fixed = TRUE) })
+expect("Round 123 I-490: the trait search of the Data step is empty in a new study and in another study", { js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  grepl("function freshSettings() { prepReset(); S.q = '';", js, fixed = TRUE) && grepl("if (!S.study || S.study.name !== m.name) S.q = '';", js, fixed = TRUE) && grepl("case 'new':[^\n]*freshSettings\\(\\)", js) })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-491: a study left for a new one keeps its chosen traits and the news of its work", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+const line = (p) => src.split('\n').find((l) => l.startsWith(p)) + '\n';
+global.S = { parked: {}, study: { name: 'A' }, ex: ['x1', 'x2'], out: ['y'], pairs: [{ ex: ['x1', 'x2'], out: 'y' }], lives: { check: {} }, screen: 'check' };
+const got = []; global.render = () => {};
+eval(line('const STUDY_KEYS').replace('const ', 'global.') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('route') + 'function handle(m) { got.push((S.study ? S.study.name : "none") + ":" + m.t); if (m.t === "run_progress") S.run = { state: "done" }; }');
+const kept = studyPark() === true && S.parked.A.ex.length === 2 && S.parked.A.pairs.length === 1;
+S.study = null; S.ex = []; S.out = []; S.pairs = []; S.run = null; S.lives = {};
+route({ t: 'run_progress', _study: 'A' });
+const filed = got[0] === 'A:run_progress' && S.study === null && S.run === null && S.parked.A.run.state === 'done' && S.parked.A.ex[1] === 'x2';
+route({ t: 'other', _study: 'Z' }); const plain = got[1] === 'none:other';
+S.parked = {}; S.study = { name: 'B' }; S.pairs = [{ ex: 'x', out: 'y', folder: 'P01' }]; const saved = studyPark() === false && !S.parked.B;
+S.mvBusy = true; const busy = studyPark() === true && !!S.parked.B; S.mvBusy = false; S.study = null; const none = studyPark() === false;
+const wired = /case 'new': if \(studyPark\(\)\) S\.lives = \{\};/.test(src) && src.includes('if (S.study && S.study.name !== m.name) studyPark();');
+console.log([kept, filed, plain, saved, busy, none, wired].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, paste(rep("true", 7), collapse = " ")); if (!ok) message(o); ok })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-492: the data validation and the overlap answers of a study are kept with it and never shown for another study", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1) + '\n'; };
+const line = (p) => src.split('\n').find((l) => l.startsWith(p)) + '\n';
+const pr = (n) => [{ ex: ['x' + n], out: 'y' + n }];
+global.S = { parked: {}, study: { name: 'A' }, pairs: pr('A'), payloads: {}, lives: {}, valid: { rows: [{ level: 'BLOCK', what: 'A' }] }, validAsked: true, validBusy: false, mvov: { a: { answer: 'none' } }, detOff: ['radial'], q: 'search A' };
+global.render = () => {}; global.send = () => {}; global.liveTick = () => {};
+eval(line('const STUDY_KEYS').replace('const ', 'global.') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('route') + grab('applyStudy') + 'function handle(m) { if (m.t === "validation") S.valid = { rows: m.rows }; }');
+studyPark();
+Object.assign(S, { study: { name: 'B' }, pairs: pr('B'), valid: null, validAsked: false, mvov: {}, detOff: [], q: '' });
+route({ t: 'validation', _study: 'A', rows: [{ level: 'REVIEW', what: 'A2' }] });
+const quiet = S.valid === null && S.validAsked === false && S.parked.A.valid.rows[0].what === 'A2';
+applyStudy({ name: 'A', dir: 'a' });
+const backA = S.valid.rows[0].what === 'A2' && S.mvov.a.answer === 'none' && S.detOff[0] === 'radial' && S.q === 'search A';
+applyStudy({ name: 'B', dir: 'b' });
+const backB = S.study.name === 'B' && S.valid === null && S.validAsked === false && Object.keys(S.mvov).length === 0 && S.detOff.length === 0 && S.q === '';
+const shared = ['_kept', 'parked', 'root', 'rev', 'prior', 'priorKey', 'grid', 'cr'], set = [grab('applyStudy'), grab('freshSettings'), grab('prepReset')].join('\n');
+const left = Array.from(new Set((set.match(/\bS\.\w+ = /g) || []).map((z) => z.slice(2, -3)))).filter((k) => STUDY_KEYS.indexOf(k) < 0 && shared.indexOf(k) < 0);
+console.log([quiet, backA, backB, left.length ? left.join('+') : 'true'].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true true"); if (!ok) message(o); ok })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-493, I-494: panel frequencies are offered only when the ancestry has a panel, and the button says that it is working", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+global.S = { eafBusy: null }; global.esc = (x) => String(x);
+eval(grab('palRow') + grab('checkBtn'));
+const f = (l) => [{ instruments: 60, ex_id: 'lib:RA', out_id: 'lib:CAD', ledger: Object.assign({ dropped_palindromic: 8 }, l) }];
+const y = { pal_no_eaf_y: 8, eaf_y_missing: true, eaf_y_panel: false }, x = { pal_no_eaf_x: 8, eaf_x_missing: true, eaf_x_panel: false };
+const on = palRow(f(Object.assign({ eaf_y_nopop: false }, y)), 0), off = palRow(f(Object.assign({ eaf_y_nopop: true }, y)), 0), offx = palRow(f(Object.assign({ eaf_x_nopop: true }, x)), 0);
+const why = (r, t) => r[2] === 'REVIEW' && r[3] === null && r[5] === null && r.advice.includes('Panel frequencies cannot be used for ' + t + ', because its ancestry is not recorded') && !r.advice.includes('You can take');
+const idle = checkBtn(on); S.eafBusy = 'CAD'; const busy = checkBtn(on), other = checkBtn(['x', '', '', 'ledger', 'Open']);
+console.log([on[3] === 'eaf_panel' && on[5] === 'CAD' && !on.advice.includes('cannot be used'), why(off, 'CAD'), why(offx, 'RA'),
+  idle.includes('Use panel frequencies for CAD') && !idle.includes('disabled'), busy.includes(' disabled aria-busy="true"') && busy.includes('Filling in panel frequencies...'), !other.includes('disabled'),
+  src.includes("if (!v || S.eafBusy) break;") && src.includes("if (S.eafBusy) window.scrollTo(0, 0);") && src.includes("(k[3] ? checkBtn(k) : '')")].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, paste(rep("true", 7), collapse = " ")); if (!ok) message(o); ok })
+expect("Round 123 I-506: a dataset recorded as SD whose numbers imply another unit (a UK Biobank answer scale, 0.67) is for review; true SD datasets (0.94 to 1.25) are not", {
+  mk <- function(sdy, n) { set.seed(11); f <- runif(n, 0.05, 0.95); se <- sdy / sqrt(2 * f * (1 - f) * 4e5); b <- rnorm(n, 0, se)
+    data.frame(snp = paste0("rs", 1:n), chr = 1, pos = 1:n, ea = "A", oa = "G", beta = b, se = se, p = 2 * pnorm(-abs(b / se)), eaf = f, n = 4e5, stringsAsFactors = FALSE) }
+  u <- function(sdy, unit = "SD", n = 60) { v <- dataset_validate(mk(sdy, n), list(kind = "continuous", unit = unit)); v[v$what == "Per SD units", ] }
+  a <- u(0.67); b <- u(0.72, n = 25)
+  nrow(a) == 1L && a$level == "REVIEW" && grepl("imply a trait standard deviation of 0.67", a$found, fixed = TRUE) && grepl("one category of an answer scale", a$action, fixed = TRUE) && nrow(b) == 1L &&
+    !any(vapply(c(0.94, 1, 1.25), function(z) nrow(u(z)) > 0, TRUE)) && !nrow(u(0.67, "category")) && !nrow(u(0.67, "")) && nrow(u(1.6, "SD (kg/m^2)")) == 1L })
+expect("Round 123 I-509: the note on a low implied SD names covariates as a reason beside another unit; the note on a high one names only another unit", {
+  u <- function(sdy) { set.seed(13); f <- runif(60, 0.05, 0.95); se <- sdy / sqrt(2 * f * (1 - f) * 4e5); b <- rnorm(60, 0, se)
+    v <- dataset_validate(data.frame(snp = paste0("rs", 1:60), chr = 1, pos = 1:60, ea = "A", oa = "G", beta = b, se = se, p = 2 * pnorm(-abs(b / se)), eaf = f, n = 4e5, stringsAsFactors = FALSE), list(kind = "continuous", unit = "SD")); v$action[v$what == "Per SD units"] }
+  a <- u(0.63); b <- u(1.6); g <- function(p, x) grepl(p, x, fixed = TRUE)
+  length(a) == 1L && g("covariates such as sex and age", a) && g("then per SD is right", a) && g("one category of an answer scale", a) && g("Check the source paper", a) &&
+    length(b) == 1L && g("per another unit. Check the source paper", b) && !g("covariates", b) })
+expect("Round 123 I-508: a dataset recorded in kg/m^2 whose numbers imply an SD of 0.65 is for review; a true BMI in kg/m^2 is not", {
+  mk <- function(sdy) { set.seed(12); n <- 60; f <- runif(n, 0.05, 0.95); se <- sdy / sqrt(2 * f * (1 - f) * 4e5); b <- rnorm(n, 0, se)
+    data.frame(snp = paste0("rs", 1:n), chr = 1, pos = 1:n, ea = "A", oa = "G", beta = b, se = se, p = 2 * pnorm(-abs(b / se)), eaf = f, n = 4e5, stringsAsFactors = FALSE) }
+  u <- function(sdy, unit) { v <- dataset_validate(mk(sdy), list(kind = "continuous", unit = unit)); v[v$what == "Unit of the effects", ] }
+  a <- u(0.65, "kg/m^2"); b <- u(0.65, "kg/m2"); s1 <- u(1, "kg/m^2")
+  nrow(a) == 1L && a$level == "REVIEW" && grepl("standard deviation of 0.65", a$found, fixed = TRUE) && nrow(b) == 1L && nrow(s1) == 1L && grepl("may be per SD", s1$found, fixed = TRUE) && !nrow(u(4.7, "kg/m^2")) && !nrow(u(0.65, "kg/m^3")) && !nrow(u(0.65, "litres")) })
+if (nzchar(Sys.which("node"))) expect("Round 123 I-507: after panel frequencies the joint data of a mediation or multivariable study are prepared again, and the note stays on the screen", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', src.indexOf(')', i)); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+let sent = []; global.send = (t) => sent.push(t); global.render = () => {}; global.window = { scrollTo: () => {} }; global.STEPS = [[1, 'check']]; global.isLib = (x) => String(x).startsWith('lib:'); global.outUnprepared = () => [];
+eval(grab('go') + grab('eafStale') + 'global.go = go; global.eafStale = eafStale;');
+const base = () => ({ screen: 'check', maxStep: 0, study: 's', lib: [], facts: { a: 1 }, params: {}, kind: 'x' });
+const i0 = src.indexOf("case 'eaf_filled':"), body = src.slice(i0 + "case 'eaf_filled':".length, src.indexOf('break;', i0));
+const fill = (pairs) => { sent = []; global.S = Object.assign(base(), { pairs: pairs }); const m = { note: 'filled', items: [] }; eval(body); return sent.join(',') + '|' + ((S.notice || {}).msg || ''); };
+const med = fill([{ ex: 'lib:X', out: 'lib:Y', med: { x: 'lib:X', ms: ['lib:M'], y: 'lib:Y' }, medReady: true }]);
+const mv = fill([{ ex: ['lib:X', 'lib:Z'], out: 'lib:Y', mv: true, mvReady: true }]), uni = fill([{ ex: 'lib:X', out: 'lib:Y' }]);
+console.log([med === 'med_prepare|filled', mv === 'mv_prepare|filled', uni === 'facts|filled'].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

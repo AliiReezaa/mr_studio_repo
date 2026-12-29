@@ -28,35 +28,39 @@ mr_ui_for <- function(engine_dir) {
   recs <- lapply(ids, function(i) .lib_recipe(sub("^lib:", "", i))); if (any(vapply(recs, is.null, TRUE))) NULL else ldref_info(recs, method) }, error = function(e) NULL)
 run_params <- function(x) {
   out <- list(ci_level = 0.95)
-  x <- as.list(x)
-  if (!is.null(x$ci_level)) out$ci_level <- as.numeric(x$ci_level)
-  if (!is.null(x$min_f)) out$min_f <- as.numeric(x$min_f)
-  if (!is.null(x$ivw_model)) out$ivw_model <- as.character(x$ivw_model)
-  if (!is.null(x$nboot)) out$nboot <- as.integer(round(as.numeric(x$nboot)))
-  if (!is.null(x$phi)) out$phi <- as.numeric(x$phi)
-  if (!is.null(x$nbdist)) out$nbdist <- as.integer(round(as.numeric(x$nbdist)))
-  if (!is.null(x$signif)) out$signif <- as.numeric(x$signif)
-  if (!is.null(x$alpha)) out$alpha <- as.numeric(x$alpha)
-  if (!is.null(x$weights)) out$weights <- as.character(x$weights)
-  if (!is.null(x$tol)) out$tol <- as.numeric(x$tol)
-  if (!is.null(x$psi)) out$psi <- as.numeric(x$psi)   # Round 40
-  if (!is.null(x$ci_step)) out$ci_step <- as.numeric(x$ci_step)
-  if (!is.null(x$simex_b)) out$simex_b <- as.integer(round(as.numeric(x$simex_b)))   # Round 41
-  if (!is.null(x$mv_orient)) out$mv_orient <- as.integer(round(as.numeric(x$mv_orient)))   # Round 50
-  if (!is.null(x$mv_iter)) out$mv_iter <- as.integer(round(as.numeric(x$mv_iter)))
+  x <- as.list(x)   # Round 123 (I-487): settings are read by their exact names; x$alpha also matched alpha_correction when only that was changed
+  if (!is.null(x[["ci_level"]])) out$ci_level <- as.numeric(x[["ci_level"]])
+  if (!is.null(x[["min_f"]])) out$min_f <- as.numeric(x[["min_f"]])
+  if (!is.null(x[["ivw_model"]])) out$ivw_model <- as.character(x[["ivw_model"]])
+  if (!is.null(x[["nboot"]])) out$nboot <- as.integer(round(as.numeric(x[["nboot"]])))
+  if (!is.null(x[["phi"]])) out$phi <- as.numeric(x[["phi"]])
+  if (!is.null(x[["nbdist"]])) out$nbdist <- as.integer(round(as.numeric(x[["nbdist"]])))
+  if (!is.null(x[["signif"]])) out$signif <- as.numeric(x[["signif"]])
+  if (!is.null(x[["alpha"]])) out$alpha <- as.numeric(x[["alpha"]])
+  if (!is.null(x[["weights"]])) out$weights <- as.character(x[["weights"]])
+  if (!is.null(x[["tol"]])) out$tol <- as.numeric(x[["tol"]])
+  if (!is.null(x[["psi"]])) out$psi <- as.numeric(x[["psi"]])   # Round 40
+  if (!is.null(x[["ci_step"]])) out$ci_step <- as.numeric(x[["ci_step"]])
+  if (!is.null(x[["simex_b"]])) out$simex_b <- as.integer(round(as.numeric(x[["simex_b"]])))   # Round 41
+  if (!is.null(x[["mv_orient"]])) out$mv_orient <- as.integer(round(as.numeric(x[["mv_orient"]])))   # Round 50
+  if (!is.null(x[["mv_iter"]])) out$mv_iter <- as.integer(round(as.numeric(x[["mv_iter"]])))
   for (k in intersect(c("pwm_penk", "smn_phi", "wmn_phi"), names(x))) out[[k]] <- as.numeric(x[[k]])   # Round 59
   for (k in intersect(c("eb_nboot", "pwm_nboot", "smn_nboot", "wmn_nboot", "rk_nboot"), names(x))) out[[k]] <- as.integer(round(as.numeric(x[[k]])))
   for (k in intersect(c("ml_psi", "mbe_phi", "piv_lambda", "hp_prior", "gr_rho_xy", "ppmr_eps", "gsmr_gwas_p", "gsmr_heidi_single", "gsmr_heidi_multi", "gsmr_ld_fdr", "gsmr_ld_r2"), names(x))) out[[k]] <- as.numeric(x[[k]])   # Round 58
   for (k in intersect(c("mbe_iter", "cml_pert", "mv_cml_pert", "hp_grid", "clr_grid", "gsmr_nsnps", "gsmr_n_ref", "ppmr_max_iter"), names(x))) out[[k]] <- as.integer(round(as.numeric(x[[k]])))
-  if (!is.null(x$mv_qhet_iter)) out$mv_qhet_iter <- as.integer(round(as.numeric(x$mv_qhet_iter)))   # Round 54
+  if (!is.null(x[["mv_qhet_iter"]])) out$mv_qhet_iter <- as.integer(round(as.numeric(x[["mv_qhet_iter"]])))   # Round 54
   for (k in grep("^mv_r_[1-5]_[2-6]$", names(x), value = TRUE)) out[[k]] <- as.numeric(x[[k]])   # Round 53: phenotypic correlations of the exposures
-  if (!is.null(x$lso_fraction)) out$lso_fraction <- as.numeric(x$lso_fraction)   # Round 43
-  if (!is.null(x$lso_repeats)) out$lso_repeats <- as.integer(round(as.numeric(x$lso_repeats)))
-  if (!is.null(x$r_xxo)) out$r_xxo <- as.numeric(x$r_xxo)
-  if (!is.null(x$r_yyo)) out$r_yyo <- as.numeric(x$r_yyo)
+  if (!is.null(x[["lso_fraction"]])) out$lso_fraction <- as.numeric(x[["lso_fraction"]])   # Round 43
+  if (!is.null(x[["lso_repeats"]])) out$lso_repeats <- as.integer(round(as.numeric(x[["lso_repeats"]])))
+  if (!is.null(x[["r_xxo"]])) out$r_xxo <- as.numeric(x[["r_xxo"]])
+  if (!is.null(x[["r_yyo"]])) out$r_yyo <- as.numeric(x[["r_yyo"]])
   # Round 38: every enum setting a method's schema declares is passed on, so a new method's choices are never dropped.
-  for (a in param_adapters()) for (k in names(a$params))
-    if (is.null(out[[k]]) && !is.null(x[[k]]) && identical(a$params[[k]]$type, "enum") && as.character(x[[k]]) %in% a$params[[k]]$values) out[[k]] <- as.character(x[[k]])
+  # Round 123 (I-488): and every number it declares; the MR-Clust and Cook's distance settings were dropped, so the defaults were used.
+  for (a in param_adapters()) for (k in names(a$params)) if (is.null(out[[k]]) && !is.null(x[[k]])) { ty <- a$params[[k]]$type
+    if (identical(ty, "enum")) { if (as.character(x[[k]]) %in% a$params[[k]]$values) out[[k]] <- as.character(x[[k]]) }
+    else if (identical(ty, "integer")) out[[k]] <- as.integer(round(as.numeric(x[[k]])))
+    else if (identical(ty, "double")) out[[k]] <- as.numeric(x[[k]])
+    else if (identical(ty, "logical")) out[[k]] <- as.logical(x[[k]]) }
   out
 }
 
@@ -353,12 +357,12 @@ BG_ACTIONS$out_prepare <- function(h, a, ev) {   # Round 88: a two-sample study'
           ev("out_ready", sid = a$sid, rows = rows, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$bidir_prepare <- function(h, a, ev) {   # Round 72c: the reverse pairs of a bidirectional study, prepared from OpenGWAS where needed; Round 119 (I-388): in the background
-          rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)),
+          rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline), rev_p = a$rev_p), list(ok = TRUE)),
                                                         error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
           ev("bidir_ready", sid = a$sid, rows = rows, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$ogw_check_exposure <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
-          r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server"), error = function(e) e)
+          r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live", "list"))) a$where else "server", snps = as.character(a$snps %||% ""), list_source = as.character(a$list_source %||% "")), error = function(e) e)
           if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
 }
 BG_ACTIONS$ogw_check_outcome <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
@@ -366,7 +370,7 @@ BG_ACTIONS$ogw_check_outcome <- function(h, a, ev) {   # Round 119 (I-388): Open
           if (inherits(r, "error")) ev("ogw_checked", ok = FALSE, sig = a$sig, msg = conditionMessage(r)) else ev("ogw_checked", ok = TRUE, sig = a$sig, res = r)
 }
 BG_ACTIONS$ogw_dl_exposure <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
-          r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server", replace = as.character(a$replace %||% ""), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
+          r <- tryCatch(ogw_get_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, a$name, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live", "list"))) a$where else "server", snps = as.character(a$snps %||% ""), list_source = as.character(a$list_source %||% ""), replace = as.character(a$replace %||% ""), search = ogw_search_record(a$query, a$typed, a$via)), error = function(e) e)
           if (inherits(r, "error")) { ev("ogw_dl", ok = FALSE, msg = conditionMessage(r)); return() }
           hidden_drop("library", r$trait)
           ev("ogw_dl", ok = TRUE, rec = r, reused = isTRUE(r$reused), items = library_list(), templates = template_list(), catalogue = catalogue_all())
@@ -448,6 +452,8 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
 }
 
 mr_server <- function(engine_dir) {
+  # Round 123 (I-482): before the first web request of any kind, not only OpenGWAS; the bundled libcurl remembers the build machine's certificate path
+  try(ogw_ca_setup(), silent = TRUE)
   function(input, output, session) {
     output$hello <- renderText("connected")
     rv <- reactiveValues(h = NULL, imp = NULL)
@@ -569,7 +575,7 @@ mr_server <- function(engine_dir) {
       for (o in orph) bg_watch(o$job, name, quiet = TRUE, on_done = function(r) ev("bg_finished", study = name))
       intr <- tryCatch(bg_interrupted_runs(h$dir), error = function(e) list())   # Round 119 (I-345): after bg_orphan_runs, which marks the dead ones
       orph <- lapply(orph, function(o) o[c("started", "pair")])
-      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, check = check_opts_get(h), notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
+      ev(t, name = name, dir = h$dir, root = root, plan = plan, orphan = orph, interrupted = intr, pairs = pairs, check = check_opts_get(h), notes = tryCatch(annot_screen(h), error = function(e) NULL), pop_closest = tryCatch(ui_state_get(h$con, "pop_closest"), error = function(e) NULL), genes = tryCatch(genes_cached(h$dir), error = function(e) list()), screen = tryCatch(ui_state_screen_light(h$con), error = function(e) list()), design = ui_state_get(h$con, "design") %||% list(), rev_p = tryCatch(bidir_rev_p(if (length(pairs)) pairs else ui_state_get(h$con, "design") %||% list()), error = function(e) ""), det_off = ui_state_get(h$con, "det_off"), sens = sens, mvcov = ui_state_get(h$con, "mv_cov") %||% list(), outliers = ui_state_get(h$con, "outliers") %||% list(), payloads = payloads, overlap = overlap_get(h), to = to, jobs = length(bg_running(h$dir)), queue = !is.null(rq$pairs) && identical(rq$dir, h$dir), studies = studies_overview(root))
     }
 
     # Round 55: individual-level file for the MVMR covariances. Only its header is read here; the covariances are computed on request.
