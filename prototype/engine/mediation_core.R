@@ -165,7 +165,7 @@ mediation_results_text <- function(res, spec) {
   if (is.null(res) || !nrow(res)) return(character())
   log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %s (%s CI %s to %s)", .fnum(exp(r$estimate), 2), "95%", .fnum(exp(r$ci_lower), 2), .fnum(exp(r$ci_upper), 2)) else sprintf("%s (%s CI %s to %s)", .fnum(r$estimate), "95%", .fnum(r$ci_lower), .fnum(r$ci_upper))   # Round 117 (I-62)
   tt0 <- res[res$quantity == "total", ][1, ]; weak <- isTRUE(tt0$ci_lower <= 0 && tt0$ci_upper >= 0)   # Round 116 (I-29)
-  pc <- function(r) if (weak) "not estimable" else sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper)
+  pc <- function(r) if (weak) "not estimable" else gsub("-0%", "0%", sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper), fixed = TRUE)
   g <- function(m, me, q) res[res$mediator == m & res$method == me & res$quantity == q, , drop = FALSE]
   out <- sprintf("Mediation of the effect of %s on %s. Total effect: %s.", spec$x_label, spec$y_label, f(res[res$quantity == "total", ][1, ]))
   for (m in setdiff(unique(res$mediator), c("(none)", "(all together)"))) {

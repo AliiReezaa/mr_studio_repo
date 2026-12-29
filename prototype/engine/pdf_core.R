@@ -18,7 +18,12 @@ pdf_write <- function(path, blocks) {
   wrap <- function(txt, st, width) {
     words <- strsplit(gsub("\\s+", " ", trimws(txt)), " ", fixed = TRUE)[[1]]; if (!length(words)) return(character())
     grid::pushViewport(grid::viewport(gp = gp(st))); on.exit(grid::popViewport())
-    ww <- grid::convertWidth(grid::stringWidth(words), "inches", valueOnly = TRUE); sp <- grid::convertWidth(grid::stringWidth(" "), "inches", valueOnly = TRUE)
+    sw <- function(v) grid::convertWidth(grid::stringWidth(v), "inches", valueOnly = TRUE); ww <- sw(words)
+    if (any(ww > width)) {   # Round 122 (I-474): a word wider than its cell is split, so it never runs over the next column
+      words <- unlist(lapply(seq_along(words), function(i) { x <- words[i]; if (ww[i] <= width) return(x); o <- character()
+        while (nchar(x) > 1L && sw(x) > width) { n <- max(1L, sum(sw(vapply(seq_len(nchar(x)), function(j) substr(x, 1L, j), "")) <= width)); o <- c(o, substr(x, 1L, n)); x <- substr(x, n + 1L, nchar(x)) }
+        c(o, x) })); words <- words[nzchar(words)]; ww <- sw(words) }
+    sp <- grid::convertWidth(grid::stringWidth(" "), "inches", valueOnly = TRUE)
     lines <- character(); cur <- character(); cw <- 0
     for (i in seq_along(words)) { add <- if (length(cur)) sp + ww[i] else ww[i]
       if (length(cur) && cw + add > width) { lines <- c(lines, paste(cur, collapse = " ")); cur <- words[i]; cw <- ww[i] } else { cur <- c(cur, words[i]); cw <- cw + add } }
@@ -33,26 +38,40 @@ pdf_write <- function(path, blocks) {
   }
   table_block <- function(d) {
     st <- list(fs = 7.5, face = 1); sh <- list(fs = 7.5, face = 2); d <- as.data.frame(lapply(d, as.character), stringsAsFactors = FALSE, check.names = FALSE)
-    wts <- vapply(names(d), function(n) max(nchar(n) + 2, min(22, max(nchar(d[[n]]), na.rm = TRUE))), 1); cw <- W * wts / sum(wts); pad <- 0.04
+    # Round 122 (I-474): the column widths come from the measured text: every column fits its longest word (long codes are split), and the
+    # rest of the page goes to the columns whose cells would wrap; a wide table gets a smaller type before any word is split
+    pad <- 0.04; meas <- function(v, s) { grid::pushViewport(grid::viewport(gp = gp(s))); on.exit(grid::popViewport()); grid::convertWidth(grid::stringWidth(v), "inches", valueOnly = TRUE) }
+    dims <- function() { r <- lapply(seq_along(d), function(j) { v <- d[[j]]; v <- unique(v[!is.na(v) & nzchar(v)]); hw <- strsplit(names(d)[j], " ", fixed = TRUE)[[1]]; w <- unique(unlist(strsplit(v, "\\s+")))
+        mn <- max(c(0.2, meas(hw[nzchar(hw)], sh), if (length(w)) pmin(meas(w, st), 1.15))); c(min = mn + 2.5 * pad, nat = max(mn, if (length(v)) max(meas(v, st)) else 0) + 2.5 * pad) }); do.call(rbind, r) }
+    z <- dims(); while (sum(z[, "min"]) > W && st$fs > 5.6) { st$fs <- st$fs - 0.5; sh$fs <- st$fs; z <- dims() }
+    cw <- if (sum(z[, "min"]) >= W) W * z[, "min"] / sum(z[, "min"]) else { more <- pmax(0, z[, "nat"] - z[, "min"]); free <- W - sum(z[, "min"]); if (sum(more) <= free) z[, "nat"] * W / sum(z[, "nat"]) else { sq <- sqrt(more); z[, "min"] + pmin(more, free * sq / sum(sq)) } }
+    if (any(cw < z[, "min"] - 1e-6) && sum(z[, "min"]) < W) cw <- z[, "min"] + (W - sum(z[, "min"])) / length(cw)
     row <- function(vals, s, line_above) {
       cells <- lapply(seq_along(vals), function(j) wrap(ifelse(is.na(vals[j]), "", vals[j]), s, cw[j] - 2 * pad)); h <- max(lengths(cells), 1) * lh(s) + 2 * pad
-      room(h); top <- y; x0 <- P$ml
+      pg <- page; room(h); if (body && page != pg) { body <<- FALSE; row(names(d), sh, TRUE); body <<- TRUE }   # Round 122 (I-474): the header row again on a new page
+      top <- y; x0 <- P$ml
       if (line_above) grid::grid.lines(grid::unit(c(P$ml, P$ml + W), "inches"), grid::unit(P$h - c(top, top), "inches"), gp = grid::gpar(col = "grey60", lwd = 0.5))
       for (j in seq_along(cells)) { for (k in seq_along(cells[[j]])) grid::grid.text(cells[[j]][k], x = grid::unit(x0 + pad, "inches"), y = grid::unit(P$h - top - pad - k * lh(s) + lh(s) * 0.28, "inches"), just = c("left", "bottom"), gp = gp(s)); x0 <- x0 + cw[j] }
       y <<- top + h }
-    row(names(d), sh, TRUE); for (i in seq_len(nrow(d))) row(unlist(d[i, ]), st, TRUE)
+    body <- FALSE; row(names(d), sh, TRUE); body <- TRUE; for (i in seq_len(nrow(d))) row(unlist(d[i, ]), st, TRUE)
     grid::grid.lines(grid::unit(c(P$ml, P$ml + W), "inches"), grid::unit(P$h - c(y, y), "inches"), gp = grid::gpar(col = "grey60", lwd = 0.5)); y <<- y + 8 / 72
   }
-  image_block <- function(b) {   # Phase C speed: a native raster draws the same pixels about 10 times faster
+  img_h <- function(b) { if (!file.exists(b$file) || !requireNamespace("png", quietly = TRUE)) return(0.3); z <- dim(png::readPNG(b$file, native = TRUE)); min(P$h - P$mt - P$mb, min(W, (b$width_mm %||% 160) / 25.4) * z[1] / z[2]) }
+  image_block <- function(b, cap = 0) {   # Phase C speed: a native raster draws the same pixels about 10 times faster
     if (!file.exists(b$file) || !requireNamespace("png", quietly = TRUE)) { text_block("[Figure not available in this PDF; see the figures folder.]", .pdf_style$note); return(invisible()) }
     img <- png::readPNG(b$file, native = TRUE); wi <- min(W, (b$width_mm %||% 160) / 25.4); hi <- wi * dim(img)[1] / dim(img)[2]
     if (hi > P$h - P$mt - P$mb) { hi <- P$h - P$mt - P$mb; wi <- hi * dim(img)[2] / dim(img)[1] }
-    room(hi + 0.05); grid::grid.raster(img, x = grid::unit(P$ml + (W - wi) / 2, "inches"), y = grid::unit(P$h - y, "inches"), width = grid::unit(wi, "inches"), height = grid::unit(hi, "inches"), just = c("left", "top"))
+    room(if (hi + 0.1 + cap <= P$h - P$mt - P$mb) hi + 0.1 + cap else hi + 0.05); grid::grid.raster(img, x = grid::unit(P$ml + (W - wi) / 2, "inches"), y = grid::unit(P$h - y, "inches"), width = grid::unit(wi, "inches"), height = grid::unit(hi, "inches"), just = c("left", "top"))
     y <<- y + hi + 6 / 72
   }
   newpage()   # start the first page before any text is measured, so no blank page comes first
-  for (b in blocks) switch(b$type,
-    title = text_block(b$text, .pdf_style$title), h1 = text_block(b$text, .pdf_style$h1), h2 = text_block(b$text, .pdf_style$h2),
-    p = text_block(b$text, .pdf_style$p), note = text_block(b$text, .pdf_style$note), table = table_block(b$data), image = image_block(b), NULL)
+  # Round 122 (I-475): a heading stays with what follows it, and a figure with its caption when both fit on one page
+  need <- function(b) if (is.null(b)) 0 else switch(b$type, image = img_h(b) + 0.1, table = 0.8, h2 = 0.7, 2 * lh(.pdf_style$p))
+  txt_h <- function(b) length(wrap(b$text, .pdf_style[[b$type]], W)) * lh(.pdf_style[[b$type]])
+  for (i in seq_along(blocks)) { b <- blocks[[i]]; nx <- if (i < length(blocks)) blocks[[i + 1L]] else NULL
+    if (b$type %in% c("h1", "h2")) { st <- .pdf_style[[b$type]]; hh <- (st$before + st$after) / 72 + lh(st); if (y > P$mt + 0.01 && y + hh + need(nx) > P$h - P$mb) newpage() }
+    switch(b$type,
+      title = text_block(b$text, .pdf_style$title), h1 = text_block(b$text, .pdf_style$h1), h2 = text_block(b$text, .pdf_style$h2),
+      p = text_block(b$text, .pdf_style$p), note = text_block(b$text, .pdf_style$note), table = table_block(b$data), image = image_block(b, if (!is.null(nx) && isTRUE(nx$type %in% c("p", "note"))) txt_h(nx) else 0), NULL) }
   invisible(page)   # number of pages written
 }

@@ -262,7 +262,9 @@ draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (r
   ch <- if (is.null(ol)) list() else Filter(function(x) identical(x$set, ol$chosen), ol$scenarios); rm <- if (length(ch)) unlist(ch[[1]]$ids) else character()
   iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), pay$estimates); b <- if (length(iv)) .outl_num(iv[[1]]$estimate) else sum(bx * by / sy^2) / sum(bx^2 / sy^2)
   op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
-  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), xlab = "Square root of weight (absolute exposure effect / SE of the outcome effect)", ylab = "", bty = "l"); graphics::title(ylab = "Ratio estimate x square root of weight", line = 3.6)
+  # Round 122 (I-455): room below the points for the legend, so it covers none of them
+  nl <- if (is.null(ol)) 1L + (!is.null(rk$egger)) + any(id %in% fl) else 3L; yr0 <- range(c(yr, 0, b * max(xr)), na.rm = TRUE); hl <- min(0.45, nl * graphics::par("cin")[2] * 0.78 * 0.85 * 1.15 / graphics::par("pin")[2] + 0.03)
+  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), ylim = c(yr0[1] - diff(yr0) * hl / (1 - hl), yr0[2]), xlab = "Square root of weight (absolute exposure effect / SE of the outcome effect)", ylab = "", bty = "l"); graphics::title(ylab = "Ratio estimate x square root of weight", line = 3.6)
   graphics::abline(h = 0, col = "grey75"); graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2)
   eg <- is.null(ol) && !is.null(rk$egger); if (eg) graphics::abline(a = rk$egger[["a"]], b = rk$egger[["b"]], col = "#c2703a", lwd = 2, lty = 2)
   f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1, col = "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = 1.3, col = "#d4874f")   # Round 113: larger points

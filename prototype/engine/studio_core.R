@@ -343,7 +343,7 @@ ds_identity_recipe <- function(r, nm = "") {
   if (!is.finite(n) && is.finite(nc) && is.finite(nn)) n <- nc + nn
   kind <- .ds_na(f[["kind"]]); if (!nzchar(kind) && is.finite(nc) && nc > 0) kind <- "binary"
   list(lib = .ds_na(r$trait %||% nm), type = type, id = sid, run_id = run_id, trait = trait, source = src, label = sprintf("%s (%s)", trait, src),
-       consortium = pick("consortium"), author = pick("author"), year = pick("year"), pmid = .ds_na(s$pmid %||% f[["pmid"]] %||% crow$pmid), sex = pick("sex"),
+       consortium = sub("[ ,;]+$", "", pick("consortium")), author = pick("author"), year = pick("year"), pmid = .ds_na(s$pmid %||% f[["pmid"]] %||% crow$pmid), sex = pick("sex"),
        population = pick("population"), ancestry = .ds_na(f[["ancestry"]]), n = n, ncase = nc, ncontrol = nn, unit = if (nzchar(pick("unit"))) pick("unit") else .ds_na(f[["unit"]]), kind = kind,
        category = pick("category"), subcategory = pick("subcategory"), nsnp = .ds_num(pick("nsnp")), build = ds_build_text(if (nzchar(pick("build"))) pick("build") else f[["build"]]),
        note = pick("gwas_note", "note"), file = file, downloaded = .ds_na(s$downloaded_at %||% s$downloaded %||% r$saved_at))
@@ -380,17 +380,19 @@ ds_check_name <- function(ids, label) {
   ids <- strsplit(.ds_na(ids), "|", fixed = TRUE)[[1]]; labs <- strsplit(as.character(label %||% ""), " + ", fixed = TRUE)[[1]]
   if (!length(ids) || !all(startsWith(ids, "lib:"))) return(label)
   one <- function(i) { d <- tryCatch(ds_identity(i), error = function(e) NULL); if (is.null(d)) return(sub("^lib:", "", i)); src <- if (nzchar(d$id %||% "")) d$id else d$file %||% ""
-    inner <- paste(c(if (!identical(d$trait, d$lib)) d$trait, if (nzchar(src)) src), collapse = ", "); if (nzchar(inner)) sprintf("%s (%s)", d$lib, inner) else d$lib }
+    inner <- paste(c(if (!startsWith(d$lib, d$trait)) gsub(")", "]", gsub("(", "[", d$trait, fixed = TRUE), fixed = TRUE), if (nzchar(src) && !grepl(src, d$lib, fixed = TRUE)) src), collapse = ", "); if (nzchar(inner)) sprintf("%s (%s)", d$lib, inner) else d$lib }
   paste(vapply(ids, one, ""), collapse = " + ")
 }
 dataset_trait <- function(r) { u <- as.character(r$source$trait %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 dataset_unit <- function(r) { u <- as.character(r$source[["unit"]] %||% r$facts[["unit"]] %||% ""); if (length(u) != 1L || is.na(u) || u %in% c("NA", "NULL")) "" else trimws(u) }
 #' "per year", "per SD", or "per unit" when the unit is not known.
 unit_phrase <- function(u) { u <- trimws(as.character(u %||% "")); if (!nzchar(u)) return("per unit"); if (grepl("^SD\\b|standard deviation", u, ignore.case = TRUE)) return("per SD")
-  if (grepl("log ?odds", u, ignore.case = TRUE)) return("per unit of log odds"); paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
+  if (grepl("log ?odds|^log ?OR$", u, ignore.case = TRUE)) return("per unit of log odds")
+  if (grepl("^(ln|log|log10|log2|loge)\\b", u, ignore.case = TRUE)) return(paste("per unit of", u))   # Round 122 (I-458): "per unit of ln(mg/dL)", never "per ln"
+  paste("per", sub("s$", "", sub("\\s*\\(.*$", "", u))) }
 library_catalogue <- function(root = studies_root()) {
   recs <- tryCatch(library_list(root), error = function(e) list())
-  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, conv = r$scale_conversion$date %||% "", gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = { nt <- dataset_n_text(r, root); if (nzchar(nt)) nt else "unknown" }, anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = dataset_unit(r), trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
+  mk <- function(r, role) list(id = paste0("lib:", r$trait), name = r$trait, conv = r$scale_conversion$date %||% "", gwas = r$source$id %||% "", src = if (identical(r$source$type, "opengwas")) "OpenGWAS" else if (identical(r$source$type, "opengwas_vcf")) "OpenGWAS, complete GWAS" else "Imported", n = { nt <- dataset_n_text(r, root); if (nzchar(nt)) nt else "unknown" }, anc = .gwas_pop(r) %||% r$facts$ancestry %||% "?", ready = .lib_ready(r, role)$txt, ready_lvl = .lib_ready(r, role)$lvl, pub = sub("^\\((.*)\\)$", "\\1", gwas_cite_rec(r)), unit = { u <- dataset_unit(r); if (!nzchar(u) && role == "exposure" && identical(r$facts$kind, "binary")) "log odds" else u }, trait = dataset_trait(r), saved = as.character(r$saved_at %||% r$source$downloaded_at %||% ""))   # Round 89: what the dataset is ready for; Round 116: its unit (I-28) and when it was saved (I-25)
   list(exposures = lapply(Filter(function(r) isTRUE(r$usable_as_exposure), recs), mk, role = "exposure"),
        outcomes = lapply(Filter(function(r) isTRUE(r$usable_as_outcome), recs), mk, role = "outcome"))
 }
@@ -589,7 +591,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   else { led$pal_no_eaf_x <- 0L; led$pal_no_eaf_y <- 0L; led$pal_maf <- 0L }
   # Round 119 (I-158): every palindromic variant without a frequency in either dataset, dropped or kept as forward strand (for the Methods note on reference panels)
   pk_ <- d$variant_id[pal_v]; led$pal_nofreq_all <- if (length(pk_)) sum(!is.finite(if ("eaf" %in% names(X)) X$eaf[match(pk_, X$key)] else rep(NA_real_, length(pk_))) | !is.finite(if ("eaf" %in% names(Y)) Y$eaf[match(pk_, Y$key)] else rep(NA_real_, length(pk_)))) else 0L
-  led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel"))
+  led$eaf_x_missing <- !("eaf" %in% names(X)) || !any(is.finite(X$eaf)); led$eaf_x_panel <- isTRUE(identical(ex$recipe$facts$eaf_fill, "panel")); led$eaf_y_missing <- !("eaf" %in% names(Y)) || !any(is.finite(Y$eaf)); led$eaf_y_panel <- isTRUE(identical(ou$recipe$facts$eaf_fill, "panel"))
   # Round 109: minimum minor allele frequency (MAF = min(EAF, 1 - EAF)), from the exposure EAF, else the outcome EAF; a variant with neither is kept
   # and counted as not checked. Rare variants give unstable associations and are poorly tagged by the reference panel.
   mf <- maf_filter(d, maf_min); d <- mf$d; led$maf <- mf$led; led$kept <- sum(d$mr_keep)
@@ -688,6 +690,16 @@ library_fill_eaf_panel <- function(trait, root = studies_root()) {
   atomic_write_text(file.path(ds$dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
   list(trait = trait, filled = sum(!is.na(f)), rows = nrow(d), pop = pop, note = note)
 }
+#' Round 122 (I-436): an OpenGWAS outcome is kept once per exposure it was looked up for, so the choice covers every copy of that GWAS
+#' without frequencies. TRUE for an outcome GWAS whose frequencies the user chose to take from the panel.
+.eaf_blank <- function(r) identical(r$source$type, "opengwas") && identical(r$source$role, "outcome") && !identical(r$facts$eaf_fill, "panel")
+eaf_from_panel <- function(id, root = studies_root()) any(vapply(.lib_recipes(root), function(r) identical(r$source$type, "opengwas") && identical(r$source$role, "outcome") && identical(r$source$id, id) && identical(r$facts$eaf_fill, "panel"), TRUE))
+library_fill_eaf_all <- function(trait, root = studies_root()) {
+  out <- library_fill_eaf_panel(trait, root); r0 <- library_recipe(trait, root)
+  if (identical(r0$source$role, "outcome") && !is.null(r0$source$id)) for (nm in names(Filter(function(r) .eaf_blank(r) && identical(r$source$id, r0$source$id), .lib_recipes(root))))
+    tryCatch(library_fill_eaf_panel(nm, root), error = function(e) NULL)
+  out
+}
 
 #' One pair as the methods need it, from the simulated catalogue or from imported datasets (never a mixture).
 pair_input <- function(exp_id, out_id, pthr = 5e-8, ties = "server", action = NULL, pal = NULL, clump = NULL) {   # Round 119 (I-147): clump holds r2 and kb for the robustness grid
@@ -711,12 +723,14 @@ proxy_effect <- function(kept, proxies) {
   list(n = length(px), list = lapply(px, function(z) list(id = z$id, proxy = z$proxy)), all = a, without = w,
        change_pct = if (!is.null(a) && !is.null(w) && a$b != 0) 100 * (w$b - a$b) / abs(a$b) else NULL)
 }
+#' Round 122 (I-446): the download settings of an OpenGWAS exposure (P, r2, window), or NULL.
+.og_dl <- function(id) tryCatch({ i <- as.character(unlist(id))[1]; if (!startsWith(i, "lib:")) NULL else { r <- library_recipe(sub("^lib:", "", i)); if (identical(r$source$type, "opengwas")) r$source$params else NULL } }, error = function(e) NULL)
 pair_facts <- function(exp_id, out_id, pthr = 5e-8, p = NULL, genes = list()) {   # Round 119 (I-318): genes = the study's nearest genes, for the Manhattan labels   # p: an input already built (Round 57, mediation steps)
   if (is.null(p)) p <- pair_input(exp_id, out_id, pthr); d <- p$input$data; kept <- d[d$mr_keep, ]
   Fs <- (kept$beta_x / kept$se_x)^2
   pal <- sum((kept$ea == "A" & kept$oa == "T") | (kept$ea == "T" & kept$oa == "A") | (kept$ea == "C" & kept$oa == "G") | (kept$ea == "G" & kept$oa == "C"))
   list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, exposure_ds = ds_check_name(exp_id, p$exposure_label), outcome_ds = ds_check_name(out_id, p$outcome_label), instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1),
-       n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), variant_pos = .facts_pos(p, kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr, genes), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
+       n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), variant_pos = .facts_pos(p, kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept), og = .og_dl(exp_id)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept), og = .og_dl(exp_id)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr, genes), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
        has_n = nrow(kept) > 0 && all(c("n_x", "n_y") %in% names(kept)) && all(is.finite(kept$n_x) & is.finite(kept$n_y) & kept$n_x > 2 & kept$n_y > 2),
        simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger, ukb_both = isTRUE(p$ukb_both), og_x = !is.null(p$source_x), og_y = !is.null(p$source_y),
        scale_x = p$input$exposure_scale %||% "beta", steiger = steiger_readiness(p),
@@ -1836,10 +1850,12 @@ MAF_MIN <- 0.01   # instruments with MAF below 1% are removed at Check
 # Round 121 (I-428, I-430): instrument settings of a study, chosen at Check: the MAF cut-off (0 = no filter) and the joint clumping of the
 # instruments of a multivariable model. They are kept in the study and used by every reading of its data through check_opt(); the defaults
 # are the values that were fixed before. A saved pair is always rebuilt with the settings it was run with (check_opts_for).
-CHECK_OPTS <- list(maf_min = MAF_MIN, mv_r2 = 0.001, mv_kb = 10000)
+# Round 122 (I-439): mv_inst "all" pools the instruments of every exposure; the id of one exposure ("lib:name") uses its instruments only.
+CHECK_OPTS <- list(maf_min = MAF_MIN, mv_r2 = 0.001, mv_kb = 10000, mv_inst = "all")
 check_opts_clean <- function(x) {
   x <- as.list(x); num <- function(k) { v <- suppressWarnings(as.numeric(unlist(x[[k]] %||% CHECK_OPTS[[k]]))); if (length(v) == 1L) v else NA_real_ }
-  o <- list(maf_min = num("maf_min"), mv_r2 = num("mv_r2"), mv_kb = num("mv_kb"))
+  o <- list(maf_min = num("maf_min"), mv_r2 = num("mv_r2"), mv_kb = num("mv_kb"), mv_inst = as.character(unlist(x$mv_inst %||% CHECK_OPTS$mv_inst))[1])
+  if (is.na(o$mv_inst) || !(identical(o$mv_inst, "all") || grepl("^lib:.", o$mv_inst))) stop("The instruments of a multivariable model are those of all exposures or of one of its exposures.", call. = FALSE)
   if (!is.finite(o$maf_min) || o$maf_min < 0 || o$maf_min >= 0.5) stop("The MAF cut-off must be 0 (no filter) or a number below 0.5, for example 0.01.", call. = FALSE)
   if (!is.finite(o$mv_r2) || o$mv_r2 <= 0 || o$mv_r2 > 0.5) stop("The joint clumping r\u00b2 must be above 0 and at most 0.5.", call. = FALSE)
   if (!is.finite(o$mv_kb) || o$mv_kb < 10 || o$mv_kb > 100000) stop("The joint clumping window must be between 10 and 100,000 kb.", call. = FALSE)
@@ -1852,7 +1868,7 @@ check_opts_get <- function(h) { x <- if (is.null(h)) NULL else tryCatch(ui_state
 check_opts_set <- function(h, x) { o <- check_opts_clean(x); ui_state_set(h$con, "check_opts", o); o }
 #' The settings a saved pair was run with, from its own ledger. Pairs saved before the settings existed had the fixed values.
 check_opts_pair <- function(led) { m <- led$mv
-  list(maf_min = as.numeric((if (is.null(m)) led$maf$min else m$maf_min) %||% CHECK_OPTS$maf_min), mv_r2 = as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), mv_kb = as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb)) }
+  list(maf_min = as.numeric((if (is.null(m)) led$maf$min else m$maf_min) %||% CHECK_OPTS$maf_min), mv_r2 = as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), mv_kb = as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb), mv_inst = m$main_id %||% CHECK_OPTS$mv_inst) }
 #' The settings for one action: the ones sent with it (a queued run keeps those it was started with), those of the saved pair it names, or the study's.
 check_opts_for <- function(h, a = list()) {
   if (!is.null(a$check)) return(check_opts_clean(a$check))
@@ -1861,6 +1877,13 @@ check_opts_for <- function(h, a = list()) {
     if (!is.null(p)) return(check_opts_clean(check_opts_pair(p$ledger))) }
   check_opts_get(h)
 }
+#' Which exposure's instruments a multivariable model uses alone: its position, or 0 when the instruments of all exposures are pooled
+#' (also when the chosen exposure is not in this model). Round 122 (I-439).
+mv_main_k <- function(exp_ids, opt = check_opt("mv_inst")) {
+  if (is.null(opt) || identical(opt, "all")) return(0L)
+  k <- match(sub("^lib:", "", opt), sub("^lib:", "", as.character(unlist(exp_ids)))); if (is.na(k)) 0L else as.integer(k)
+}
+MV_MAIN_LIMIT <- "The multivariable model used the instruments of %s only. They were not chosen for the other exposures, so the direct effects of the other exposures can be weakly identified and should not be read as their main estimates; the conditional F statistics show how strongly each exposure is predicted."
 #' "r2 < 0.001 within 10,000 kb", from the ledger of a multivariable pair.
 mv_clump_words <- function(m) sprintf("r2 < %s within %s kb", format(as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), scientific = FALSE), format(as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb), big.mark = ",", scientific = FALSE))
 mv_clump_note <- function(m, f = " (%s)") if (is.null(m$clump_r2)) "" else sprintf(f, mv_clump_words(m))   # nothing for simulated traits, which are not clumped, and for sets saved before
@@ -2286,7 +2309,7 @@ fst_hudson <- function(p1, p2, n1 = Inf, n2 = Inf) { ok <- is.finite(p1) & is.fi
 #' Round 119 (I-238): placeholder text for a missing value ("NA", "Not reported", "unknown", "-", "?"), never a real value to compare or show.
 .is_placeholder <- function(v) { v <- tolower(trimws(as.character(unlist(v))[1])); !length(v) || is.na(v) || v %in% c("", "na", "n/a", "nan", "null", "none", "not stated", "not reported", "unknown", "-", "?") }
 .cohort_of <- function(d) { id <- d$id %||% ""; c <- tolower(paste(d$consortium %||% "", d$author %||% ""))
-  if (grepl("^ukb-|^ubm-", id) || grepl("uk biobank", c)) "UK Biobank" else if (grepl("^finn-", id) || grepl("finngen", c)) "FinnGen" else if (grepl("^bbj-", id) || grepl("biobank japan", c)) "BioBank Japan" else if (!.is_placeholder(d$consortium %||% "")) trimws(d$consortium) else NA_character_ }
+  if (grepl("^ukb-|^ubm-", id) || grepl("uk biobank", c)) "UK Biobank" else if (grepl("^finn-", id) || grepl("finngen", c)) "FinnGen" else if (grepl("^bbj-", id) || grepl("biobank japan", c)) "BioBank Japan" else if (!.is_placeholder(d$consortium %||% "")) (if (exists(".cons_txt")) .cons_txt(trimws(d$consortium)) else trimws(d$consortium)) else NA_character_ }
 .anc_of <- function(d) { a <- toupper(paste(d$ancestry %||% "", d$population %||% ""))
   # Round 119 (I-238): whole words, so "Middle Eastern" is not read as EAS
   pats <- c(EUR = "EUROPEAN|\\bEUR\\b", EAS = "EAST ASIAN|\\bEAS\\b|JAPAN|CHINESE", AFR = "AFRICAN|\\bAFR\\b", SAS = "SOUTH ASIAN|\\bSAS\\b", AMR = "HISPANIC|LATIN|\\bAMR\\b")
@@ -2316,8 +2339,8 @@ pop_closest <- function(study_dir, kept, fetch = NULL, offline = FALSE) {
 }
 pop_match_text <- function(pm, ex = "the exposure", out = "the outcome") {
   if (is.null(pm) || identical(pm$grade, "same")) return("")
-  sprintf("The exposure and outcome samples differ in population (%s%s). Population mismatch between the two samples of a two-sample MR biases the estimate, on average toward the null, and the bias grows with genetic distance even within one continental ancestry [Li 2026]; a null result may therefore be attenuated.",
-    sub("\\.$", "", pm$text), if (is.finite(pm$fst %||% NA)) sprintf("; Fst between the instrument allele frequencies of %s and %s %s over %d variants", ex, out, formatC(pm$fst, format = "f", digits = 4), pm$n_snps) else "")
+  sprintf("The exposure and outcome samples %s (%s%s). Population mismatch between the two samples of a two-sample MR biases the estimate, on average toward the null, and the bias grows with genetic distance even within one continental ancestry [Li 2026]; a null result may therefore be attenuated.",
+    if (identical(pm$grade, "continent")) "differ in population" else "may differ in population", sub("\\.$", "", pm$text), if (is.finite(pm$fst %||% NA)) sprintf("; Fst between the instrument allele frequencies of %s and %s %s over %d variants", ex, out, formatC(pm$fst, format = "f", digits = 4), pm$n_snps) else "")
 }
 
 # Round 119 (I-134): instrument Manhattan plot for the Check screen (instruments present in the outcome; removed ones in grey)
@@ -2347,7 +2370,10 @@ prior_backend <- function() getOption("mrgui.prior_backend", list(
     if (httr::status_code(r) != 200L) stop("PubMed answered HTTP ", httr::status_code(r), call. = FALSE); x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
     if (!is.list(x) || !is.list(x$result)) stop("PubMed gave no summaries (an error page or a changed format).", call. = FALSE); out <- c(out, x$result[setdiff(names(x$result), "uids")]) }; out }))
 #' The PubMed query for a pair of traits: both trait names in the title or abstract, and Mendelian randomization (either spelling).
-prior_pubmed_term <- function(ex, out) { q <- function(x) paste0("\"", gsub("\"", "", trimws(x)), "\"[tiab]")
+#' Round 122 (I-472): the words of a trait to search for: no bracketed definition, release tag or imaging prefix, underscores as spaces.
+#' "COVID-19 (very severe ... vs population) RELEASE 5" as an exact phrase found nothing in PubMed.
+prior_words <- function(x) { x <- trimws(as.character(x)); y <- sub("^IDP_[A-Za-z0-9]+_[A-Z]+_", "", x); y <- gsub("_", " ", y, fixed = TRUE); y <- gsub("\\s*\\([^()]*\\)|\\s*\\[[^][]*\\]", "", y); y <- gsub("\\bRELEASE\\s+[0-9]+\\b", "", y, ignore.case = TRUE); y <- trimws(gsub("\\s+", " ", y)); if (nzchar(y)) y else x }
+prior_pubmed_term <- function(ex, out) { q <- function(x) paste0("\"", gsub("\"", "", prior_words(x)), "\"[tiab]")
   paste(q(ex), "AND", q(out), "AND (\"mendelian randomization\"[tiab] OR \"mendelian randomisation\"[tiab])") }
 .prior_key <- function(ex, out) paste(trimws(ex), "->", trimws(out))
 #' The traits to look up for a library dataset: the trait as the GWAS names it, and its OpenGWAS ID; NULL for simulated data.
@@ -2367,11 +2393,12 @@ prior_evidence <- function(study_dir, ex, out, ex_id = "", out_id = "", offline 
     rows <- lapply(res, function(x) list(exposure_id = x$exposure$id %||% "", exposure_trait = x$exposure$trait %||% "", outcome_id = x$outcome$id %||% "", outcome_trait = x$outcome$trait %||% "",
       b = as.numeric(x$mr$b %||% NA), se = as.numeric(x$mr$se %||% NA), pval = as.numeric(x$mr$pval %||% NA), method = x$mr$method %||% "", selection = x$mr$selection %||% "", moescore = as.numeric(x$mr$moescore %||% NA)))
     stats::setNames(list(list(found = length(rows) > 0, rows = rows)), k) }, version = "EpiGraphDB MR-EvE (api.epigraphdb.org/mr)", offline = offline, refresh = refresh)
-  p <- lookup_map(study_dir, PRIOR_SRC$pubmed, key, function(k) { term <- prior_pubmed_term(ex, out); s <- .net_retry(function() backend$esearch(term), pause); sm <- .net_retry(function() backend$esummary(s$ids), pause)
+  keyp <- .prior_key(prior_words(ex), prior_words(out))   # Round 122 (I-472): an answer saved for the old search phrase is not reused for a changed one
+  p <- lookup_map(study_dir, PRIOR_SRC$pubmed, keyp, function(k) { term <- prior_pubmed_term(ex, out); s <- .net_retry(function() backend$esearch(term), pause); sm <- .net_retry(function() backend$esummary(s$ids), pause)
     rows <- lapply(s$ids, function(id) { x <- sm[[id]] %||% list(); au <- vapply(x$authors %||% list(), function(a) as.character(a$name %||% ""), "")
       list(pmid = id, year = substr(as.character(x$pubdate %||% ""), 1, 4), journal = as.character(x$source %||% ""), first_author = if (length(au)) au[1] else "", n_authors = length(au), title = sub("\\.\\s*$", "", as.character(x$title %||% ""))) })
     stats::setNames(list(list(found = length(rows) > 0, term = term, count = s$count, rows = rows)), k) }, version = "PubMed E-utilities esearch and esummary", offline = offline, refresh = refresh)
-  me <- m$items[[key]]; pm <- p$items[[key]]
+  me <- m$items[[key]]; pm <- p$items[[keyp]]
   mrows <- lapply(me$rows %||% list(), function(r) c(r, list(same = (nzchar(ex_id) && identical(r$exposure_id, ex_id)) || (nzchar(out_id) && identical(r$outcome_id, out_id)),
                                                           direction = if (is.finite(r$b %||% NA)) (if (r$b > 0) "positive" else if (r$b < 0) "negative" else "none") else "not given")))
   if (length(mrows)) mrows <- mrows[order(!vapply(mrows, function(r) isTRUE(r$same), TRUE), vapply(mrows, function(r) r$pval %||% 1, 0))]
@@ -2401,7 +2428,8 @@ prior_study <- function(study_dir, ex, out, med = character(), offline = FALSE, 
   list(pairs = res, more = pp$more, skipped = as.list(skipped), offline = isTRUE(offline)) }
 # ---- Round 119 (I-146): the earlier studies found by I-138, listed in the package for the Discussion (a sheet and a report section).
 # Only the saved answers are used (no network while building); the text lists them as the sources give them and draws no conclusion.
-prior_fmt <- function(x) if (is.finite(x %||% NA)) formatC(x, digits = 3, format = "g") else "NA"
+prior_fmt <- function(x) if (is.finite(x %||% NA)) trimws(formatC(x, digits = 3, format = "g")) else "NA"
+prior_p <- function(x) if (is.finite(x %||% NA)) (if (x < 1e-300) "below 1e-300" else prior_fmt(x)) else "NA"   # Round 122 (I-469): never "P 0"
 prior_package <- function(study_dir, pairs, root = studies_root(), show = Inf) {   # Round 119 (I-336): every hit listed, none cut
   nm <- function(k) unique(sub("^lib:", "", as.character(unlist(lapply(pairs, function(p) p[[k]])))))   # library names as in the Data step (an MVMR pair's ex holds every exposure)
   ps <- tryCatch(prior_study(study_dir, nm("ex"), nm("out"), nm("med"), root = root, cache_only = TRUE), error = function(e) NULL)
@@ -2420,7 +2448,7 @@ prior_package <- function(study_dir, pairs, root = studies_root(), show = Inf) {
       lines <- c(lines, if (length(r$mreve)) sprintf("%s, EpiGraphDB MR-EvE (checked %s): %d dataset pair%s%s.", pr, r$mreve_checked, length(r$mreve), if (length(r$mreve) == 1) "" else "s", if (length(r$mreve) > show) sprintf("; %d listed here, all in the Earlier studies sheet", show) else "")
                         else sprintf("%s, EpiGraphDB MR-EvE (checked %s): no precomputed MR for these trait names.", pr, r$mreve_checked))
       for (i in seq_along(r$mreve)) { x <- r$mreve[[i]]
-        if (i <= show) lines <- c(lines, sprintf("%s (%s) on %s (%s): estimate %s (SE %s), P %s, %s%s; direction %s%s.", x$exposure_trait, x$exposure_id, x$outcome_trait, x$outcome_id, prior_fmt(x$b), prior_fmt(x$se), prior_fmt(x$pval), x$method,
+        if (i <= show) lines <- c(lines, sprintf("%s (%s) on %s (%s): estimate %s (SE %s), P %s, %s%s; direction %s%s.", x$exposure_trait, x$exposure_id, x$outcome_trait, x$outcome_id, prior_fmt(x$b), prior_fmt(x$se), prior_p(x$pval), x$method,
                                                  if (nzchar(x$selection)) paste0(", ", x$selection) else "", x$direction, if (isTRUE(x$same)) "; a dataset of this study" else ""))
         rows[[length(rows) + 1L]] <- data.frame(pair = pr, source = "EpiGraphDB MR-EvE", first_author = "", year = "", journal = "", title = "", pmid = "", link = "",
           exposure_dataset = paste0(x$exposure_trait, " (", x$exposure_id, ")"), outcome_dataset = paste0(x$outcome_trait, " (", x$outcome_id, ")"), direction = x$direction, estimate = x$b %||% NA_real_, se = x$se %||% NA_real_, p = x$pval %||% NA_real_,

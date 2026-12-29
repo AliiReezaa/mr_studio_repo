@@ -491,7 +491,10 @@ dataset_validate <- function(d, facts = list(), label = "") {
     if (!is.null(se) && !is.null(f) && !binary) { k <- is.finite(se) & se > 0 & is.finite(f) & f > 0.01 & f < 0.99 & is.finite(n) & n > 0
       if (sum(k) > 50) { sdy <- se[k] * sqrt(2 * f[k] * (1 - f[k]) * n[k]); md <- stats::median(sdy); spread <- stats::IQR(sdy) / md
         if (spread > 0.5) add("REVIEW", "C13", "One unit across variants", sprintf("The trait standard deviation implied by SE, frequency and N varies a lot between variants (median %.2f, interquartile range %.0f%% of it).", md, 100 * spread), "The effects may not all be on one scale; check the source.")
-        else if (grepl("sd|standard deviation", tolower(facts[["unit"]] %||% "")) && (md < 0.5 || md > 2)) add("REVIEW", "C13", "Per SD units", sprintf("The unit is per SD but the implied trait SD is %.2f, not near 1.", md), "Check the unit of the effects.") } } }
+        else if (grepl("sd|standard deviation", tolower(facts[["unit"]] %||% "")) && (md < 0.5 || md > 2)) add("REVIEW", "C13", "Per SD units", sprintf("The unit is per SD but the implied trait SD is %.2f, not near 1.", md), "Check the unit of the effects.")
+        # Round 122 (I-435): the other way round. ieu-a-1239 is recorded in "years", but its effects are per SD (implied SD 1.05; one SD is about 4.2 years)
+        else if (spread <= 0.2 && md > 0.9 && md < 1.1 && nzchar(facts[["unit"]] %||% "") && !grepl("sd|standard dev|std|z.?score|log|odds|inverse.normal|rank|^na$", tolower(facts[["unit"]])))
+          add("REVIEW", "C13", "Unit of the effects", sprintf("The recorded unit is %s, but SE, frequency and N imply a trait standard deviation of %.2f, so the effects may be per SD.", facts[["unit"]], md), "Check the unit in the source paper before you write that the estimate is per that unit. The numbers are not changed.") } } }
   if (!nzchar(facts[["unit"]] %||% "") && !binary) add("INFO", "C12", "Units", "The unit of the effects is not recorded.", "Estimates are reported per unit of the exposure as stored.")
   r <- do.call(rbind, out); if (is.null(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE)
   if (nzchar(label) && nrow(r)) r$dataset <- label; r

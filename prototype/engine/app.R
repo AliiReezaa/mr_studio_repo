@@ -336,26 +336,26 @@ BG_ACTIONS$facts <- function(h, a, ev) {   # Round 119 (I-388): the Check step's
 }
 BG_ACTIONS$med_prepare <- function(h, a, ev) {   # Round 72c: the mediators of a mediation study in both forms, and its multivariable sets, from OpenGWAS where needed; Round 119 (I-388): in the background
           r <- tryCatch(c(mediation_prepare(a$x, unlist(a$ms), a$y, ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)), error = function(e) list(ok = FALSE, msg = conditionMessage(e)))
-          ev("med_ready", sid = a$sid, r = r)
+          ev("med_ready", sid = a$sid, r = r, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$mv_prepare <- function(h, a, ev) {   # Round 72c: multivariable sets from OpenGWAS downloads (no-op for imported full summary statistics); Round 119 (I-388): in the background
           rows <- lapply(a$sets, function(q) tryCatch({ ex <- unlist(q[[1]]); out <- q[[2]]
               rs <- lapply(ex, function(e) tryCatch(library_recipe(sub("^lib:", "", e)), error = function(z) NULL))
               if (all(startsWith(ex, "lib:")) && all(vapply(rs, function(r) !is.null(r) && .is_ogw_instruments(r), TRUE))) {
-                r <- ogw_mv_build(ex, out, ogw_token_get(), isTRUE(settings_read()$offline)); list(ok = TRUE, note = if (isTRUE(r$reused)) sprintf("reused \"%s\" from the Data library (same exposure and outcome data)", r$name) else sprintf("prepared \"%s\": %d joint instruments (clumped on %s); every exposure and the outcome were looked up on OpenGWAS at all of them, so the exposure an outcome download was made for does not matter", r$name, r$ledger$final, r$ledger$clumped_where)) }
+                r <- ogw_mv_build(ex, out, ogw_token_get(), isTRUE(settings_read()$offline)); list(ok = TRUE, note = if (isTRUE(r$reused)) sprintf("reused \"%s\" from the Data library (same exposure and outcome data)", r$name) else if (!is.null(r$ledger$main)) sprintf("prepared \"%s\": %d instruments of %s; every exposure and the outcome were looked up on OpenGWAS at all of them", r$name, r$ledger$final, r$ledger$main) else sprintf("prepared \"%s\": %d joint instruments (clumped on %s); every exposure and the outcome were looked up on OpenGWAS at all of them, so the exposure an outcome download was made for does not matter", r$name, r$ledger$final, r$ledger$clumped_where)) }
               else list(ok = TRUE, note = "") }, error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("mv_ready", sid = a$sid, rows = rows)
+          ev("mv_ready", sid = a$sid, rows = rows, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$out_prepare <- function(h, a, ev) {   # Round 88: a two-sample study's outcome looked up again for each exposure it was not downloaded for (in the engine: the token stays in its memory); Round 119 (I-388): in the background
           pref <- unique(unlist(lapply(a$pairs, `[[`, 2)))   # the study's own outcomes are preferred to older lookups in the library
           rows <- lapply(a$pairs, function(q) tryCatch(c(pair_outcome_for(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline), prefer = pref), list(ok = TRUE)),
                                                         error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("out_ready", sid = a$sid, rows = rows)
+          ev("out_ready", sid = a$sid, rows = rows, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$bidir_prepare <- function(h, a, ev) {   # Round 72c: the reverse pairs of a bidirectional study, prepared from OpenGWAS where needed; Round 119 (I-388): in the background
           rows <- lapply(a$pairs, function(q) tryCatch(c(bidir_reverse(q[[1]], q[[2]], ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)),
                                                         error = function(e) list(ok = FALSE, msg = conditionMessage(e))))
-          ev("bidir_ready", sid = a$sid, rows = rows)
+          ev("bidir_ready", sid = a$sid, rows = rows, items = library_list(), catalogue = catalogue_all())
 }
 BG_ACTIONS$ogw_check_exposure <- function(h, a, ev) {   # Round 119 (I-388): OpenGWAS in the background (it can take minutes)
           r <- tryCatch(ogw_check_exposure(a$id, ogw_token_get(), as.numeric(a$p), as.numeric(a$r2), as.numeric(a$kb), a$pop, isTRUE(settings_read()$offline), where = if (isTRUE(a$where %in% c("local", "server_live"))) a$where else "server"), error = function(e) e)
@@ -664,7 +664,7 @@ mr_server <- function(engine_dir) {
           if (a$key == "studies_root") ev("set_ok", settings = s, root = studies_root())
         },
         speed_save = tryCatch(speed_write(a$r, a$seen), error = function(e) NULL),
-        eaf_fill_panel = { r <- library_fill_eaf_panel(a$trait); ev("eaf_filled", trait = a$trait, filled = r$filled, rows = r$rows, pop = r$pop, note = r$note, items = library_list(), catalogue = catalogue_all()) },   # Round 116 (I-26)
+        eaf_fill_panel = { r <- library_fill_eaf_all(a$trait); ev("eaf_filled", trait = a$trait, filled = r$filled, rows = r$rows, pop = r$pop, note = r$note, items = library_list(), catalogue = catalogue_all()) },   # Round 116 (I-26)
         settings_info = {
           root <- studies_root(); b <- if (dir.exists(root)) folder_size_bytes(root) else 0
           ev("settings_info", info = list(size = fmt_bytes(b))); ogw_ev()
@@ -700,7 +700,7 @@ mr_server <- function(engine_dir) {
         },
         mv_overlap_save = {   # Round 116 (I-1, I-2): answers per pair of exposures of a multivariable model
           req(rv$h); err <- ""; for (it in a$items) { r <- tryCatch(mv_overlap_set(rv$h, it$a, it$b, it$answer, it$r, it$r_note, it$note), error = function(e) e); if (inherits(r, "error")) err <- conditionMessage(r) }
-          ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h)), msg = err)
+          ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h)), msg = err, saved = TRUE)
         },
         mv_overlap_status = { req(rv$h); ev("mv_overlap", ov = mv_overlap_get(rv$h), full = mv_overlap_full(a$pairs), prior = mv_overlap_priors(rv$h, a$pairs), conflicts = as.list(overlap_conflicts(rv$h))) },
         mv_corr = bg_go("mv_corr", a),
