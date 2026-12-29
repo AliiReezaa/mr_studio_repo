@@ -1300,7 +1300,7 @@ ADAPTER_MBE_V11 <- .mrpkg_adapter("mbe", "Mode-based estimate (MendelianRandomiz
 
 # MR-cML (Xue, Shen and Pan 2021): constrained maximum likelihood, model-averaged by BIC, optionally with data perturbation (DP).
 .cml_n_check <- function(d, params) if (!all(c("n_x", "n_y") %in% names(d)) || !all(is.finite(d$n_x) & is.finite(d$n_y))) verdict("block", "FEAS_NEEDS_N", "MR-cML needs the sample sizes of the exposure and outcome GWAS (n_x, n_y).") else NULL
-ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 3L, c(
+ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 4L, c(
   .enum_p("cml_dp", "dp", c("dp", "ma"), c(dp = "cML-MA-BIC-DP: with data perturbation (recommended)", ma = "cML-MA-BIC: without data perturbation"), "Variant",
           "Data perturbation allows for uncertainty in which variants are selected as invalid, giving wider and better-calibrated intervals.", "DP", "Xue et al. 2021; MendelianRandomization::mr_cML default (DP = TRUE)."),
   .num_p("cml_pert", "integer", 200L, 50L, 2000L, "Perturbations", "Number of data perturbations (cML-DP only).", "num_pert", "MendelianRandomization::mr_cML default (num_pert = 200).", c("se", "ci", "p"))), TRUE, c(
@@ -1309,8 +1309,12 @@ ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 3L, c(
   "fit <- MendelianRandomization::mr_cML(mri, MA = TRUE, DP = identical(cml_dp, \"dp\"), num_pert = cml_pert, random_seed = seed, n = n_cml, Alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
   "inv <- if (length(fit@BIC_invalid)) dat$variant_id[fit@BIC_invalid] else character()",
-  "diagnostics <- rbind(drow(\"cml_invalid\", length(inv), note = if (length(inv)) paste(inv, collapse = \";\") else NA_character_),",
-  "  drow(\"cml_gof1\", NA, p = fit@GOF1_p, note = \"goodness of fit, test 1\"), drow(\"cml_gof2\", NA, p = fit@GOF2_p, note = \"goodness of fit, test 2\"), drow(\"cml_n\", n_cml, note = \"sample size used\"))"),
+  "# Round 125 (I-518 and I-519): the model-averaged estimator (MA = TRUE, which MR Studio always uses) reports neither the set of invalid",
+  "# variants nor the two goodness-of-fit tests, and without data perturbation it returns no goodness-of-fit slots at all. Both are therefore",
+  "# reported as not available. Before this round the empty slots stopped the script, and no invalid variants was reported as none found.",
+  "gof <- function(x) if (length(x)) x[1] else NA_real_",
+  "diagnostics <- rbind(drow(\"cml_invalid\", if (length(inv)) length(inv) else NA, note = if (length(inv)) paste(inv, collapse = \";\") else \"the model-averaged estimate does not report which variants are invalid\"),",
+  "  drow(\"cml_gof1\", NA, p = gof(fit@GOF1_p), note = \"goodness of fit, test 1\"), drow(\"cml_gof2\", NA, p = gof(fit@GOF2_p), note = \"goodness of fit, test 2\"), drow(\"cml_n\", n_cml, note = \"sample size used\"))"),
   needs_n = TRUE, check_extra = .cml_n_check)
 
 # MR-Robust (Burgess et al. 2016; Rees et al. 2019): IVW with robust regression (MM-estimation) and/or penalised weights.
@@ -1370,7 +1374,7 @@ ADAPTER_WMODE_NOME_V11 <- .mrpkg_adapter("wmode_nome", "Weighted mode (NOME)", 3
 
 # Rucker's framework (Bowden et al. 2018): Q (IVW) against Rucker's Q' (MR-Egger), model selection between IVW and MR-Egger, and its
 # bootstrap and jackknife versions. TwoSampleMR::mr_rucker, mr_rucker_bootstrap, mr_rucker_jackknife.
-ADAPTER_RUCKER_V11 <- .mrpkg_adapter("rucker", "Rucker model selection", 4L, c(
+ADAPTER_RUCKER_V11 <- .mrpkg_adapter("rucker", "Rucker model selection", 5L, c(
   .enum_p("rk_variant", "point", c("point", "bootstrap", "jackknife"), c(point = "Selected model (point estimate)", bootstrap = "Bootstrap over variants", jackknife = "Jackknife"),
           "Version", "The point estimate picks IVW or MR-Egger by comparing Q and Rucker's Q'; the bootstrap and jackknife repeat the selection on resampled variants.", "mr_rucker / _bootstrap / _jackknife",
           "Bowden et al. 2018 (Int J Epidemiol); TwoSampleMR."),
@@ -1381,7 +1385,11 @@ ADAPTER_RUCKER_V11 <- .mrpkg_adapter("rucker", "Rucker model selection", 4L, c(
   "r1 <- suppressMessages(TwoSampleMR::mr_rucker(tsd, pars))[[1]]",
   "res <- switch(rk_variant, point = r1$selected, bootstrap = suppressMessages(TwoSampleMR::mr_rucker_bootstrap(tsd, pars))$res,",
   "  jackknife = suppressMessages(TwoSampleMR::mr_rucker_jackknife(tsd, pars))[[1]]$res)",
-  "row <- if (rk_variant == \"point\") res[1, ] else res[grepl(sprintf(\"Rucker %s\", rk_stat), res$Method), ][1, ]",
+  "# Round 125 (I-521): the jackknife of TwoSampleMR needs 15 variants and says so in a message, which is hidden above, and then returns a table",
+  "# without the summary row. Reading row 1 of nothing gave an estimate of NA with no explanation, so the missing row is reported as the reason.",
+  "sel <- if (rk_variant == \"point\") seq_len(1) else which(grepl(sprintf(\"Rucker %s\", rk_stat), res$Method))",
+  "if (!length(sel)) stop(sprintf(\"TwoSampleMR returned no %s summary row for this pair (%d variants). Its jackknife needs at least 15 variants; use the point estimate or the bootstrap instead.\", rk_variant, nrow(dat)))",
+  "row <- res[sel[1], ]",
   "# the interval limits are put in order: the jackknife mean row of TwoSampleMR lists them the other way round",
   "estimates <- est1(row$Estimate, row$SE, min(row$CI_low, row$CI_upp), max(row$CI_low, row$CI_upp), row$P, row$nsnp, if (rk_variant == \"point\") \"wald\" else \"bootstrap\")",
   "q <- r1$Q",
@@ -1547,11 +1555,12 @@ ADAPTER_EGGER_ROB_V11 <- .mrpkg_adapter("egger_rob", "MR-Egger (robust / penalis
 # exponentially with the number of variants: MR Studio allows at most HETPEN_MAX_IVS. Its interval can be several separate ranges.
 HETPEN_MAX_IVS <- 16L   # about 10 s at 16 variants on an Intel Mac; each 2 more variants take about four times as long
 .hetpen_check <- function(d, params) if (nrow(d) > HETPEN_MAX_IVS) verdict("block", "FEAS_TOO_MANY_IVS", sprintf("Heterogeneity-penalised model averaging weighs every subset of variants, so it takes hours with many variants; MR Studio allows at most %d (this pair has %d).", HETPEN_MAX_IVS, nrow(d))) else NULL
-ADAPTER_HETPEN_V11 <- .mrpkg_adapter("hetpen", "Heterogeneity-penalised", 3L, c(
+ADAPTER_HETPEN_V11 <- .mrpkg_adapter("hetpen", "Heterogeneity-penalised", 4L, c(
   .num_p("hp_prior", "double", 0.5, 0.01, 0.99, "Prior probability of a valid variant", "Prior probability that each variant is a valid instrument.", "prior", "MendelianRandomization::mr_hetpen default (prior = 0.5).", advanced = FALSE),
   .num_p("hp_grid", "integer", 2000L, 200L, 20000L, "Grid points for the interval", "The interval is searched on this many points between the smallest and largest plausible values.", "CIStep", "MR Studio: the range of the ratio estimates widened by 1 on each side, split into this many steps.", c("ci"))), FALSE, c(
   "r <- dat$beta_y / dat$beta_x; lo <- min(r) - 1; hi <- max(r) + 1   # search range for the interval: the ratio estimates plus 1 on each side",
   "fit <- MendelianRandomization::mr_hetpen(mri, prior = hp_prior, CIMin = lo, CIMax = hi, CIStep = (hi - lo) / hp_grid, alpha = 1 - ci_level)",
+  "if (!isS4(fit)) stop(sprintf(\"MendelianRandomization::mr_hetpen did not run: that version of the method takes at most 30 variants and this pair has %d. It printed its reason above and returned nothing. Use fewer instruments, or another method.\", nrow(dat)))",
   "estimates <- est1(fit@Estimate, NA, min(fit@CILower), max(fit@CIUpper), NA, fit@SNPs, \"profile\")",
   "ivs <- paste(sprintf(\"%.4g to %.4g\", fit@CILower, fit@CIUpper), collapse = \"; \")",
   "diagnostics <- drow(\"hetpen_intervals\", length(fit@CILower), note = if (length(fit@CILower) > 1) paste(\"the interval is several ranges:\", ivs) else paste(\"one range:\", ivs))"),
@@ -1764,7 +1773,7 @@ ADAPTER_GRAPPLE_V11 <- mrgui_adapter(
   requires = list(min_ivs = 8, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(GRAPPLE = PIN_GRAPPLE), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .grapple_loss_p, .grapple_rxy_p, .minf_param_v11),
-  check = .mr_pkg_check("GRAPPLE", 3L),
+  check = .mr_pkg_check("GRAPPLE", 8L),   # Round 125 (I-520): 8, as requires and the Round 112 note above say; at 3 the method was offered and then stopped inside nortest::ad.test
   run = .grapple_run(.grapple_uv_prep, FALSE),
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_GRAPPLE_V11, spec, params, seed, "GRAPPLE", c(
     sprintf("EXPOSURE_ID <- %s; OUTCOME_ID <- %s; SCALE <- %s", .q(spec$exposure_id), .q(spec$outcome_id), .q(spec$outcome_scale)),
@@ -1781,7 +1790,8 @@ ADAPTER_MVGRAPPLE_V11 <- mrgui_adapter(
   check = function(input, params) {
     K <- sum(grepl("^beta_x_[0-9]+$", names(input$data))); n <- nrow(.mv_usable(input$data))
     if (K < 2) return(verdict("block", "FEAS_TOO_FEW_EXPOSURES", sprintf("MVMR GRAPPLE needs at least 2 exposures; %d given.", K)))
-    if (n < K + 2) return(verdict("block", "FEAS_TOO_FEW_IVS", sprintf("MVMR GRAPPLE needs at least %d variants with all %d exposures; %d available.", K + 2, K, n)))
+    # Round 125 (I-520): at least 8 as well, because the diagnosis plot of GRAPPLE runs nortest::ad.test, which stops below 8
+    if (n < max(K + 2L, 8L)) return(verdict("block", "FEAS_TOO_FEW_IVS", sprintf("MVMR GRAPPLE needs at least %d variants with all %d exposures; %d available.", max(K + 2L, 8L), K, n)))
     R <- diag(K + 1); for (i in seq_len(K - 1)) for (j in (i + 1):K) R[i, j] <- R[j, i] <- as.numeric(params[[sprintf("mv_r_%d_%d", i, j)]] %||% 0)
     R[K + 1, 1:K] <- R[1:K, K + 1] <- params$gr_rho_xy
     if (min(eigen(R, symmetric = TRUE, only.values = TRUE)$values) <= 0) return(verdict("block", "FEAS_INVALID_CORRELATION", "The error correlations do not form a valid correlation matrix (it must be positive definite). Check the values."))

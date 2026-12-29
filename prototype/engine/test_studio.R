@@ -8234,4 +8234,49 @@ local({
   }
 })
 
+
+# ---- Round 125, second part: the faults the code audit of this round turned up (I-517 to I-521) ----
+local({
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
+  expect("Round 125 I-517: a reverse pair's forward pair travels with it, into the draft, the run, the saved record and back",
+    grepl("rev: !!p.rev, revOf: p.revOf || null, mv: !!p.mv", js, fixed = TRUE) &&
+    grepl("rev: !!p.rev, revOf: p.revOf || null, pthr: p.pthr || null,", js, fixed = TRUE) &&
+    grepl("revOf: p.revOf || (p.rev ? [[].concat(p.out)[0], [].concat(p.ex)[0]] : null)", js, fixed = TRUE) &&
+    grepl("revReady: !!p.rev && (!!p.folder || !!p.revReady)", js, fixed = TRUE) &&
+    grepl("rev = isTRUE(a$rev), revOf = a$revOf", ap, fixed = TRUE))
+  src <- paste(readLines(file.path(args_dir, "..", "..", "contracts", "r", "adapters", "reference_adapters_v11.R"), warn = FALSE), collapse = "\n")
+  expect("Round 125 I-516b: a method that declines to run says so instead of failing on an empty result (hetpen above 30 variants)",
+    grepl("if (!isS4(fit)) stop(sprintf(", src, fixed = TRUE) && grepl("mr_hetpen did not run", src, fixed = TRUE))
+  expect("Round 125 I-518 and I-519: MR-cML tolerates the slots the model-averaged estimator leaves empty, and does not call that no invalid variants",
+    grepl("gof <- function(x) if (length(x)) x[1] else NA_real_", src, fixed = TRUE) &&
+    grepl('.mrpkg_adapter("cml", "MR-cML", 4L', src, fixed = TRUE) && grepl('.mrpkg_adapter("rucker", "Rucker model selection", 5L', src, fixed = TRUE) &&
+    grepl('.mrpkg_adapter("hetpen", "Heterogeneity-penalised", 4L', src, fixed = TRUE) &&
+    grepl("the model-averaged estimate does not report which variants are invalid", src, fixed = TRUE))
+  expect("Round 125 I-521: the Rucker jackknife says why it has no summary row instead of reporting an estimate of NA",
+    grepl("if (!length(sel)) stop(sprintf(", src, fixed = TRUE) && grepl("Its jackknife needs at least 15 variants", src, fixed = TRUE))
+})
+expect("Round 125 I-518: the MR-cML script carries the guard, and the method's version says its results are not the old ones", {
+  b <- ADAPTER_CML_V11$emit_script(list(exposure_id = "A", outcome_id = "Y", outcome_scale = "beta", data_file = "d.csv", estimates_file = "e.csv", diagnostics_file = "g.csv"),
+                                   resolve_params(ADAPTER_CML_V11, list()), 1L)
+  sc <- b$method_script
+  grepl("gof <- function(x)", sc, fixed = TRUE) && grepl("gof(fit@GOF1_p)", sc, fixed = TRUE) })
+if (requireNamespace("MendelianRandomization", quietly = TRUE))
+  expect("Round 125 I-519: the diagnostics of MR-cML build on a result whose goodness-of-fit and invalid-variant slots are empty, as the model-averaged estimator leaves them", {
+    b <- ADAPTER_CML_V11$emit_script(list(exposure_id = "A", outcome_id = "Y", outcome_scale = "beta", data_file = "d.csv", estimates_file = "e.csv", diagnostics_file = "g.csv"),
+                                     resolve_params(ADAPTER_CML_V11, list()), 1L)
+    sc <- strsplit(b$method_script, "\n", fixed = TRUE)[[1]]
+    e <- new.env(); e$fit <- new("MRcML"); e$dat <- data.frame(variant_id = "rs1"); e$n_cml <- 1000
+    k <- which(grepl("^drow <- function", sc))[1]              # the row builder of the emitted script itself, which spans two lines here
+    for (len in 1:3) { ok <- tryCatch({ eval(parse(text = paste(sc[k:(k + len - 1)], collapse = "\n")), envir = e); TRUE }, error = function(err) FALSE); if (ok) break }
+    eval(parse(text = paste(sc[grepl("^(inv <- |gof <- |diagnostics <- |  drow\\()", sc)], collapse = "\n")), envir = e)
+    d <- e$diagnostics
+    nrow(d) == 4L && is.na(d$value[d$name == "cml_invalid"]) && is.na(d$p[d$name == "cml_gof1"]) &&
+      grepl("does not report which variants are invalid", d$note[d$name == "cml_invalid"], fixed = TRUE) })
+expect("Round 125 I-520: GRAPPLE is blocked below the 8 variants its own diagnosis needs, and allowed at 8", {
+  din <- demo_input("expA", "outA"); dd <- din$input$data[din$input$data$mr_keep, ]
+  sub <- function(k) { x <- din$input; x$data <- dd[seq_len(k), ]; x }
+  pr <- resolve_params(ADAPTER_GRAPPLE_V11, list())
+  identical(ADAPTER_GRAPPLE_V11$check(sub(5), pr)$status, "block") && !identical(ADAPTER_GRAPPLE_V11$check(sub(8), pr)$status, "block") })
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

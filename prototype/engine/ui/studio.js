@@ -3709,7 +3709,7 @@ function draftSave() {
   if (!S.study || S._quiet || !(S.pairs || []).length) return;
   if ((S.pairs || []).some((p) => p.folder)) return;
   const ms = (S.methods || []).concat(S.steiger ? ['steiger'] : []).concat(S.loo ? ['loo'] : []);
-  const d = S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params }));
+  const d = S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, revOf: p.revOf || null, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params }));
   const key = JSON.stringify([d, S.maxStep || 0]); if (key === S._draftKey) return;   // the same choices are not written twice
   S._draftKey = key; send('draft_save', { name: S.study.name, design: d, step: Math.max(0, S.maxStep || 0) });
 }
@@ -3820,7 +3820,7 @@ function pairSpec(i) {
   const p = S.pairs[i], f = (S.facts || []).find((x) => x.ex_id === p.ex && x.out_id === p.out), withSt = !p.mv && S.steiger && S.methods.indexOf('ivw_mre') >= 0 && steigerPair(f).ok, withLoo = !p.mv && S.loo && S.methods.indexOf('ivw_mre') >= 0 && !(f && f.instruments < 3);
   // Round 118 (I-75, I-76): a run that only adds methods (Add them and run again) keeps every method the pair already has, with its settings
   const had = S.run && S.run.keep ? pairRan(p) : [], ms = Array.from(new Set(had.concat(S.methods.filter((m) => METHODS.find((x) => x.id === m && x.built && !!x.mv === !!p.mv && methodState(x).st !== 'locked')))));
-  return { i: i, ex: p.ex, out: p.out, rev: !!p.rev, pthr: p.pthr || null, methods: ms.concat(withSt ? ['steiger'] : []).concat(withLoo ? ['loo'] : []), params: S.params, med: p.med || null,
+  return { i: i, ex: p.ex, out: p.out, rev: !!p.rev, revOf: p.revOf || null, pthr: p.pthr || null,   // Round 125 (I-517): revOf travels with the pair, so the saved record can hold it methods: ms.concat(withSt ? ['steiger'] : []).concat(withLoo ? ['loo'] : []), params: S.params, med: p.med || null,
     prev: { x: prevOk(S.prev[p.ex]) ? S.prev[p.ex] : null, y: prevOk(S.prev[p.out]) ? S.prev[p.out] : null } };
 }
 function runMark(i, at) { const r = S.run, p = S.pairs[i]; if (!r || !p) return; r.t0 = Date.now(); r.mk = 0; r.mn = 0; r.ph = ''; r.m1t = 0; r.rk = 0; r.rn = 0; r.fk = 0; r.s1 = 0; r.busy = true; r.log.push((at || clock24(new Date())) + '  Pair ' + (i + 1) + ': starting ' + p.exName + ' → ' + p.outName); }
@@ -3832,7 +3832,7 @@ function runNext() {   // starts the queue (or continues it after Pause); the en
   runMark(r.i); render();
   const idx = []; for (let k = r.i; k < r.total; k++) idx.push(k);
   const ms = S.methods.concat(S.steiger ? ['steiger'] : []).concat(S.loo ? ['loo'] : []);   // Round 108: the whole design is kept with the study, so pairs not yet run come back after MR Studio is closed
-  send('run_all', { pairs: idx.map(pairSpec), study: S.name || '', total: r.total, design: S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params })),
+  send('run_all', { pairs: idx.map(pairSpec), study: S.name || '', total: r.total, design: S.pairs.map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, revOf: p.revOf || null, mv: !!p.mv, med: p.med || null, exName: p.exName, outName: p.outName, exNames: p.exNames || null, pthr: p.pthr || null, methods: ms, params: S.params })),
     left_out: (S.revFailed || []).map((p) => ({ ex: p.ex, out: p.out, rev: !!p.rev, mv: !!p.mv, med: !!p.med, exName: p.exName, outName: p.outName, why: String(p.revFail || '') })) });   // Round 117 (I-61): planned pairs whose data could not be prepared, for the package
 }
 function impNext() {
@@ -4270,7 +4270,9 @@ function applyStudy(m) {
   const plan = m.plan || {}; S.sample = !!plan.sample; S.sampleChk = null; S.name = m.name; S.aim = plan.aim || ''; S.prereg = !!plan.prereg; S.kind = plan.kind || 'basic'; S.revp = m.rev_p || '';
   const same = (p, d) => JSON.stringify(p.ex) === JSON.stringify(d.ex) && JSON.stringify(p.out) === JSON.stringify(d.out) && !!p.rev === !!d.rev;
   const pairs = (m.pairs || []).concat((m.design || []).filter((d) => !(m.pairs || []).some((p) => same(p, d))));   // Round 108: pairs of the last run not yet saved
-  S.pairs = pairs.map((p) => ({ ex: p.ex, out: p.out, exName: p.exName, outName: p.outName, folder: p.folder, pthr: p.pthr || null, rev: !!p.rev, mv: !!p.mv, exNames: p.exNames || null, med: p.med || null, ledger: p.ledger || null, build: p.build || null }));
+    // Round 125 (I-517): a reverse pair keeps the forward pair it was made from (revOf) and counts as prepared once it has results, so reopening
+  // a bidirectional study no longer asks the engine to prepare a pair of nothing, which dropped every reverse direction from the study.
+S.pairs = pairs.map((p) => ({ ex: p.ex, out: p.out, exName: p.exName, outName: p.outName, folder: p.folder, pthr: p.pthr || null, rev: !!p.rev, revOf: p.revOf || (p.rev ? [[].concat(p.out)[0], [].concat(p.ex)[0]] : null), revReady: !!p.rev && (!!p.folder || !!p.revReady), mv: !!p.mv, exNames: p.exNames || null, med: p.med || null, ledger: p.ledger || null, build: p.build || null }));
   // Round 119 (I-313): the outcome is flattened like the exposures, so an outcome sent as a one-item list is never dropped by pruneSel
   S.pairs = pairsByFolder(S.pairs);   // Round 119 (I-310): Results numbers the pairs as their folders and the capsule do (P01 first)
   S.ex = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.ex))))); S.out = Array.from(new Set([].concat.apply([], S.pairs.filter((p) => !p.rev).map((p) => [].concat(p.out)))));
