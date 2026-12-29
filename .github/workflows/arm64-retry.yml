@@ -21,6 +21,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN: ${{ github.event.workflow_run.id }}
       ATT: ${{ github.event.workflow_run.run_attempt }}
+      BR: ${{ github.event.workflow_run.head_branch }}
     steps:
       - name: Re-run when a build job got no runner
         run: |
@@ -29,7 +30,14 @@ jobs:
           waiting=$(jq -r '[.jobs[] | select(.name | test("^build")) | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length' <<< "$jobs")
           failed=$(jq -r '[.jobs[] | select(.name | test("^build")) | select(.conclusion != "success") | select((.conclusion == "cancelled" and (.steps | length) == 0) | not)] | length' <<< "$jobs")
           echo "Attempt $ATT: build jobs without a runner: $waiting; other build jobs not passed: $failed"
-          if [ "$waiting" -gt 0 ] && [ "$failed" = "0" ] && [ "$ATT" -lt 6 ]; then
+          # Round 125 (I-523): only the newest prototype run of this branch may be re-run. The workflow's concurrency group cancels any
+          # in-progress run on the same ref, so re-running a superseded run cancels the current one: on 30 Dec it killed build 102, which
+          # had been started deliberately to replace the run this retry was looking at.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/prototype.yml/runs?branch=$BR&per_page=1" --jq '.workflow_runs[0].id')
+          echo "Newest prototype run on $BR: $newest (this one: $RUN)"
+          if [ "$newest" != "$RUN" ]; then
+            echo "A newer run has been started; leaving this one alone."
+          elif [ "$waiting" -gt 0 ] && [ "$failed" = "0" ] && [ "$ATT" -lt 6 ]; then
             sleep 60
             gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
             echo "Started attempt $((ATT + 1))."
