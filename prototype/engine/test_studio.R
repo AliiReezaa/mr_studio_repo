@@ -8216,7 +8216,7 @@ local({
   expect("Round 125 I-516: the packaging step turns each Rscript into a wrapper that points RHOME at the runtime",
     grepl("Rscript.bin", src, fixed = TRUE) && grepl('RHOME="$(cd "$(dirname "$0")/%s" && pwd -P)"; export RHOME', src, fixed = TRUE))
   py <- Sys.which(c("python3", "python")); py <- py[nzchar(py)][1]
-  if (!is.na(py)) {
+  if (!is.na(py) && identical(.Platform$OS.type, "unix")) {   # the step runs on macOS only, and Windows has no executable bit
     w <- tempfile("rs516_"); dir.create(file.path(w, "lib", "R", "bin"), recursive = TRUE); dir.create(file.path(w, "bin"), recursive = TRUE)
     for (q in c(file.path(w, "lib", "R", "bin", "Rscript"), file.path(w, "bin", "Rscript"))) { writeBin(as.raw(c(0xcf, 0xfa, 0xed, 0xfe, 0x07)), q); Sys.chmod(q, "0755") }
     f <- tempfile(fileext = ".py")
