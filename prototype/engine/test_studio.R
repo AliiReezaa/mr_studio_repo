@@ -8128,4 +8128,49 @@ const mv = fill([{ ex: ['lib:X', 'lib:Z'], out: 'lib:Y', mv: true, mvReady: true
 console.log([med === 'med_prepare|filled', mv === 'mv_prepare|filled', uni === 'facts|filled'].join(' '));)---", f)
   o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
   ok <- identical(o, "true true true"); if (!ok) message(o); ok })
+if (nzchar(Sys.which("node"))) expect("Round 124 I-512: the order of the method cards stays as it was while the step is open, and is built again when the set of cards changes", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', src.indexOf(')', i)); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+eval(grab('selFirst') + grab('mordered') + 'global.selFirst = selFirst; global.mordered = mordered;');
+const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
+global.S = { mord: null };
+const first = mordered(list, ['c']).map((m) => m.id).join('');
+const again = mordered(list, ['c', 'a']).map((m) => m.id).join('');
+const stable = first === again;
+const shorter = mordered([{ id: 'a' }, { id: 'b' }], ['b']).map((m) => m.id).join('');
+console.log([first === 'cabd', stable, shorter === 'ba'].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
+
+if (nzchar(Sys.which("node"))) expect("Round 124 I-511: the outcome download window opened from a study looks up that study's exposure, not the newest one in the library", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', src.indexOf(')', i)); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+global.isLib = (id) => String(id).indexOf('lib:') === 0;
+eval(grab('studyExposure') + 'global.studyExposure = studyExposure;');
+const exps = [{ trait: 'ADHD for education' }, { trait: 'Years of schooling' }];
+global.S = { back: 'data', ex: ['lib:Years of schooling'] };
+const picked = studyExposure(exps);
+global.S = { back: 'data', ex: ['lib:Not in the library'] };
+const none = studyExposure(exps);
+global.S = { back: null, ex: ['lib:Years of schooling'] };
+const away = studyExposure(exps);
+console.log([picked === 'Years of schooling', none === '', away === ''].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
+
+if (nzchar(Sys.which("node"))) expect("Round 124 I-510: a new catalogue search clears the rows of the last one, so an older result is never shown under the query now in the box", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', src.indexOf(')', i)); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+let sent = 0; global.send = () => { sent++; };
+eval(grab('ogwSearch') + 'global.ogwSearch = ogwSearch;');
+global.S = { ogw: { q: 'autism', pop: '', minN: '', mr: true, kind: 'any', res: [{ id: 'old' }], total: 1, busySearch: false } };
+ogwSearch();
+const cleared = S.ogw.res === null && S.ogw.total === 0 && S.ogw.busySearch === true && sent === 1;
+const i0 = src.indexOf("case 'ogw_results':"), body = src.slice(i0, src.indexOf('break;', i0));
+const clears = body.indexOf('busySearch = false') > 0;
+const shows = src.indexOf('Searching the catalogue for') > 0;
+console.log([cleared, clears, shows].join(' '));)---", f)
+  o <- paste(system2("node", c(shQuote(f), shQuote(normalizePath(file.path(args_dir, "ui", "studio.js")))), stdout = TRUE, stderr = TRUE), collapse = " ")
+  ok <- identical(o, "true true true"); if (!ok) message(o); ok })
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
