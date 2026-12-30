@@ -8370,7 +8370,7 @@ local({
   ap <- readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8")
   expect("Round 125: the export choices are written as they change and read back when the study opens",
     any(grepl("function expSave()", js, fixed = TRUE)) && any(grepl("case 'size': S.size = v; expSave();", js, fixed = TRUE)) &&
-    any(grepl("if (xp.size) S.size = xp.size;", js, fixed = TRUE)) &&
+    any(grepl("S.size = xp.size || EXPORT_DEF.size;", js, fixed = TRUE)) &&
     any(grepl('ui_state_set(rv$h$con, "export_opts"', ap, fixed = TRUE)) &&
     any(grepl('export_opts = ui_state_get(h$con, "export_opts")', ap, fixed = TRUE)))
 })
