@@ -2074,7 +2074,7 @@ local({
       "global.send = (t, p) => { if (S._quiet) { (S._deferred = S._deferred || []).push([t, p]); return; } sent.push(t); };",
       "global.handle = (m) => { if (m.t === 'pair_done') { S.run.done++; S.payloads[m.folder] = 1; } if (m.t === 'run_queue_done') { S.run.state = 'done'; send('mediation'); } render(); };",
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
-      "eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('route') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + cst('EXPORT_DEF') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('route') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running', done: 0, total: 2 }; S.ldsc = { P01: { rows: ['A'] } };",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} }); const freshB = S.name === 'B' && !S.run && !Object.keys(S.ldsc).length;",
       "drawn = 0; route({ t: 'pair_done', _study: 'A', folder: 'P01' }); route({ t: 'run_queue_done', _study: 'A' }); const quietB = S.name === 'B' && !S.payloads.P01 && sent.length === 0;",
@@ -2281,7 +2281,7 @@ local({
       "const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };",
       "global.document = { getElementById: () => null }; let timer = 0; global.setTimeout = () => { timer++; return 1; }; global.clearTimeout = () => 0; global.send = () => 0; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0;",
       "global.S = { lives: {}, _pin: {}, _top: {} };",
-      "eval(cst('PARAM_DEFAULTS') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
+      "eval(cst('PARAM_DEFAULTS') + cst('EXPORT_DEF') + cst('LIVE_GROUP') + cst('LIVE_PREP') + cst('mmss') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('liveOpen') + grab('liveAdd') + grab('liveFollow') + grab('liveTick') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy')); global.scrNorm = (x) => x;",
       "applyStudy({ name: 'A', dir: '/a', pairs: [], payloads: {} }); S.run = { state: 'running' }; liveOpen('run'); liveAdd('Method 5 of 7: MR-PRESSO', '', 'run_all');",
       "applyStudy({ name: 'B', dir: '/b', pairs: [], payloads: {} });",
       "S._quiet = false; inStudy('A', () => liveAdd('MR-PRESSO is still running (45 s so far)', '', 'run_all'));",
@@ -3208,7 +3208,7 @@ const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j
 const cst = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, i + src.slice(i).search(/;\r?\n/) + 1); };
 const arr = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('];', i) + 2); };
 global.S = { lives: {} }; global.prevOk = () => false; global.kindMethods = () => []; global.defMethods = () => []; global.DET_IDS = []; global.render = () => 0; global.liveTick = () => 0; global.send = () => 0; global.scrNorm = (x) => x;   // Round 119: applyStudy also maps the saved genes and screens
-eval(cst('PARAM_DEFAULTS') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy'));
+eval(cst('PARAM_DEFAULTS') + cst('EXPORT_DEF') + arr('STUDY_KEYS') + arr('PAIR_CACHES') + grab('prepReset') + grab('studySnap') + grab('studyLoad') + grab('studyBusy') + grab('studyPark') + grab('inStudy') + grab('geneMap') + grab('pairsByFolder') + grab('applyStudy'));
 applyStudy({ name: 'R112', dir: '/r', pairs: [{ ex: 'a', out: 'b', exName: 'A', outName: 'B', folder: 'P01', ledger: { harmonise_action: 2, ties: { server: true, tied: 4 } } }], payloads: { P01: {} } });
 const led = S.pairs[0].ledger, keep = !!led && led.harmonise_action === 2 && led.ties.tied === 4;
 eval(arr('DETECTORS') + grab('detInfo'));
