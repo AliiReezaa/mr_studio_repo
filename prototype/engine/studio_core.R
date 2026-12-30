@@ -1899,8 +1899,12 @@ check_opts_saved <- function(h) !is.null(h) && !is.null(tryCatch(ui_state_get(h$
 #' The exposures of the multivariable or mediation pair of a study, from its saved design. Round 125 (I-526).
 study_mv_ex <- function(h) {
   if (is.null(h)) return(NULL)
-  d <- tryCatch(ui_state_get(h$con, "design"), error = function(e) NULL)
-  for (p in d %||% list()) { e <- as.character(unlist(p$ex)); if (length(e) > 1L) return(e) }
+  # Round 125 (I-527): the saved pairs are read as well as the design, because a run writes the design only after it has already
+  # asked for these settings. On 30 December B06 was checked at r2 0.01 (133 instruments) and run at the default 0.001 (104), since
+  # at the moment the run was queued the study had pairs but no design yet, and the exposures could not be found to follow.
+  for (k in c("design", "pairs")) {
+    d <- tryCatch(ui_state_get(h$con, k), error = function(e) NULL)
+    for (p in d %||% list()) { e <- as.character(unlist(p$ex)); if (length(e) > 1L) return(e) } }
   NULL
 }
 #' The settings for one action: the ones sent with it (a queued run keeps those it was started with), those of the saved pair it names, or the study's.

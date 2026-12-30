@@ -8348,6 +8348,21 @@ local({
     !grepl("rq$check <- check_opts_get", app, fixed = TRUE))
 })
 
+# Round 125 (I-527, second part): the exposures of a multivariable study are found from its saved pairs, not only from its design.
+# A run writes the design after it has asked for the instrument settings, so on a first run the design is not there yet and the
+# joint clumping could not follow the exposures: B06 was checked at 133 instruments and run with 104.
+local({
+  h <- studio_new("I527 pairs only")
+  ex <- list("lib:A r2", "lib:B r2")
+  ui_state_set(h$con, "pairs", list(list(ex = ex, out = "lib:C", mv = TRUE)))
+  got <- study_mv_ex(h)
+  ui_state_set(h$con, "design", list(list(ex = list("lib:D r2", "lib:E r2"), out = "lib:C", mv = TRUE)))
+  pref <- study_mv_ex(h)
+  DBI::dbDisconnect(h$con)
+  expect("Round 125 I-527: a study with pairs but no design still names its exposures, and the design wins once it is there",
+    identical(got, c("lib:A r2", "lib:B r2")) && identical(pref, c("lib:D r2", "lib:E r2")))
+})
+
 # Round 125 (I-513): a token kept in memory only disappears when the app closes. On 29 Dec it was pasted without the box ticked,
 # the app was quit to install a build, and every download was blocked with no hint of why. The state now says so while it is set.
 local({
