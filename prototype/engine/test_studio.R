@@ -8340,4 +8340,39 @@ local({
     grepl("kept in memory only", body, fixed = TRUE) && grepl("gone when MR Studio closes", body, fixed = TRUE))
 })
 
+# Round 125: state that belongs to one study but was not swapped with it, and the prevalence, which was never written to disk.
+local({
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8")
+  k <- which(grepl("const STUDY_KEYS = [", js, fixed = TRUE))[1]
+  keys <- paste(js[k:(k + 5)], collapse = "\n")
+  dsv <- which(grepl("function draftSave()", js, fixed = TRUE))[1]
+  dbody <- paste(js[dsv:(dsv + 10)], collapse = "\n")
+  expect("Round 125: the power inputs, screen settings and figures of a study are swapped with it, so the next study opened does not inherit them",
+    !is.na(k) && grepl("'pw', 'scrOpt', 'scrCtx', 'figs'", keys, fixed = TRUE))
+  expect("Round 125: the population prevalence travels with the draft, so a study closed before its run does not ask for it again",
+    !is.na(dsv) && grepl("prev: pv", dbody, fixed = TRUE) &&
+    any(grepl("if (m.prev && !Array.isArray(m.prev)) Object.keys(m.prev)", js, fixed = TRUE)))
+  expect("Round 125 I-514: the buttons of the overlap dialogs stay in view instead of having to be scrolled to",
+    sum(grepl("position:sticky;bottom:-28px", js, fixed = TRUE)) == 2L)
+})
+
+# Round 125: the engine keeps the prevalence with the study and gives it back when the study opens.
+local({
+  ap <- readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8")
+  expect("Round 125: draft_save writes the prevalence and the open payload returns it",
+    any(grepl('ui_state_set(rv$h$con, "prev", a$prev)', ap, fixed = TRUE)) &&
+    any(grepl('prev = ui_state_get(h$con, "prev")', ap, fixed = TRUE)))
+})
+
+# Round 125: the export choices (journal, figure width, what goes in the package) are the study's own and are kept with it.
+local({
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8")
+  ap <- readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8")
+  expect("Round 125: the export choices are written as they change and read back when the study opens",
+    any(grepl("function expSave()", js, fixed = TRUE)) && any(grepl("case 'size': S.size = v; expSave();", js, fixed = TRUE)) &&
+    any(grepl("if (xp.size) S.size = xp.size;", js, fixed = TRUE)) &&
+    any(grepl('ui_state_set(rv$h$con, "export_opts"', ap, fixed = TRUE)) &&
+    any(grepl('export_opts = ui_state_get(h$con, "export_opts")', ap, fixed = TRUE)))
+})
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
