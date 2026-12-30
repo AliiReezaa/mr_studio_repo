@@ -8336,6 +8336,18 @@ local({
     any(grepl("jointNote(o, au)", js, fixed = TRUE)) && any(grepl("S.chkAuto = (m.check_auto", js, fixed = TRUE)))
 })
 
+# Round 125 (I-527): the run must use the very settings the Check screen showed. The Check screen reads them with check_opts_for,
+# which falls back to the clumping of the exposures when the study has none of its own; the run queue read them with
+# check_opts_get, which has no fallback. On 30 December B06 was shown 133 instruments at r2 0.01 on the Check screen and ran
+# with 104 at the fixed 0.001, and nothing anywhere said the two differed. One function for both, so they cannot drift apart.
+local({
+  app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  q <- regmatches(app, regexpr("rq\\$check <- [a-z_]+\\(rv\\$h[^)]*\\)", app))
+  expect("Round 125 I-527: a run is queued with the settings the Check screen states, not with the bare stored ones",
+    length(q) == 1L && grepl("check_opts_for(rv$h, a)", q[1], fixed = TRUE) &&
+    !grepl("rq$check <- check_opts_get", app, fixed = TRUE))
+})
+
 # Round 125 (I-513): a token kept in memory only disappears when the app closes. On 29 Dec it was pasted without the box ticked,
 # the app was quit to install a build, and every download was blocked with no hint of why. The state now says so while it is set.
 local({
