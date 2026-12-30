@@ -93,9 +93,25 @@ import_hints <- function(cols, rows, sug, build_check = TRUE) {
 #' Round 77: files that need a cleaned copy before reading: Excel workbooks (.xlsx, .xls), text files with comment or note lines before the
 #' heading, a byte-order mark, or decimal commas. The copy is a tab-separated file in the session's temporary folder; the user's file is
 #' not changed. Returns the path to read and what was done.
+#' Round 132 (A-052): files that are not text tables, told apart by their first bytes, so that no technical message is shown.
+.text_check <- function(path) {
+  con <- if (.gz_file(path)) gzfile(path, "rb") else file(path, "rb"); on.exit(close(con)); x <- suppressWarnings(tryCatch(readBin(con, "raw", 65536L), error = function(e) as.raw(0)))
+  if (length(x) > 1L && (identical(as.integer(x[1:2]), c(255L, 254L)) || identical(as.integer(x[1:2]), c(254L, 255L)))) stop("The file is saved as \"Unicode text\" (UTF-16). Save it again as CSV UTF-8 or as tab-delimited text, then import that file.", call. = FALSE)
+  if (any(x == as.raw(0)) || mean(as.integer(x) < 9L | (as.integer(x) > 13L & as.integer(x) < 32L)) > 0.02) stop("This is not a text table: the file holds binary data. If it is compressed, use .gz or .bgz; if it is an Excel workbook, its name must end in .xlsx or .xls.", call. = FALSE)
+  invisible(TRUE)
+}
+#' One line split into its cells: a separator inside quotes belongs to the cell, and an empty last cell counts (Round 132, A-049, A-053).
+.split_line <- function(l, sep) {
+  if (sep == " ") { l <- gsub("\"[^\"]*\"", "\"q\"", l0 <- trimws(l)); if (identical(l, l0) || !grepl("\"[^\"]* [^\"]*\"", l0)) return(strsplit(l0, "[ ]+")[[1]]); return(regmatches(l0, gregexpr("\"[^\"]*\"|[^ ]+", l0))[[1]]) }
+  if (grepl("\"", l, fixed = TRUE)) l <- gsub(paste0(if (sep == "\t") "\\t" else sep, "(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)"), "\001", l, perl = TRUE) else l <- gsub(sep, "\001", l, fixed = TRUE)
+  r <- strsplit(paste0(l, "\001q"), "\001", fixed = TRUE)[[1]]; r[-length(r)]
+}
+.lines_utf8 <- function(x) { b <- !validUTF8(x); if (any(b)) x[b] <- iconv(x[b], "latin1", "UTF-8"); x }   # older files hold accented letters in Latin-1
 import_prepare <- function(path, name = basename(path), sheet = NULL) {
   if (grepl("\\.xlsx?$", name, ignore.case = TRUE)) return(.prepare_excel(path, name, sheet))
-  con <- .open_any(path); on.exit(close(con)); top <- readLines(con, n = 60L, warn = FALSE)
+  if (!isTRUE(file.size(path) > 0)) stop("The file is empty.")
+  .text_check(path)
+  con <- .open_any(path); on.exit(close(con)); top <- .lines_utf8(readLines(con, n = 60L, warn = FALSE))
   if (!length(top)) stop("The file is empty.")
   notes <- character(); bom <- startsWith(top[1], "\ufeff") || grepl("^\xef\xbb\xbf", top[1], useBytes = TRUE)
   if (bom) top[1] <- sub("^\ufeff", "", sub("^\xef\xbb\xbf", "", top[1], useBytes = TRUE))
@@ -106,27 +122,43 @@ import_prepare <- function(path, name = basename(path), sheet = NULL) {
     h1 <- sub("^#", "", top[skip + 1L]); nxt <- if (skip + 2L <= length(top)) top[skip + 2L] else ""
     if (nf(h1) >= 4 && nf(h1) == nf(nxt)) hash_head <- TRUE else { skip <- skip + 1L; while (skip < length(top) && !nzchar(trimws(top[skip + 1L]))) skip <- skip + 1L }
   }
+  if (skip >= length(top)) stop("The file has no table: only empty or comment lines were found at its start.")
   rest <- top[-seq_len(skip + 1L)]; sep <- .detect_sep(sub("^#", "", top[skip + 1L]))
+  if (!any(nzchar(trimws(rest)))) stop("The file has a heading but no rows of data.")
   dec_comma <- sep != "," && length(rest) && mean(grepl("(^|[\t;]) *-?[0-9]+,[0-9]+([eE][-+]?[0-9]+)? *($|[\t;])", rest)) > 0.5
+  # Round 132 (A-046): 100,000 next to numbers with a decimal point is one hundred thousand, not 100.000
+  if (isTRUE(dec_comma)) { ce <- trimws(unlist(strsplit(rest, "[\t;]"))); cm <- ce[grepl("^-?[0-9]+,[0-9]+([eE][-+]?[0-9]+)?$", ce)]
+    if (all(grepl("^[1-9][0-9]{0,2},[0-9]{3}$", cm)) && any(grepl("^[-+]?[0-9]*[.][0-9]+([eE][-+]?[0-9]+)?$", ce))) dec_comma <- FALSE }
   # Round 79: a chr:pos:ref:alt variant column with no position columns, and combined columns of a published table (a sample of rows)
-  spl <- function(l) gsub('^"|"$', "", if (sep == " ") strsplit(trimws(l), "[ ]+")[[1]] else strsplit(l, sep, fixed = TRUE)[[1]])
+  spl <- function(l) gsub('^"|"$', "", .split_line(l, sep))
   hdr <- spl(sub("^#", "", top[skip + 1L])); smp <- lapply(utils::head(rest[nzchar(trimws(rest))], 40), spl)
+  # Round 132 (A-049): every row has one cell more than the heading: a separator at the end of the rows, or row names as R writes them
+  ncell <- function(l) vapply(l, function(x) length(.split_line(x, sep)), 0L, USE.NAMES = FALSE)
+  full <- rest[nzchar(trimws(rest))]; one_more <- length(hdr) >= 3L && all(ncell(full) == ncell(top[skip + 1L]) + 1L)
+  trail <- one_more && sep != " " && all(endsWith(full, sep)); rown <- one_more && !trail && identical(suppressWarnings(as.numeric(vapply(smp, `[`, "", 1L))), as.numeric(seq_along(smp)))   # R numbers its rows 1, 2, 3
+  if (rown) { hdr <- c("row_name", hdr) }
   sdf <- as.data.frame(lapply(seq_along(hdr), function(j) vapply(smp, function(r) if (j <= length(r)) r[j] else "", "")), stringsAsFactors = FALSE, col.names = make.unique(hdr))
   vj <- if (nrow(sdf)) .split_varid(hdr, sdf) else NULL
   comb <- nrow(sdf) > 0 && !identical(.split_combined(hdr, sdf)$head, hdr)
   if (comb && file.size(path) > 50e6) { comb <- FALSE; notes <- c(notes, "Some columns seem to hold two values (for example an estimate with its interval). The file is too large to split them here; split them first or choose the columns by hand.") }
-  if (!bom && !skip && !hash_head && !dec_comma && is.null(vj) && !comb) return(list(path = path, notes = notes))
+  if (!bom && !skip && !hash_head && !dec_comma && !trail && !rown && is.null(vj) && !comb) return(list(path = path, notes = notes))
   if (bom) notes <- c(notes, "A byte-order mark at the start of the file was removed.")
   if (skip) notes <- c(notes, sprintf("%d comment or empty line%s before the heading %s skipped.", skip, if (skip > 1) "s" else "", if (skip > 1) "were" else "was"))
   if (hash_head) notes <- c(notes, "The heading line starts with #; the # was removed.")
   if (dec_comma) notes <- c(notes, "Numbers use a decimal comma (for example 0,05); they were read as decimal points.")
-  out <- tempfile("import-", fileext = ".tsv"); oc <- file(out, "w")
+  if (trail) notes <- c(notes, "The empty cell at the end of every row was removed.")
+  if (rown) notes <- c(notes, "The rows have one cell more than the heading, as when R writes row names; the first column was named \"row_name\".")
+  out <- tempfile("import-", fileext = ".tsv"); oc <- file(out, "w"); odd <- 0
   close(con); con <- .open_any(path); first <- TRUE; n_skip <- skip; n_head_done <- FALSE
   repeat {
     L <- readLines(con, n = 200000L, warn = FALSE); if (!length(L)) break
     if (n_skip) { k <- min(n_skip, length(L)); L <- L[-seq_len(k)]; n_skip <- n_skip - k; if (!length(L)) next }
-    if (first) { L[1] <- sub("^\ufeff", "", sub("^\xef\xbb\xbf", "", L[1], useBytes = TRUE)); if (hash_head) L[1] <- sub("^#", "", L[1]); first <- FALSE }
-    if (sep != "\t") L <- if (sep == " ") gsub("[ ]+", "\t", trimws(L)) else gsub(sep, "\t", L, fixed = TRUE)
+    if (trail) { e <- endsWith(L, sep); if (first) e[1] <- FALSE; L[e] <- substr(L[e], 1L, nchar(L[e], allowNA = TRUE) - 1L) }
+    hd0 <- first
+    if (first) { L[1] <- sub("^\ufeff", "", sub("^\xef\xbb\xbf", "", L[1], useBytes = TRUE)); if (hash_head) L[1] <- sub("^#", "", L[1]); if (rown) L[1] <- paste0("row_name", sep, L[1]); first <- FALSE }
+    if (sep != "\t") L <- if (sep == " ") { iq <- grepl("\"", L, fixed = TRUE); L[!iq] <- gsub("[ ]+", "\t", trimws(L[!iq])); L[iq] <- vapply(L[iq], function(x) paste(.split_line(x, " "), collapse = "\t"), "", USE.NAMES = FALSE); L } else { iq <- grepl('"', L, fixed = TRUE); L[!iq] <- gsub(sep, "\t", L[!iq], fixed = TRUE)
+      if (any(iq)) L[iq] <- gsub(paste0(sep, '(?=(?:[^"]*"[^"]*")*[^"]*$)'), "\t", L[iq], perl = TRUE); L }   # Round 132 (A-053): a separator inside quotes belongs to the cell
+    if (sep == " ") { nt <- lengths(regmatches(L, gregexpr("\t", L, fixed = TRUE))); if (hd0) n_tab <- nt[1]; b <- nzchar(L) & nt != n_tab; odd <- odd + sum(b); L <- L[!b] }   # Round 132 (A-050)
     if (dec_comma) L <- gsub("(^|\t) *(-?[0-9]+),([0-9]+([eE][-+]?[0-9]+)?) *(?=\t|$)", "\\1\\2.\\3", L, perl = TRUE)
     if (!is.null(vj)) {   # Round 79: chromosome, position and alleles appended from the variant column
       hd1 <- !n_head_done; v <- vapply(strsplit(L, "\t", fixed = TRUE), function(r) if (length(r) >= vj) gsub('^"|"$', "", r[vj]) else "", "")
@@ -136,6 +168,7 @@ import_prepare <- function(path, name = basename(path), sheet = NULL) {
     writeLines(L, oc)
   }
   close(oc); on.exit(close(con)); oc <- NULL
+  if (odd) notes <- c(notes, sprintf("Rows without the same number of cells as the heading were left out (%s in all): in a file separated by spaces an empty cell cannot be seen, so their values could be in the wrong column.", format(odd, big.mark = ",")))
   if (!is.null(vj)) notes <- c(notes, sprintf("Chromosome, position and alleles were read from the column \"%s\" (chr:pos:ref:alt); the effect is taken to be for ALT, the last allele, as in Neale lab and most pipelines.", hdr[vj]))
   if (comb) {   # a published table: read whole, split the combined columns, write again
     d <- utils::read.table(out, header = TRUE, sep = "\t", quote = "\"", colClasses = "character", check.names = FALSE, comment.char = "", fill = TRUE, na.strings = character())
@@ -214,7 +247,7 @@ import_prepare <- function(path, name = basename(path), sheet = NULL) {
 
 .prepare_excel <- function(path, name, sheet = NULL) {
   if (!requireNamespace("readxl", quietly = TRUE)) stop("Reading Excel files needs the readxl package, which is not in this installation.")
-  sheets <- readxl::excel_sheets(path); if (!length(sheets)) stop("The workbook has no sheets.")
+  sheets <- tryCatch(readxl::excel_sheets(path), error = function(e) stop("The workbook cannot be opened. It is damaged, protected by a password, or not an Excel file. Open it in Excel, save it as .xlsx or CSV, and import that file.", call. = FALSE)); if (!length(sheets)) stop("The workbook has no sheets.")
   if (is.null(sheet) || !(sheet %in% sheets)) {   # the first sheet with a table of at least 4 columns
     sheet <- sheets[1]; for (sh in sheets) { x <- tryCatch(readxl::read_excel(path, sh, col_names = FALSE, col_types = "text", n_max = 30, .name_repair = "minimal"), error = function(e) NULL); if (!is.null(x) && ncol(x) >= 4) { sheet <- sh; break } }
   }
@@ -249,11 +282,11 @@ import_read_head <- function(path, name = basename(path), nrows = 8L, sheet = NU
   if (grepl("\\.(zip|vcf)(\\.b?gz)?$", name, ignore.case = TRUE)) stop("This file type is not supported here. Supported: text tables (TSV, CSV, space or semicolon separated, optionally compressed as .gz or .bgz) and Excel workbooks (.xlsx, .xls); GWAS-VCF files have their own import.")
   orig_size <- file.size(path); pr <- import_prepare(path, name, sheet); path <- pr$path   # Round 77: Excel, comment lines, byte-order mark, decimal commas
   con <- .open_any(path); on.exit(close(con))
-  lines <- readLines(con, n = nrows + 1L, warn = FALSE)
+  lines <- .lines_utf8(readLines(con, n = nrows + 1L, warn = FALSE))
   if (!length(lines)) stop("The file is empty.")
   sep <- .detect_sep(lines[1])
-  split <- function(l) if (sep == " ") strsplit(trimws(l), "[ ]+")[[1]] else strsplit(l, sep, fixed = TRUE)[[1]]
-  cols <- gsub('^"|"$', "", split(lines[1])); cols[!nzchar(cols)] <- paste0("column_", seq_along(cols))[!nzchar(cols)]
+  split <- function(l) .split_line(l, sep)
+  cols <- trimws(gsub('^"|"$', "", split(lines[1]))); cols[!nzchar(cols)] <- paste0("column_", seq_along(cols))[!nzchar(cols)]
   if (anyDuplicated(cols)) stop("Two columns have the same heading: ", paste(unique(cols[duplicated(cols)]), collapse = ", "), ".")
   if (length(cols) < 4) stop("The file has fewer than 4 columns. A GWAS summary file needs at least a variant, alleles, an effect and its standard error.")
   nm <- .norm_col(cols)
@@ -336,9 +369,25 @@ import_build_guess <- function(rows, sug) {
 IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "-INF", "+INF")
 
 .import_read <- function(path, sep, columns, mp, max_rows = Inf) {
-  cc <- ifelse(columns %in% unlist(mp), "character", "NULL"); names(cc) <- columns
-  d <- .read_tbl(path, header = TRUE, sep = if (sep == " ") "" else sep, quote = "\"", comment.char = "", colClasses = cc, nrows = if (is.finite(max_rows)) max_rows else -1L, fill = TRUE, stringsAsFactors = FALSE, check.names = FALSE, na.strings = character())
-  rn <- setNames(names(mp), unlist(mp)); names(d) <- unname(rn[names(d)]); d
+  ff <- .file_facts(path); if (nzchar(ff$problem)) stop(ff$problem, call. = FALSE)   # Round 132 (A-045)
+  use <- columns %in% unlist(mp); if (sep == " ") use[length(use)] <- TRUE   # the last column shows which rows are short (A-050)
+  cc <- ifelse(use, "character", "NULL")
+  # Round 132 (A-048, A-049): the columns are taken by position, so neither a space in a heading nor a longer row can move them
+  rd <- function(quote) tryCatch(withCallingHandlers(.read_tbl(path, header = FALSE, skip = 1L, sep = if (sep == " ") "" else sep, quote = quote, comment.char = "", col.names = columns, colClasses = cc, nrows = if (is.finite(max_rows)) max_rows else -1L, fill = TRUE, stringsAsFactors = FALSE, check.names = FALSE, na.strings = character()),
+      warning = function(w) if (grepl("EOF within quoted|incomplete final line", conditionMessage(w))) invokeRestart("muffleWarning")),
+    error = function(e) stop(if (grepl("more columns than column names", conditionMessage(e))) "Some rows have more cells than the heading. Give every column a heading, or remove the extra cells, and import the file again." else conditionMessage(e), call. = FALSE))
+  d <- rd("\""); n <- (if (sep == " ") ff$lines else ff$lines_any) - 1
+  if (nrow(d) < max_rows && nrow(d) != n) {   # Round 132 (A-047): every line with content must have become one row
+    if (nrow(d) < n) { con <- .open_any(path); nc <- tryCatch(utils::count.fields(con, sep = if (sep == " ") "" else sep, quote = "", comment.char = ""), finally = close(con))
+      if (all(nc == length(columns))) { d <- rd(""); for (j in seq_along(d)) d[[j]] <- gsub('^"|"$', "", d[[j]]) } }   # each line is a complete row, so the quotation marks are ordinary characters
+    if (nrow(d) > n) stop(sprintf("Some rows have more cells than the heading (%s in all), so their values would be read as further rows. Correct those rows and import the file again.", format(nrow(d) - n, big.mark = ",")), call. = FALSE)
+    if (nrow(d) < n && ff$quotes %% 2 == 1) stop(sprintf("A quotation mark that is opened and never closed hides %s of the %s rows. Remove the stray quotation mark (often in a gene or trait name) and import the file again.", format(n - nrow(d), big.mark = ","), format(n, big.mark = ",")), call. = FALSE)
+    if (nrow(d) < n) attr(d, "lines_note") <- sprintf("The file has %s lines but %s rows, because some quoted cells span several lines. If no cell should do so, look for a stray quotation mark.", format(n, big.mark = ","), format(nrow(d), big.mark = ","))
+  }
+  ln <- attr(d, "lines_note"); names(d) <- columns[use]
+  if (sep == " ") { sh <- !nzchar(d[[ncol(d)]]); if (any(sh)) { d <- d[!sh, , drop = FALSE]
+    ln <- c(ln, sprintf("Rows with fewer cells than the heading were left out (%s in all): in a file separated by spaces an empty cell cannot be seen, so their values could be in the wrong column.", format(sum(sh), big.mark = ","))) } }
+  d <- d[, columns[use] %in% unlist(mp), drop = FALSE]; rn <- setNames(names(mp), unlist(mp)); names(d) <- unname(rn[names(d)]); rownames(d) <- NULL; attr(d, "lines_note") <- ln; d
 }
 
 #' Round 77: every change made to the values, in order, each counted (shown on the check step and kept in the recipe). The same function
@@ -350,7 +399,9 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     if (any(add) && !all(add)) { ch <- c(ch, sprintf("%s rows of other tests (%s) left out; the additive test (ADD) is kept.", fm(sum(!add)), paste(utils::head(unique(tt[!add]), 4), collapse = ", "))); d <- d[add, , drop = FALSE] }
     d$test <- NULL }
   for (r in intersect(c("eaf", "beta", "se", "p", "n", "pos", "z", "ci_lower", "ci_upper", "ncase", "ncontrol"), names(d))) {
-    raw <- trimws(d[[r]]); tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 x 10-8)
+    raw <- trimws(d[[r]]); if (r %in% c("n", "pos", "ncase", "ncontrol")) { th <- grepl("^[1-9][0-9]{0,2}(,[0-9]{3})+$", raw); if (any(th)) { raw[th] <- gsub(",", "", raw[th], fixed = TRUE)   # Round 132 (A-046)
+      ch <- c(ch, sprintf("Thousands separators removed from \"%s\" (for example 100,000).", IMPORT_ROLES[[r]])) } }
+    tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 x 10-8)
     bad <- sum(is.na(v) & !tok); if (bad) warn <- c(warn, sprintf("%s values in \"%s\" are not numbers and will be dropped.", fm(bad), IMPORT_ROLES[[r]]))
     v[!is.finite(v)] <- NA_real_; d[[r]] <- v
   }
@@ -368,7 +419,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
   lp <- NULL
   if ("p" %in% names(d)) {
     if (identical(facts$p_scale, "mlog10")) {
-      neg <- sum(d$p < 0, na.rm = TRUE); if (neg) err <- c(err, sprintf("%s values in the -log10(P) column are negative, so it is not -log10(P). Choose \"P value\" for that column instead.", fm(neg)))
+      neg <- sum(d$p < 0, na.rm = TRUE); if (neg) err <- c(err, if (neg == sum(!is.na(d$p)) || all(d$p <= 0, na.rm = TRUE)) "The values of the P value column are negative, so it holds log10(P), not -log10(P). Change their sign in the file, then import it again." else sprintf("%s values in the -log10(P) column are negative, so it is not -log10(P). Choose \"P value\" for that column instead.", fm(neg))); if (neg) d$p[d$p < 0] <- NA_real_
       lp <- -d$p * log(10); d$p <- 10^(-d$p); ch <- c(ch, "P values converted from -log10(P).")
     } else {
       bp <- sum(d$p < 0 | d$p > 1, na.rm = TRUE)
@@ -398,7 +449,14 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     if (length(why)) warn <- c(warn, sprintf("%s could not be converted to GRCh37 and will be dropped (%s).", vv(sum(why)), paste(sprintf("%s: %s", names(why), fm(as.integer(why))), collapse = "; ")))
   }
   d$ea <- toupper(trimws(d$ea)); d$oa <- toupper(trimws(d$oa))
+  # Round 132 (A-051): single rows that no analysis can use are left out here with their number; one of them used to block the whole dataset later
+  if ("snp" %in% names(d)) { nid <- is.na(d$snp); if (any(nid) && !all(nid)) { d <- d[!nid, , drop = FALSE]; if (!is.null(lp)) lp <- lp[!nid]; warn <- c(warn, sprintf("%s rows have no variant ID and will be dropped.", fm(sum(nid)))) } }
+  same <- !is.na(d$ea) & d$ea == d$oa & grepl("^[ACGT]$", d$ea); if (any(same) && mean(same) <= 0.5) { d <- d[!same, , drop = FALSE]; if (!is.null(lp)) lp <- lp[!same]; warn <- c(warn, sprintf("%s with the same effect and other allele will be dropped.", vv(sum(same)))) }
+  if ("n" %in% names(d)) { nz <- is.finite(d$n) & d$n <= 0; if (any(nz)) { d$n[nz] <- NA_real_; warn <- c(warn, sprintf("%s with a sample size of 0 or less; their sample size is treated as missing.", vv(sum(nz)))) } }
   if (identical(facts$ea_ok, "swap")) { tmp <- d$ea; d$ea <- d$oa; d$oa <- tmp }
+  # Round 128 (A-013): eaf_side says which of the two allele columns the frequency is for; it is turned when that is not the effect allele
+  if ("eaf" %in% names(d) && identical(facts$frq, "eaf") && !identical(facts$eaf_fill, "panel") && identical(facts$eaf_side, if (identical(facts$ea_ok, "swap")) "ea" else "oa")) {
+    d$eaf <- 1 - d$eaf; ch <- c(ch, sprintf("Allele frequencies turned to those of the effect allele (1 - frequency) for %s, because the column gives the frequency of the other allele.", vv(sum(!is.na(d$eaf))))) }
   # Z scores to effect and SE: b = z / sqrt(2 f (1 - f) (n + z^2)), se = 1 / sqrt(2 f (1 - f) (n + z^2)) (Zhu et al. 2016), per SD of the trait.
   # 2 f (1 - f) is the same for either allele, so a minor allele frequency serves as well.
   if (identical(facts$scale, "z") && "z" %in% names(d)) {
@@ -506,36 +564,7 @@ dataset_validate <- function(d, facts = list(), label = "") {
   r <- do.call(rbind, out); if (is.null(r)) r <- data.frame(level = character(), code = character(), what = character(), found = character(), action = character(), stringsAsFactors = FALSE)
   if (nzchar(label) && nrow(r)) r$dataset <- label; r
 }
-#' stated P (Round 117, I-47: on the z scale; a block needs a broken column in more than 5% of the variants, smaller differences are for review).
-values_check <- function(d, binary = FALSE) {
-  blk <- character(); rev <- character(); fm <- function(x) format(x, big.mark = ",")
-  num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
-  p <- num("p"); b <- num("beta"); se <- num("se"); f <- num("eaf")
-  if (!is.null(p)) { bad <- sum(is.finite(p) & (p < 0 | p > 1)); if (bad) blk <- c(blk, sprintf("%s of %s P values are outside 0 to 1 (largest %s), which is impossible for a P value.", fm(bad), fm(sum(is.finite(p))), format(signif(max(p, na.rm = TRUE), 3)))) }
-  if (!is.null(f)) { bad <- sum(is.finite(f) & (f < 0 | f > 1)); if (bad) blk <- c(blk, sprintf("%s allele frequencies are outside 0 to 1.", fm(bad))) }
-  if (!is.null(b) && isTRUE(binary)) { ok <- is.finite(b); if (sum(ok) >= 10 && all(b[ok] > 0) && stats::median(b[ok]) > 0.5 && stats::median(b[ok]) < 2) blk <- c(blk, sprintf("The effects of this binary trait are all positive and centred near 1 (median %s), which looks like odds ratios rather than log odds ratios.", format(signif(stats::median(b[ok]), 3)))) }
-  if (!is.null(p) && !is.null(b) && !is.null(se)) {
-    ok <- is.finite(p) & p > 0 & p <= 1 & is.finite(b) & is.finite(se) & se > 0
-    if (sum(ok) >= 3) {
-      # Round 116 (I-35): log10 P from z on the log scale (no underflow); a stated P at a floor (OpenGWAS keeps 1e-200) with a smaller computed P agrees
-      lpz <- (log(2) + stats::pnorm(-abs(b[ok] / se[ok]), log.p = TRUE)) / log(10); pz <- 10^lpz; lp <- log10(p[ok])
-      # Round 117 (I-47): judged on z, not on the P ratio. Meta-analysis P values (genomic control, another SE) differ from effect / SE by a
-      # few percent of z, which at very small P is many orders of magnitude; that is for review only. A block needs a broken column: one side
-      # says a strong association and the other none, or the two z differ by more than half.
-      zb <- abs(b[ok] / se[ok]); zs <- -stats::qnorm(log(p[ok]) - log(2), log.p = TRUE); zs[!is.finite(zs)] <- 0; zmax <- pmax(zb, zs)
-      flo <- lp <= -15 & lpz <= lp; rel <- ifelse(zmax > 0, abs(zb - zs) / zmax, 0)
-      off <- !flo & ((lp > -5 & lpz < -8) | (lp < -8 & lpz > -5) | (zmax >= 3 & rel > 0.5))
-      mild <- !flo & !off & zmax >= 2 & rel > 0.1 & abs(zb - zs) > 0.5
-      # Round 116: one or two disagreeing variants (rounding) are for review, not a block
-      if (mean(off) > 0.05 && sum(off) >= 3L) { ex <- utils::head(which(off), 3); ids <- if ("snp" %in% names(d)) as.character(d$snp[ok][ex]) else as.character(ex)
-        blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), if (lpz[ex[1]] < -300) sprintf("about 1e%d", round(lpz[ex[1]])) else format(signif(pz[ex[1]], 3)))) }
-      else if (any(off)) rev <- c(rev, sprintf("For %s of %s %s the effect and SE give a P value far from the stated one.", fm(sum(off)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
-      if (any(mild)) rev <- c(rev, sprintf("For %s of %s %s the stated P value differs from the one given by effect / SE (z differs by more than 10%%), as happens after genomic control or with a P value from another model; the effect and SE are used.", fm(sum(mild)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
-    }
-  }
-  if (exists("grammar_counts", mode = "function")) { blk <- grammar_counts(blk); rev <- grammar_counts(rev) }   # Round 117 (I-49)
-  list(block = blk, review = rev)
-}
+# values_check() is in fullgwas_core.R, which the background GWAS-VCF job loads on its own (Round 133, A-055)
 import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) {
   facts <- tryCatch(import_unit_fact(facts), error = function(e) facts)   # Round 118 (I-65): the chosen unit, for the C12 and C13 checks
   err <- character(); warn <- character(); mp <- mapping[nzchar(unlist(mapping))]
@@ -543,7 +572,7 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
   if (!all(unlist(mp) %in% columns)) err <- c(err, "A chosen column is not in the file.")
   if (anyDuplicated(unlist(mp))) err <- c(err, "The same column is used for two different roles.")
   if (length(err)) return(list(ok = FALSE, errors = err, warnings = warn, changes = list(), stats = list()))
-  d <- .import_read(path, sep, columns, mp, max_rows); nr <- nrow(d)
+  d <- .import_read(path, sep, columns, mp, max_rows); nr <- nrow(d); warn <- c(warn, attr(d, "lines_note"))
   num <- function(x) suppressWarnings(as.numeric(x))
   tr <- .import_transform(d, facts); d <- tr$d; err <- c(err, tr$errors); warn <- c(warn, tr$warnings)
   if (nr >= max_rows) warn <- c(warn, sprintf("This check looked at the first %s rows only; saving reads the whole file.", format(max_rows, big.mark = ",", scientific = FALSE)))   # Round 99: the whole file is saved
@@ -552,14 +581,15 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
   if (nin) warn <- c(warn, sprintf("%s variants are not single-letter SNPs (for example insertions or deletions) and will be dropped.", format(nin, big.mark = ",")))
   if (mean(!ok_al) > 0.5) err <- c(err, "More than half of the rows do not have single-letter alleles in the chosen allele columns. Check that the effect allele and other allele columns are not swapped with another column.")
   pal <- sum(ok_al & ((toupper(d$ea) == "A" & toupper(d$oa) == "T") | (toupper(d$ea) == "T" & toupper(d$oa) == "A") | (toupper(d$ea) == "C" & toupper(d$oa) == "G") | (toupper(d$ea) == "G" & toupper(d$oa) == "C")))
-  key <- if ("snp" %in% names(d)) d$snp else paste(d$chr, d$pos, d$ea, d$oa); dup <- sum(duplicated(key)); if (dup) warn <- c(warn, sprintf("%s rows repeat a variant. Only the first of each is kept.", format(dup, big.mark = ",")))
+  key <- if ("snp" %in% names(d)) d$snp else paste(d$chr, d$pos, d$ea, d$oa); dup <- sum(duplicated(key)); if (dup) warn <- c(warn, sprintf("%s rows repeat a variant. The first usable row of each is kept, or another one when only that one has the alleles of the instrument.", format(dup, big.mark = ",")))
   if ("eaf" %in% names(d)) {
     f <- d$eaf[!is.na(d$eaf)]
     if (length(f) && any(f < 0 | f > 1)) err <- c(err, "Frequencies outside 0 to 1 were found in the frequency column.")
     if (length(f) > 100 && max(f) <= 0.5 + 1e-9 && identical(facts$frq, "eaf")) warn <- c(warn, "All frequencies are 0.5 or less, which suggests a minor allele frequency, but you said it is the effect allele frequency. A minor allele frequency cannot be used as effect allele frequency. Please check.")
     if (identical(facts$frq, "maf")) warn <- c(warn, "You said the frequency column is a minor allele frequency. It will not be used as an effect allele frequency.")
   }
-  vc <- values_check(d, identical(facts$kind, "binary")); err <- c(err, vc$block); warn <- c(warn, vc$review)   # Round 116 (I-21)
+  vc <- values_check(d, identical(facts$kind, "binary")); if (length(vc$block) && identical(facts$p_scale, "mlog10")) vc$block <- sub("so the effect, SE or P column is wrong[.]", "so the effect, SE or P column is wrong, or the P value column does not hold -log10(P) as chosen.", vc$block)
+  err <- c(err, vc$block); warn <- c(warn, vc$review)   # Round 116 (I-21)
   if (pal > 0 && !("eaf" %in% names(d) && identical(facts$frq, "eaf"))) warn <- c(warn, sprintf("%s palindromic variants (A/T or C/G) and no usable effect allele frequency. %s", format(pal, big.mark = ","), if (identical(facts$strand, "forward")) "You declared the forward strand: they will be kept when the other file of a pair is declared forward strand too, and left out otherwise." else "Palindromic variants cannot be aligned to another dataset by alleles alone, so they will be left out when the datasets are harmonised, unless both files are declared to be on the forward strand."))
   one <- function(x) { v <- if (is.null(x)) NA_real_ else num(x); if (length(v) == 1L && is.finite(v)) v else NA_real_ }
   cases_ok <- isTRUE(one(facts$ncase) >= 1 && one(facts$ncontrol) >= 1)
@@ -578,7 +608,10 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
     if (!(toupper(facts$clump_pop %||% facts$ancestry %||% "") %in% c("EUR", "EAS", "AFR", "AMR", "SAS"))) err <- c(err, "Choose the 1000 Genomes ancestry to clump with (European, East Asian, African, Admixed American or South Asian).")
   }
   bse <- if (all(c("beta", "se") %in% names(d))) !is.na(d$beta) & !is.na(d$se) & d$se > 0 else rep(TRUE, nr)   # Z scores waiting for panel frequencies
-  keep <- ok_al & bse & !duplicated(key) & (if ("pos" %in% names(d) && identical(facts$build, "38")) !is.na(d$pos) else TRUE)
+  keep <- ok_al & bse & (if ("pos" %in% names(d) && identical(facts$build, "38")) !is.na(d$pos) else TRUE)
+  keep[keep] <- !duplicated(key[keep])   # Round 128 (A-011): the first usable row, not the first row
+  if (!length(err) && !any(keep)) err <- c(err, paste("No row can be used, so nothing would be saved.", if (!any(ok_al)) "No row has single-letter alleles." else if (!any(bse)) "No row has both an effect and a standard error above 0: check that the right columns are chosen and that they hold numbers." else ""))   # Round 132 (A-051)
+  if (exists("grammar_counts", mode = "function")) warn <- grammar_counts(warn)
   list(ok = !length(err), errors = err, warnings = warn, changes = as.list(tr$changes), stats = list(rows = nr, kept = sum(keep), palindromic = pal, snps = if ("snp" %in% names(d)) sum(grepl("^rs[0-9]+$", d$snp)) else 0L, has_eaf = "eaf" %in% names(d) && identical(facts$frq, "eaf")))
 }
 
@@ -648,8 +681,8 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
     else tr$changes <- c(tr$changes, "No rsIDs: this dataset can be paired only with datasets that also identify variants by position. Install the 1000 Genomes panel (Settings) to add rsIDs when importing.")
   }
   key <- if ("snp" %in% names(d)) d$snp else paste(d$chr, d$pos, d$ea, d$oa)
-  keep <- grepl("^[ACGT]$", d$ea) & grepl("^[ACGT]$", d$oa) & !is.na(d$beta) & !is.na(d$se) & d$se > 0 & !duplicated(key) & (if (identical(facts$build, "38")) !is.na(d$pos) else TRUE)
-  d <- d[keep, , drop = FALSE]
+  keep <- grepl("^[ACGT]$", d$ea) & grepl("^[ACGT]$", d$oa) & !is.na(d$beta) & !is.na(d$se) & d$se > 0 & (if (identical(facts$build, "38")) !is.na(d$pos) else TRUE)
+  d <- d[keep, , drop = FALSE]; rpt <- duplicated(key[keep])   # Round 128 (A-011): the first usable row is the standard one; the others are kept aside
   if (!nrow(d)) { unlink(dest, recursive = TRUE); stop("No variant is left after the checks, so nothing was saved.") }
   if (!identical(facts$frq, "eaf")) d$eaf <- NULL
   d$z <- NULL; d$p_mlog10 <- NULL
@@ -659,7 +692,8 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   if (identical(facts$scale, "z")) facts$scale_saved <- "beta"   # per SD of the trait
   fcn <- file_counts_summary(d); d$ncase <- NULL; d$ncontrol <- NULL   # Round 119 (I-294): kept in the recipe, not as columns
   dir.create(dest, recursive = TRUE, showWarnings = FALSE)
-  lib_table_write(d, dest, "standardised")
+  if (any(rpt)) lib_table_write(d[rpt, , drop = FALSE], dest, "repeated_rows")
+  d <- d[!rpt, , drop = FALSE]; lib_table_write(d, dest, "standardised")
   facts <- import_unit_fact(facts)
   st_ <- trimws(as.character(facts$source_trait %||% "")[1]); facts$source_trait <- if (!is.na(st_) && nzchar(st_)) substr(st_, 1, 200) else NULL   # Round 119 (I-124): the trait as the GWAS names it
   if (length(facts$pmid) && nzchar(as.character(facts$pmid))) { facts$pmid <- sub("^PMID:? *", "", trimws(as.character(facts$pmid)), ignore.case = TRUE)   # Round 109: optional PubMed ID of the GWAS (item 10)
@@ -758,7 +792,7 @@ recipe_read <- function(rf) {
 # analyst's press: log OR = beta / (k (1 - k)) and SE = se / (k (1 - k)), k the share of cases (Lloyd-Jones et al. 2018). The original
 # tables are kept next to the converted ones ("<table>_scale01") so the conversion can be undone; the recipe records what was done.
 SCALE_REF <- "Lloyd-Jones LR, Robinson MR, Yang J, Visscher PM. Transformation of summary statistics from linear mixed model association on all-or-none traits to odds ratio. Genetics 2018;208:1397-1408. PMID 29429966"
-SCALE_TABLES <- c("standardised", "candidates", "instrument_selection", "instrument_selection_ties")
+SCALE_TABLES <- c("standardised", "candidates", "instrument_selection", "instrument_selection_ties", "repeated_rows")
 scale_to_logodds <- function(beta, se, k) { a <- k * (1 - k); list(beta = beta / a, se = se / a) }
 #' The case and control counts of a dataset (its import answers, else the OpenGWAS source), NULL when either is unknown.
 scale_counts <- function(rec) {

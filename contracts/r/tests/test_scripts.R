@@ -250,6 +250,8 @@ st40 <- list()
 for (m in m40) { a <- m$adapter; o <- a$run(input10, resolve_params(a, m$params), list(seed = SEED)); r <- read_method_results(pair40, a$id); st40[[a$id]] <- r
   expect(sprintf("%s: script result equals oracle (1e-12)", a$id), cmp(r$estimates, o$estimates) && cmp(r$diagnostics, o$diagnostics)) }
 mi40 <- MendelianRandomization::mr_input(bx = dat10$beta_x, bxse = dat10$se_x, by = dat10$beta_y, byse = dat10$se_y, snps = dat10$variant_id)
+o40 <- ADAPTER_CONMIX_V11$run(input10, resolve_params(ADAPTER_CONMIX_V11, list()), list(seed = SEED)); f40 <- MendelianRandomization::mr_conmix(mi40, CIStep = 1e-4)
+expect("conmix: the automatic step gives the interval of a very fine grid", max(abs(c(o40$estimates$estimate - f40@Estimate, o40$estimates$ci_lower - min(f40@CILower), o40$estimates$ci_upper - max(f40@CIUpper)))) < 3e-4)
 c40 <- MendelianRandomization::mr_conmix(mi40, CIStep = 0.001); l40 <- MendelianRandomization::mr_lasso(mi40)
 expect("conmix: equals mr_conmix, with no standard error and the outer interval limits", abs(st40$conmix$estimates$estimate - c40@Estimate) < 1e-12 && is.na(st40$conmix$estimates$se) &&
        abs(st40$conmix$estimates$ci_lower - min(c40@CILower)) < 1e-12 && identical(st40$conmix$estimates$ci_method, "profile"))

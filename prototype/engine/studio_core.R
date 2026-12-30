@@ -522,7 +522,9 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   X <- ex$data; X$key <- kx$key; Y <- ou$data; Y$key <- ky$key
   if (!("p" %in% names(X))) X$p <- 2 * stats::pnorm(-abs(X$beta / X$se))
   led <- list(candidates = nrow(X)); pthr <- lib_pthr(ex$recipe, pthr)   # Round 113
-  X <- X[.below_p(X$p, pthr, ex$recipe), , drop = FALSE]; led$instruments <- nrow(X)
+  X <- X[.below_p(X$p, pthr, ex$recipe), , drop = FALSE]
+  # Round 131 (A-037): a variant whose exposure effect is exactly 0 has no ratio estimate (division by 0) and stopped several methods; only a file without a P threshold can hold one
+  z0 <- X$beta %in% 0; led$zero_effect <- sum(z0); X <- X[!z0, , drop = FALSE]; led$instruments <- nrow(X)
   sel <- NULL
   if (identical(ex$recipe$facts$independent, "clump")) {   # Round 19: clump the candidates on this computer (PLINK + 1000 Genomes)
     f <- ex$recipe$facts; num <- function(v, d) { v <- suppressWarnings(as.numeric(v %||% d)); if (length(v) == 1L && is.finite(v)) v else d }
@@ -575,7 +577,10 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
     led$tie_order <- "strongest"
   }
   if (nrow(X) < 2L) stop(if (pthr >= 1) paste0("\"", ex$recipe$trait, "\" holds fewer than 2 usable variants. At least 2 instruments are needed.") else paste0("Fewer than 2 variants in \"", ex$recipe$trait, "\" reach P < ", format(pthr, scientific = TRUE), ". At least 2 instruments are needed."))
-  Y <- Y[Y$key %in% X$key, , drop = FALSE]; led$in_outcome <- nrow(Y); led$missing_in_outcome <- led$instruments - nrow(Y); led$by_proxy <- if ("proxy_snp" %in% names(Y)) sum(!is.na(Y$proxy_snp) & nzchar(Y$proxy_snp)) else 0L
+  Y <- Y[Y$key %in% X$key, , drop = FALSE]
+  mr_ <- match_repeated(Y, X, ou$dir); Y <- mr_$d; led$other_row <- mr_$n   # Round 128 (A-011)
+  px_ <- pal_proxy_check(Y, ou$dir, ou$recipe$facts$ancestry, identical(ou$recipe$facts$eaf_fill, "panel")); Y <- px_$d; led$proxy_strand <- px_$out   # Round 128 (A-014)
+  led$in_outcome <- nrow(Y); led$missing_in_outcome <- led$instruments - nrow(Y); led$by_proxy <- if ("proxy_snp" %in% names(Y)) sum(!is.na(Y$proxy_snp) & nzchar(Y$proxy_snp)) else 0L
   if (nrow(Y) < 2L) stop("Fewer than 2 instruments were found in \"", ou$recipe$trait, "\".")
   if ("proxy_snp" %in% names(Y)) { pk_ <- !is.na(Y$proxy_snp) & nzchar(Y$proxy_snp); led$proxies <- lapply(which(pk_), function(i) list(id = Y$key[i], proxy = Y$proxy_snp[i])) }   # Round 119 (I-116): which instruments entered through a proxy
   if (all(c("chr", "pos") %in% names(X))) led$pos <- stats::setNames(as.list(sprintf("%s:%s", X$chr, format(X$pos, scientific = FALSE, trim = TRUE))), X$key)   # Round 119 (I-128): positions for the variant tables
@@ -593,26 +598,31 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   H <- suppressWarnings(suppressMessages(TwoSampleMR::harmonise_data(fmt(X, "exposure"), fmt(Y, "outcome"), action = act_used)))
   if (!nrow(H)) stop("No instrument could be matched to the outcome.")
   oy <- stats::setNames(Y$ea, Y$key)
-  flipped <- toupper(H$effect_allele.exposure) != toupper(oy[H$SNP])
-  act <- ifelse(H$mr_keep, ifelse(flipped, "flipped", "aligned"), ifelse(H$palindromic %in% TRUE, "dropped_palindromic", "dropped_allele_mismatch"))
+  # Round 128 (A-010): "flipped" also when the letters agree and the effect was turned round by the allele frequencies (a palindromic variant on the other strand)
+  by0 <- Y$beta[match(H$SNP, Y$key)]; fy0 <- if ("eaf" %in% names(Y)) Y$eaf[match(H$SNP, Y$key)] else rep(NA_real_, nrow(H)); fy1 <- if ("eaf.outcome" %in% names(H)) H$eaf.outcome else rep(NA_real_, nrow(H))
+  flipped <- toupper(H$effect_allele.exposure) != toupper(oy[H$SNP]) | (H$beta.outcome * by0 < 0) %in% TRUE | (by0 == 0 & abs(fy1 - fy0) > 1e-6) %in% TRUE
+  # Round 128 (A-009): a palindromic variant whose outcome row has other alleles (A/T against A/G) is an allele mismatch, not an unclear strand, so no palindromic rule may bring it back
+  pal_h <- H$palindromic %in% TRUE & !(H$remove %in% TRUE)
+  act <- ifelse(H$mr_keep, ifelse(flipped, "flipped", "aligned"), ifelse(pal_h, "dropped_palindromic", "dropped_allele_mismatch"))
   col <- function(nm) if (nm %in% names(H)) H[[nm]] else rep(NA_real_, nrow(H))
   d <- data.frame(variant_id = H$SNP, ea = toupper(H$effect_allele.exposure), oa = toupper(H$other_allele.exposure), beta_x = H$beta.exposure, se_x = H$se.exposure,
                   eaf_x = col("eaf.exposure"), beta_y = H$beta.outcome, se_y = H$se.outcome, eaf_y = col("eaf.outcome"), p_x = col("pval.exposure"), p_y = col("pval.outcome"),
                   n_x = col("samplesize.exposure"), n_y = col("samplesize.outcome"), harmonise_action = act, mr_keep = H$mr_keep %in% TRUE, stringsAsFactors = FALSE)
-  d <- d[order(d$p_x), , drop = FALSE]; rownames(d) <- NULL
+  turned <- (flipped %in% TRUE)[order(d$p_x)]; d <- d[order(d$p_x), , drop = FALSE]; rownames(d) <- NULL
   led$flipped <- sum(d$harmonise_action == "flipped"); led$dropped_palindromic <- sum(d$harmonise_action == "dropped_palindromic")
   led$dropped_mismatch <- sum(d$harmonise_action == "dropped_allele_mismatch"); led$kept <- sum(d$mr_keep); led$threshold <- pthr; led$id_kind <- kx$kind
   led$strand <- if (fwd) "forward" else "unknown"; led$harmonise_action <- act_used; led$action_chosen <- !is.null(action)
-  pal_v <- H$palindromic[match(d$variant_id, H$SNP)] %in% TRUE
-  if (!is.null(pal)) d <- pal_rule(d, pal_v, as.numeric(pal$cut %||% PAL_CUT), pal$nofreq %||% "drop")   # Round 119 (I-127): another cut-off, or forward strand for a dataset without frequencies
+  pal_v <- pal_h[match(d$variant_id, H$SNP)] %in% TRUE
+  if (!is.null(pal)) d <- pal_rule(d, pal_v, as.numeric(pal$cut %||% PAL_CUT), pal$nofreq %||% "drop", turned)   # Round 119 (I-127): another cut-off, or forward strand for a dataset without frequencies
   led$kept_palindromic <- sum(pal_v & d$mr_keep); led$pal_cut <- as.numeric(pal$cut %||% PAL_CUT); led$pal_nofreq <- pal$nofreq %||% "drop"
-  led$pal_table <- pal_table(d, pal_v, led$pal_cut)
+  led$pal_table <- pal_table(d, pal_v, led$pal_cut, act_used)
   if (!is.null(pal)) { led$dropped_palindromic <- sum(d$harmonise_action == "dropped_palindromic"); led$flipped <- sum(d$harmonise_action == "flipped"); led$kept <- sum(d$mr_keep) }
   # Round 116 (I-26): why each palindromic variant was dropped. Without an allele frequency in the exposure (or the outcome) the strand cannot
   # be told, so every palindromic variant goes; with both, only those whose frequency is too close to 50% (TwoSampleMR: MAF above 0.42).
   dp <- d$variant_id[d$harmonise_action == "dropped_palindromic"]
   if (length(dp)) { ex_f <- if ("eaf" %in% names(X)) X$eaf[match(dp, X$key)] else rep(NA_real_, length(dp)); ou_f <- if ("eaf" %in% names(Y)) Y$eaf[match(dp, Y$key)] else rep(NA_real_, length(dp))
-    led$pal_no_eaf_x <- sum(!is.finite(ex_f)); led$pal_no_eaf_y <- sum(is.finite(ex_f) & !is.finite(ou_f)); led$pal_maf <- sum(is.finite(ex_f) & is.finite(ou_f)) }
+    led$pal_no_eaf_x <- sum(!is.finite(ex_f)); led$pal_no_eaf_y <- sum(is.finite(ex_f) & !is.finite(ou_f)); led$pal_maf <- sum(is.finite(ex_f) & is.finite(ou_f))
+    if (act_used == 3L) led$pal_no_eaf_x <- led$pal_no_eaf_y <- led$pal_maf <- 0L }   # Round 128 (A-015): action 3 drops them all, whatever their frequency
   else { led$pal_no_eaf_x <- 0L; led$pal_no_eaf_y <- 0L; led$pal_maf <- 0L }
   # Round 119 (I-158): every palindromic variant without a frequency in either dataset, dropped or kept as forward strand (for the Methods note on reference panels)
   pk_ <- d$variant_id[pal_v]; led$pal_nofreq_all <- if (length(pk_)) sum(!is.finite(if ("eaf" %in% names(X)) X$eaf[match(pk_, X$key)] else rep(NA_real_, length(pk_))) | !is.finite(if ("eaf" %in% names(Y)) Y$eaf[match(pk_, Y$key)] else rep(NA_real_, length(pk_)))) else 0L
@@ -753,8 +763,9 @@ proxy_effect <- function(kept, proxies) {
 pair_facts <- function(exp_id, out_id, pthr = 5e-8, p = NULL, genes = list()) {   # Round 119 (I-318): genes = the study's nearest genes, for the Manhattan labels   # p: an input already built (Round 57, mediation steps)
   if (is.null(p)) p <- pair_input(exp_id, out_id, pthr); d <- p$input$data; kept <- d[d$mr_keep, ]
   Fs <- (kept$beta_x / kept$se_x)^2
+  fq <- if ("eaf_x" %in% names(kept)) kept$eaf_x else rep(NA_real_, nrow(kept)); if ("eaf_y" %in% names(kept)) fq[!is.finite(fq)] <- kept$eaf_y[!is.finite(fq)]   # Round 129 (A-004): as MRMix reads them
   pal <- sum((kept$ea == "A" & kept$oa == "T") | (kept$ea == "T" & kept$oa == "A") | (kept$ea == "C" & kept$oa == "G") | (kept$ea == "G" & kept$oa == "C"))
-  list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, exposure_ds = ds_check_name(exp_id, p$exposure_label), outcome_ds = ds_check_name(out_id, p$outcome_label), instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1),
+  list(ex_id = exp_id, out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, exposure_ds = ds_check_name(exp_id, p$exposure_label), outcome_ds = ds_check_name(out_id, p$outcome_label), instruments = nrow(kept), mean_f = round(mean(Fs), 1), min_f = round(min(Fs), 1), f_stats = as.list(Fs), n_eaf = sum(is.finite(fq) & fq > 0 & fq < 1),
        n_weak = sum(Fs < 10), palindromic = pal, pal_text = pal_summary(p$ledger$pal_table), pal_table = p$ledger$pal_table %||% list(), proxies = proxy_effect(kept, p$ledger$proxies), variant_ids = as.list(kept$variant_id), variant_pos = .facts_pos(p, kept$variant_id), flow = tryCatch(snp_flow(p$ledger, nrow(kept), og = .og_dl(exp_id)), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger, nrow(kept), og = .og_dl(exp_id)))), error = function(e) NULL), manh_svg = tryCatch(.facts_manh(d, p, exp_id, pthr, genes), error = function(e) NULL), popm = tryCatch(pop_match(ds_identity(exp_id), ds_identity(out_id), kept), error = function(e) NULL), scale = p$input$outcome_scale,
        has_n = nrow(kept) > 0 && all(c("n_x", "n_y") %in% names(kept)) && all(is.finite(kept$n_x) & is.finite(kept$n_y) & kept$n_x > 2 & kept$n_y > 2),
        simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger, ukb_both = isTRUE(p$ukb_both), og_x = !is.null(p$source_x), og_y = !is.null(p$source_y),
@@ -800,6 +811,37 @@ runnable_methods <- function(methods, input, ad = param_adapters()) {
   list(methods = setdiff(methods, names(why)), left_out = why)
 }
 
+#' Round 129 (A-004): every chosen method's own check() on the input and the settings it would run with, before any script is written.
+#' Until now only the two Steiger methods were checked, so a limit declared in an adapter (HetPen: at most 16 variants; MR-cML: sample
+#' sizes) was never applied in the app. Returns the reasons of the methods that cannot run, by method. No variant is ever dropped to
+#' make a method fit.
+method_blocks <- function(methods, params, input_of, ad = param_adapters()) {
+  why <- character()
+  for (m in methods) { if (is.null(ad[[m]])) next
+    x <- input_of(m); p <- resolve_params(ad[[m]], params[intersect(names(params), names(ad[[m]]$params))])
+    v <- tryCatch(ad[[m]]$check(x, p), error = function(e) verdict("block", "FEAS_CHECK_FAILED", paste0("its data check stopped (", conditionMessage(e), ").")))
+    if (!identical(v$status, "block")) next
+    mf <- p$min_f %||% 0; n0 <- if (mf > 0 && any(c("FEAS_TOO_FEW_IVS", "FEAS_TOO_MANY_IVS") %in% v$codes)) nrow(.usable(x$data)) - nrow(.usable_f(x$data, p)) else 0L
+    why[[m]] <- paste0("left out, ", paste(v$messages, collapse = " "), if (n0 > 0) sprintf(" The count is after the minimum F of %s, which leaves out %d variant%s.", format(mf), n0, if (n0 == 1L) "" else "s") else "") }
+  why
+}
+#' "None of the chosen methods can run on this pair: MR-cML (reason); ..." for a run in which no method is left.
+.none_can_run <- function(left) paste0("None of the chosen methods can run on this pair: ", paste(sprintf("%s (%s)", unname(ifelse(is.na(METHOD_NAMES[names(left)]), names(left), METHOD_NAMES[names(left)])), sub("\\.$", "", sub("^left out, ", "", left))), collapse = "; "), ".")
+#' The methods left out of a pair with their reasons, kept in the pair folder so Results and the report still name them after the study
+#' is opened again. An empty table replaces an earlier one when nothing is left out any more.
+.left_out_save <- function(study, pd, left) {
+  f <- file.path(pd, "03_console", "methods_left_out.csv"); if (!length(left) && !file.exists(f)) return(invisible(NULL))
+  d <- data.frame(method = as.character(names(left)), reason = as.character(sub("^left out, ", "", unlist(left))), stringsAsFactors = FALSE)
+  if (file.exists(f) && isTRUE(all.equal(d, tryCatch(utils::read.csv(f, stringsAsFactors = FALSE, colClasses = "character"), error = function(e) NULL), check.attributes = FALSE))) return(invisible(NULL))
+  dir.create(dirname(f), recursive = TRUE, showWarnings = FALSE); utils::write.csv(d, f, row.names = FALSE)
+  manifest_register(study, file.path("03_pairs", basename(pd), "03_console", "methods_left_out.csv"), role = "methods_left_out"); invisible(f)
+}
+.left_out_read <- function(pd) {
+  f <- file.path(pd, "03_console", "methods_left_out.csv"); if (!file.exists(f)) return(list())
+  d <- utils::read.csv(f, stringsAsFactors = FALSE, colClasses = "character")
+  lapply(seq_len(nrow(d)), function(i) list(method = d$method[i], method_name = unname(if (d$method[i] %in% names(METHOD_NAMES)) METHOD_NAMES[[d$method[i]]] else d$method[i]), reason = d$reason[i]))
+}
+
 studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx = NULL, params = NULL, steiger_in = NULL) {
   params <- c(params[setdiff(names(params), "ci_level")], list(ci_level = if (!is.null(params$ci_level)) params$ci_level else ci_level))
   if (!length(methods)) stop("Choose at least one method.")
@@ -811,15 +853,14 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
   input <- relab(input); steiger_in <- relab(steiger_in)
   ad <- param_adapters()
   rm_ <- runnable_methods(methods, input, ad); methods <- rm_$methods
-  if (!length(methods)) stop("None of the chosen methods can run on this pair: ", paste(sprintf("%s (%s)", names(rm_$left_out), rm_$left_out), collapse = "; "), ".")
+  if (!length(methods)) stop(.none_can_run(rm_$left_out))
   if (is.null(steiger_in)) steiger_in <- input   # a continuous pair needs nothing extra; a binary one gets steiger_input()
-  if ("ivw_steiger" %in% methods) { v <- ad$ivw_steiger$check(steiger_in, params[intersect(names(params), names(ad$ivw_steiger$params))])   # Round 72c
-    if (identical(v$status, "block")) { methods <- setdiff(methods, "ivw_steiger"); rm_$left_out[["ivw_steiger"]] <- paste("left out,", paste(v$messages, collapse = " "))
-      if (!length(methods)) stop("None of the chosen methods can run on this pair: ivw_steiger (", paste(v$messages, collapse = " "), ").") } }
   gsmr_in <- NULL; if (any(c("gsmr", "ppmr") %in% methods)) { gsmr_in <- tryCatch({ k <- input$data[input$data$mr_keep %in% TRUE, ]; x <- input; x$ld <- ld_matrix_here(k$variant_id, k$ea, k$oa, gsmr_pop(input)); x }, error = function(e) e)   # Round 109: GSMR needs the LD matrix
-    if (inherits(gsmr_in, "error")) { for (lm_ in intersect(c("gsmr", "ppmr"), methods)) rm_$left_out[[lm_]] <- paste("left out,", conditionMessage(gsmr_in)); methods <- setdiff(methods, c("gsmr", "ppmr")); if (!length(methods)) stop("GSMR cannot run: ", conditionMessage(gsmr_in)) } }
-  if ("steiger" %in% methods) { v <- ad$steiger$check(steiger_in, list()); if (identical(v$status, "block")) stop(paste(v$messages, collapse = " ")) }   # the script would stop on missing sample sizes but could not tell a binary outcome
-  spec <- lapply(methods, function(m) list(adapter = ad[[m]], input = if (m %in% c("steiger", "ivw_steiger")) steiger_in else if (m %in% c("gsmr", "ppmr")) gsmr_in else input,
+    if (inherits(gsmr_in, "error")) { for (lm_ in intersect(c("gsmr", "ppmr"), methods)) rm_$left_out[[lm_]] <- paste("left out,", conditionMessage(gsmr_in)); methods <- setdiff(methods, c("gsmr", "ppmr")) } }
+  input_of <- function(m) if (m %in% c("steiger", "ivw_steiger")) steiger_in else if (m %in% c("gsmr", "ppmr")) gsmr_in else input
+  why <- method_blocks(methods, params, input_of, ad); rm_$left_out[names(why)] <- why; methods <- setdiff(methods, names(why))
+  if (!length(methods)) stop(.none_can_run(rm_$left_out))
+  spec <- lapply(methods, function(m) list(adapter = ad[[m]], input = input_of(m),
                                            params = params[intersect(names(params), names(ad[[m]]$params))]))
   if (is.null(idx)) idx <- studio_pair_index(h$dir, exposure_label, outcome_label)
   keep <- grep(sprintf("^P%02d_", as.integer(idx)), studio_pair_folders(h$dir), value = TRUE)   # Round 119 (I-121): a pair saved before keeps its folder
@@ -827,6 +868,7 @@ studio_run <- function(h, exposure_label, outcome_label, input, methods = c("ivw
   tryCatch(save_harmonised_data(h$dir, if (length(keep)) basename(keep[1]) else pair_folder_name(idx, exposure_label, outcome_label), input), error = function(e) NULL)
   r <- run_script_task(h$con, h$dir, idx, exposure_label, outcome_label, spec, folder = if (length(keep)) keep[1] else NULL)
   r$pair_folder <- basename(r$pair_dir); r$left_out <- rm_$left_out
+  tryCatch(.left_out_save(h$dir, r$pair_dir, rm_$left_out), error = function(e) NULL)   # Round 129 (A-004)
   if (!isTRUE(r$reused)) tryCatch(.pair_timing_save(r$pair_dir, h$dir), error = function(e) NULL)   # Round 113: the method times, recorded once after the run
   r
 }
@@ -836,7 +878,7 @@ IVW_MODEL_NAMES <- c(mre_floor = "IVW (multiplicative random effects)", mre = "I
 
 #' The settings a pair was run with, read back from the settings lines of its scripts (the scripts are the record).
 pair_settings <- function(study, pair_folder) {
-  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, rob_variant = "robust", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_nsnps = 10, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0.01, lasso_dist = "normal", simex_b = 100)
+  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, rob_variant = "robust", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_gwas_p = 5e-8, gsmr_heidi_single = 0.01, gsmr_heidi_multi = 0.01, gsmr_nsnps = 10, gsmr_ld_r2 = 0.05, gsmr_ld_fdr = 0.05, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0, lasso_dist = "normal", simex_b = 100)
   for (f in Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_*.R"))) {
     lns <- readLines(f, warn = FALSE)   # Round 84: once per script (it was read again for every setting, about 775 reads for 31 methods)
     for (k in names(out)) {
@@ -1537,6 +1579,49 @@ p_resolution_mark <- function(est, dg) {
   }
   est
 }
+#' Round 131 (A-037): the variants left out because their exposure effect is exactly 0
+zero_effect_text <- function(n) { n <- suppressWarnings(as.integer(n %||% 0L)); if (!isTRUE(n > 0L)) "" else sprintf("%d variant%s with an exposure effect of exactly 0 %s left out, because the ratio of the outcome effect to the exposure effect does not exist for %s.", n, if (n == 1L) "" else "s", if (n == 1L) "was" else "were", if (n == 1L) "it" else "them") }
+#' Round 131 (A-036, A-038): what a finished method's own output says against reading its number as it stands: no interval, limits at the
+#' end of the range searched, the package's warnings. Shown with the results of the pair and written in the report.
+#' Round 131 (A-044): what the packages warned about while a pair ran, by method, read from the saved console of the run. R prints the
+#' warnings of a script after it, before the header of the next one. Notes about package versions are left out.
+.console_warnings <- function(con) {
+  h <- grep("^=== [0-9]+_[a-z_0-9]+\\.R ===$", con); out <- list(); if (!length(h)) return(out)
+  for (i in seq_along(h)) { b <- con[seq(h[i] + 1L, length.out = max(0L, (if (i < length(h)) h[i + 1L] - 1L else length(con)) - h[i]))]
+    m <- sub("^=== [0-9]+_([a-z_0-9]+)\\.R ===$", "\\1", con[h[i]]); many <- grep("^There were [0-9]+( or more)? warnings", b, value = TRUE); w <- grep("^Warning messages?:", b); tx <- character()
+    for (j in w) { r <- b[-seq_len(j)]; e <- which(!nzchar(trimws(r)) | grepl("^(Warning messages?:|FAILED |Error|===)", r))[1]; if (!is.na(e)) r <- r[seq_len(e - 1L)]
+      if (length(r)) { st <- grepl("^[0-9]+: ", r); g <- if (any(st)) cumsum(st) else rep(1L, length(r)); one <- vapply(split(r, g), function(x) paste(trimws(sub("^[0-9]+: ", "", x)), collapse = " "), "")
+        tx <- c(tx, sub("^In .*? : *", "", one, perl = TRUE)) } }
+    tx <- unique(tx[nzchar(tx) & !grepl("was built under R version|closing unused connection", tx)]); if (length(many)) tx <- c(tx, sub(" \\(use warnings.*$", "", many[1]))
+    if (length(tx)) out[[m]] <- if (length(tx) > 3L) c(tx[1:3], sprintf("and %d more", length(tx) - 3L)) else tx }
+  out
+}
+MODE_PHI <- c(mode = "phi", smode = "phi", smode_nome = "smn_phi", wmode_nome = "wmn_phi", mbe = "mbe_phi")
+NO_INTERVAL_METHODS <- c("ppmr", "sign", "clr", "loo", "mrclust", "steiger", "cook", "studres")
+method_notes <- function(est, dg, v = NULL, st = list(), con = character()) {
+  # Round 131 (A-041): the mode methods take the highest of 512 points spread over all ratio estimates, so far outliers make the step coarse
+  mode_step <- function(phi) { r <- suppressWarnings(as.numeric(v$beta_y) / as.numeric(v$beta_x)); if (!is.null(v$mr_keep)) r <- r[v$mr_keep %in% c(TRUE, "TRUE")]; r <- r[is.finite(r)]; if (length(r) < 3L) return(NA_real_)
+    (diff(range(r)) + 6 * phi * 0.9 * min(stats::sd(r), stats::mad(r)) / length(r)^0.2) / 511 }
+  num <- function(x) suppressWarnings(as.numeric(x %||% NA))[1]; out <- list()
+  add <- function(m, nm, txt) out[[length(out) + 1L]] <<- list(method = m, method_name = nm, text = txt)
+  dn <- function(m, name) { d <- Filter(function(x) identical(x$name, name), dg[[m]] %||% list()); if (length(d)) d[[1]] else NULL }
+  for (m in setdiff(names(est), NO_INTERVAL_METHODS)) {
+    ce <- Filter(function(e) !grepl("intercept", e$estimand %||% ""), est[[m]]); if (!length(ce)) next
+    nm <- ce[[1]]$method_name %||% m; b <- vapply(ce, function(e) num(e$estimate), 0); lo <- vapply(ce, function(e) num(e$ci_lower), 0); se <- vapply(ce, function(e) num(e$se), 0)
+    if (all(is.na(b))) add(m, nm, "it ran but gave no estimate. The data of this pair do not allow it to be computed.")
+    else if (all(is.na(lo) & is.na(se))) add(m, nm, "it gave an estimate but no standard error, confidence interval or P value, so nothing can be said about its precision and it should not be used as evidence. This happens when very few variants are left for it, or when their ratio estimates are the same.")
+    else if (any(is.finite(se) & se <= 1e-10 * abs(b), na.rm = TRUE)) add(m, nm, "its standard error is 0 to the precision of the computer, because the variants agree exactly or have no effect. Real data do not behave so; check the data.")
+  }
+  cw <- .console_warnings(con); for (m in setdiff(intersect(names(cw), names(est)), c("raps", "presso"))) add(m, est[[m]][[1]]$method_name %||% m, paste0("its R package warned: ", paste(sub("[. ]+$", "", cw[[m]]), collapse = "; "), "."))
+  e <- dn("conmix", "conmix_ci_edge"); if (isTRUE(num(e$value) > 0)) add("conmix", est$conmix[[1]]$method_name %||% "Contamination mixture", paste0(e$note, "."))
+  mg <- dn("mrmix", "mrmix_grid_step"); if (!is.null(mg) && grepl("may lie beyond|only precise", mg$note %||% "")) add("mrmix", est$mrmix[[1]]$method_name %||% "MRMix", mg$note)
+  for (m in intersect(names(MODE_PHI), names(est))) { ce <- est[[m]][[1]]; ms <- if (is.null(v)) NA_real_ else mode_step(num(st[[MODE_PHI[[m]]]] %||% 1))
+    if (isTRUE(ms > num(ce$se) / 2)) add(m, ce$method_name %||% m, sprintf("the package takes the highest of 512 points spread over all ratio estimates; here one step is %s, which is large next to its standard error (%s), because one or more ratio estimates lie far from the others. The estimate is only precise to that step.", signif(ms, 2), signif(num(ce$se), 2))) }
+  pp <- dn("presso", "presso_precision"); if (!is.null(pp)) add("presso", est$presso[[1]]$method_name %||% "MR-PRESSO", pp$note)
+  w <- dn("raps", "raps_warning"); if (!is.null(w)) add("raps", est$raps[[1]]$method_name %||% "MR-RAPS", paste0("its package warned: ", w$note, if (grepl("abnormaly large", w$note, fixed = TRUE)) " The estimate can then be far from the other methods; look for an outlying variant." else ""))
+  out
+}
+.method_notes_txt <- function(pay) { n <- pay$method_notes %||% list(); if (!length(n)) "" else paste0(" ", paste(vapply(n, function(x) sprintf("%s: %s", x$method_name, sub("([^.])$", "\\1.", x$text)), ""), collapse = " ")) }
 #' Round 113: why a method stopped, in plain words, and what the analyst can do about it. msg: the error message of its script;
 #' n: the number of variants it was given. Used by the Run log, the pair's results, Results and the sensitivity analyses.
 method_failure_text <- function(method, msg = "", n = NA_integer_) {
@@ -1547,21 +1632,42 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   k <- regmatches(msg, regexec("Too few variants remain after the F filter \\(([0-9]+) needed\\)", msg))[[1]]
   if (length(k) == 2L) return(list(reason = paste0("it needs ", k[2], " or more variants", nn), remedy = paste0("If you set a minimum F on the Methods screen, lower it; otherwise ", more, ".")))
   if (identical(method, "lasso") && has("(non-NA) cases")) return(list(reason = "its R function (MendelianRandomization::mr_lasso) stopped because, for one of the penalty values it tries, no variant was left to fit, which happens with few variants",
-    remedy = paste0("With more instruments it usually runs, so ", more, ". The other robust methods are not affected.")))
+    remedy = paste0("With more instruments it usually runs, so ", more, ", or lower the minimum F if you set one on the Methods screen. The other robust methods are not affected.")))
   if (identical(method, "mvlasso") && has("(non-NA) cases")) return(list(reason = "its R function (MendelianRandomization::mr_mvlasso) stopped because, for one of the penalty values it tries, no variant was left to fit",
     remedy = "This depends on the data and is rare; a different set of instruments or exposures may avoid it. The other multivariable methods are not affected."))   # Round 127 (A-005)
+  k <- regmatches(msg, regexec("At least ([0-9]+) SNPs are required", msg))[[1]]   # Round 131 (A-031): the package names its own option (nsnps_thresh) here
+  if (identical(method, "gsmr") && length(k) == 2L) return(list(reason = paste0("fewer than ", k[2], " variants were left after its own filters (instrument P threshold, LD r2 threshold and HEIDI-outlier test)", nn, " before them"),
+    remedy = "To run it, lower its minimum number of variants or make those filters less strict (settings of GSMR on the Methods screen), or get more instruments. The other methods are not affected."))
+  if (identical(method, "mvcml") && grepl("BIC_theta|Mat::init", msg)) return(list(reason = paste0("its fit did not converge for any number of invalid variants, so its package had nothing to return (", msg, ")"),
+    remedy = "This happens when the variants differ extremely from each other, or when two exposures have nearly the same variant effects. Check the data for outliers and the conditional F statistics; the other methods are not affected."))
   if (grepl("there is no package called|is not installed", msg)) return(list(reason = paste0("an R package it needs is missing (", msg, ")"), remedy = "Install MR Studio again; the installer brings every package it needs."))
   list(reason = paste0("it stopped with an error: ", if (nzchar(msg)) msg else "no message was written"), remedy = "The other methods are not affected. The full message is in 03_console/run_all_console.txt of the pair folder.")
 }
+#' Round 131 (A-038): what in the data of a pair makes methods stop with a technical message; read from the data themselves, "" when nothing stands out.
+.degenerate_reason <- function(d) {
+  if (is.null(d) || !nrow(d)) return(""); if ("mr_keep" %in% names(d)) d <- d[as.logical(d$mr_keep) %in% TRUE, , drop = FALSE]
+  bx <- grep("^beta_x(_[0-9]+)?$", names(d), value = TRUE); if (!length(bx) || !"beta_y" %in% names(d) || nrow(d) < 2L) return("")
+  if (all(d$beta_y == 0, na.rm = TRUE)) return("every variant has an outcome effect of exactly 0")
+  if (length(bx) > 1L) { X <- as.matrix(d[bx]); X <- X[stats::complete.cases(X), , drop = FALSE]
+    if (nrow(X) && any(colSums(X != 0) == 0)) return("one of the exposures has an effect of exactly 0 for every variant")
+    if (nrow(X) > length(bx) && qr(scale(X, center = FALSE), tol = 1e-6)$rank < length(bx)) return("two or more of the exposures have the same (or proportional) variant effects, so their direct effects cannot be told apart")
+    return("") }
+  r <- d$beta_y / d$beta_x; r <- r[is.finite(r)]; if (length(r) > 1L && diff(range(r)) <= 1e-8 * max(abs(r))) return("all variants give the same ratio estimate, so there is no spread for it to work with")
+  f <- mean((d$beta_x / d$se_x)^2, na.rm = TRUE); if (is.finite(f) && f < 3) return(sprintf("the instruments are too weak for it (mean F statistic %.1f)", f))
+  ""
+}
+.pair_console <- function(pd) { cf <- file.path(pd, "03_console", "run_all_console.txt"); if (file.exists(cf)) readLines(cf, warn = FALSE) else character() }
 #' The error message, variant count, reason and remedy of method m in pair folder pd (con: the console lines, read when NULL).
 .fail_info <- function(pd, m, con = NULL) {
-  if (is.null(con)) { cf <- file.path(pd, "03_console", "run_all_console.txt"); con <- if (file.exists(cf)) readLines(cf, warn = FALSE) else character() }
+  if (is.null(con)) con <- .pair_console(pd)
   own <- grep(paste0("FAILED [0-9]+_", m, "\\.R: "), con, value = TRUE)
   msg <- if (length(own)) trimws(sub(paste0("^.*FAILED [0-9]+_", m, "\\.R: "), "", own[1])) else ""
   fm <- file.path(pd, "03_console", "failed_messages.txt")   # Round 113: written by the run script at once, so the live log can give the reason
   if (!nzchar(msg) && file.exists(fm)) { l <- grep(paste0("^[0-9]+_", m, "\\.R\t"), readLines(fm, warn = FALSE), value = TRUE); if (length(l)) msg <- trimws(sub("^[^\t]*\t", "", l[1])) }
   n <- tryCatch({ d <- read_analysis_data(pd, m); if (is.null(d)) NA_integer_ else if ("mr_keep" %in% names(d)) sum(as.logical(d$mr_keep), na.rm = TRUE) else nrow(d) }, error = function(e) NA_integer_)   # Round 119 (I-397): the workbook sheet, or the CSV of an older pair
-  c(list(msg = msg), method_failure_text(m, msg, n))
+  ft <- method_failure_text(m, msg, n)
+  if (startsWith(ft$reason, "it stopped with an error")) { w <- tryCatch(.degenerate_reason(read_analysis_data(pd, m)), error = function(e) ""); if (nzchar(w)) ft$reason <- paste0(w, " (", ft$reason, ")") }   # Round 131 (A-038)
+  c(list(msg = msg), ft)
 }
 #' Round 112: the methods of a pair whose script stopped with an error, with the error message. Read from the pair folder, so they are
 #' still named after the study is opened again or the saved results are reused (until now only the Run log named them).
@@ -1615,6 +1721,8 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   out <- list(folder = pair_folder, estimates = unname(unlist(est, recursive = FALSE)), diagnostics = unname(unlist(dg, recursive = FALSE)), variants = vars, settings = pair_settings(study, pair_folder),
        replay = pair_replay(study, pair_folder))
   out$failed <- .pair_failed(study, pair_folder)   # Round 112
+  out$method_notes <- tryCatch(method_notes(est, dg, v, out$settings, .pair_console(pd)), error = function(e) list())   # Round 131 (A-036, A-038)
+  out$left_out <- tryCatch(.left_out_read(pd), error = function(e) list())   # Round 129 (A-004)
   out$data_check <- tryCatch(pair_data_check(pd, est), error = function(e) NULL)   # Round 118 (I-93)
   out$methods_run <- union(names(est), names(dg)); out$earlier <- tryCatch(pair_earlier_methods(study, pair_folder, out$methods_run), error = function(e) NULL)   # Round 118 (I-76)
   out$ds_scale <- pair_scale_read(study, pair_folder)   # Round 119 (I-291, option 3)
@@ -1786,16 +1894,21 @@ sens_method_plan <- function(methods, kept, keep_presso = FALSE, keep_loo = FALS
 sens_left_text <- function(left) {
   if (!length(left)) return("")
   why <- vapply(left, `[[`, "", "why"); nm <- vapply(left, `[[`, "", "name")
-  parts <- vapply(unique(why), function(w) sprintf("%s (%s)", paste(nm[why == w], collapse = ", "), SENS_WHY[[w]]), "")
+  parts <- vapply(unique(why), function(w) sprintf("%s (%s)", paste(nm[why == w], collapse = ", "), if (w %in% names(SENS_WHY)) SENS_WHY[[w]] else w), "")
   paste0("Not rerun in this set: ", paste(parts, collapse = "; "), ".")
 }
 
+#' Round 129 (A-004): the methods a set did not rerun: those the plan leaves out, and those whose own check() refused the set's data.
+.sens_not_run <- function(plan_left, run_left) c(plan_left, lapply(names(run_left), function(m) list(method = m, name = unname(if (m %in% names(METHOD_NAMES)) METHOD_NAMES[[m]] else m), why = sub("\\.$", "", sub("^left out, ", "", run_left[[m]])))))
+#' Round 129 (A-016): the input with the case and control counts and the prevalence the analyst entered, for IVW after Steiger filtering in a set.
+.sens_steiger_in <- function(methods, inp, prev) if ("ivw_steiger" %in% methods) steiger_input(inp, prev %||% list()) else NULL
+
 #' Sensitivity branch: the same pair analysed again without the chosen variants, as its own pair folder (the primary results stay as they are).
-studio_run_without <- function(h, exp_id, out_id, remove, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, keep_presso = FALSE, keep_loo = FALSE, inp = NULL)
-  studio_run_reduced(h, if (!is.null(inp)) inp else if (length(unlist(exp_id)) > 1) mv_pair_input(unlist(exp_id), out_id, pthr) else pair_input(exp_id, out_id, pthr), remove, methods, ci_level, idx, params, keep_presso, keep_loo)   # Round 72e: MVMR pairs too
+studio_run_without <- function(h, exp_id, out_id, remove, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, keep_presso = FALSE, keep_loo = FALSE, inp = NULL, prev = NULL)
+  studio_run_reduced(h, if (!is.null(inp)) inp else if (length(unlist(exp_id)) > 1) mv_pair_input(unlist(exp_id), out_id, pthr) else pair_input(exp_id, out_id, pthr), remove, methods, ci_level, idx, params, keep_presso, keep_loo, prev)   # Round 72e: MVMR pairs too
 
 #' The same, for a prepared pair input (list with input, exposure_label, outcome_label); used by the outlier module and its tests.
-studio_run_reduced <- function(h, inp, remove, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, keep_presso = FALSE, keep_loo = FALSE) {
+studio_run_reduced <- function(h, inp, remove, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, keep_presso = FALSE, keep_loo = FALSE, prev = NULL) {
   d <- inp$input$data; hit <- d$variant_id %in% remove
   if (!all(remove %in% d$variant_id)) stop("Some of the chosen variants are not instruments of this pair.")
   d$mr_keep[hit] <- FALSE; inp$input$data <- d
@@ -1805,32 +1918,32 @@ studio_run_reduced <- function(h, inp, remove, methods = c("ivw_mre", "egger"), 
   # Round 42: the global test kept after removal when MR-PRESSO started the outlier module (FR-96); Round 119: one rule, reasons kept
   pl <- sens_method_plan(methods, kept, keep_presso, keep_loo)
   lab <- sprintf("%s [without %d]", inp$exposure_label, length(remove))
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
-  r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params, steiger_in = .sens_steiger_in(pl$run, inp, prev))
+  r$kept <- kept; r$label <- lab; r$not_run <- .sens_not_run(pl$left, r$left_out); r
 }
 
 
 #' Tie sensitivity analysis (Round 28): the same pair analysed again with the variant of larger |beta/SE| as the lead of every region
 #' where equal P values decided it, as its own pair folder (the primary results stay as they are). Detectors are not repeated.
-studio_run_ties <- function(h, exp_id, out_id, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8) {
+studio_run_ties <- function(h, exp_id, out_id, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, prev = NULL) {
   inp <- pair_input(exp_id, out_id, pthr, ties = "strongest")
   kept <- sum(inp$input$data$mr_keep); pl <- sens_method_plan(methods, kept)
   lab <- sprintf("%s [ties: strongest]", inp$exposure_label)
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
-  r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r$ties <- inp$ledger$ties; r$selection <- inp$selection; r$ledger <- inp$ledger; r
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params, steiger_in = .sens_steiger_in(pl$run, inp, prev))
+  r$kept <- kept; r$label <- lab; r$not_run <- .sens_not_run(pl$left, r$left_out); r$ties <- inp$ledger$ties; r$selection <- inp$selection; r$ledger <- inp$ledger; r
 }
 
 #' Compare with default settings, for every setting (FR-66). The same pair is analysed again with the default of each setting a method
 #' offers, in a throw-away study folder, and set beside the saved result. A method whose only changed setting is the confidence level is
 #' not run again: its estimate and standard error cannot change, so its default interval is recomputed from them.
 #' The saved results are never touched.
-compare_defaults <- function(study, pair_folder, exp_id, out_id, methods, pthr = 5e-8) {
+compare_defaults <- function(study, pair_folder, exp_id, out_id, methods, pthr = 5e-8, prev = NULL) {
   methods <- setdiff(methods, "steiger")   # no estimate to compare
   st <- pair_settings(study, pair_folder); ads <- param_adapters()
   dflt <- function(m, k) ads[[m]]$params[[k]]$default
   same <- function(a, b) if (is.character(b)) identical(as.character(a), b) else isTRUE(all.equal(as.numeric(a), as.numeric(b)))
   shown <- function(m, k, v) { sp <- ads[[m]]$params[[k]]; if (identical(sp$type, "enum") && !is.null(sp$value_labels)) unname(sp$value_labels[[as.character(v)]]) else format(v) }
-  pay <- pair_payload(study, pair_folder); rows <- list(); rerun <- character(); diffs <- list()
+  pay <- pair_payload(study, pair_folder); rows <- list(); rerun <- character(); diffs <- list(); left <- list()
   for (m in methods) {
     if (is.null(ads[[m]])) next
     d <- Filter(function(k) !identical(k, "ci_level") && !is.null(st[[k]]) && !same(st[[k]], dflt(m, k)), names(ads[[m]]$params))
@@ -1843,7 +1956,7 @@ compare_defaults <- function(study, pair_folder, exp_id, out_id, methods, pthr =
     on.exit(unlink(root, recursive = TRUE), add = TRUE)
     hs <- studio_new("compare", root); on.exit(try(DBI::dbDisconnect(hs$con), silent = TRUE), add = TRUE, after = FALSE)
     inp <- pair_input(exp_id, out_id, pthr)
-    r <- studio_run(hs, inp$exposure_label, inp$outcome_label, inp$input, rerun, ci_level = 0.95, idx = 1L, params = list(ci_level = 0.95))
+    r <- studio_run(hs, inp$exposure_label, inp$outcome_label, inp$input, rerun, ci_level = 0.95, idx = 1L, params = list(ci_level = 0.95), steiger_in = .sens_steiger_in(rerun, inp, prev)); left <- .sens_not_run(list(), r$left_out)
     dp <- pair_payload(hs$dir, r$pair_folder)
   }
   for (e in pay$estimates) {
@@ -1858,7 +1971,7 @@ compare_defaults <- function(study, pair_folder, exp_id, out_id, methods, pthr =
                                         what = if (ci_changed) list(sprintf("Confidence level: %s%% (default 95%%)", format(round(st$ci_level * 100, 1)))) else list())
     }
   }
-  list(rows = rows, rerun = as.list(rerun))
+  list(rows = rows, rerun = as.list(rerun), left_out = left)   # Round 129 (A-004): a method its default settings do not allow on this pair
 }
 
 # ---- Round 109: P cut points in scientific form ----
@@ -2138,28 +2251,77 @@ pair_power <- function(exp_id, out_id, effect, alpha = 0.05, power_target = 0.8,
 #' Round 109: the 1000 Genomes population for GSMR's LD matrix: the population the pair carries (gsmr_pop), else European.
 gsmr_pop <- function(input) { p <- input$ld_pop %||% "EUR"; if (is.na(ld_pop_for(p))) "EUR" else ld_pop_for(p) }
 
+# ---- Round 128: one row per variant, on the right alleles ----------------------------------------------------------------------
+#' TRUE when two allele pairs are the same variant, on either strand.
+same_alleles <- function(a1, a2, b1, b2) {
+  u <- function(x) toupper(as.character(x)); cp <- function(x) chartr("ACGT", "TGCA", x); st <- function(x, y) paste(pmin(x, y), pmax(x, y))
+  a <- st(u(a1), u(a2)); (a == st(u(b1), u(b2)) | a == st(cp(u(b1)), cp(u(b2)))) %in% TRUE
+}
+#' A-011: a file can hold a variant ID twice (a variant with three alleles is two rows). The first row is the standard one and the others
+#' are kept in the table repeated_rows. Where the first row has other alleles than the variant in `ref` and another row has the same, that row is used.
+match_repeated <- function(d, ref, dir) {
+  if (!nrow(d) || !lib_table_exists(dir, "repeated_rows")) return(list(d = d, n = 0L))
+  a <- lib_table_read(dir, "repeated_rows"); a$key <- .vkey(a)$key; r <- match(a$key, ref$key)
+  a <- a[!is.na(r) & same_alleles(a$ea, a$oa, ref$ea[r], ref$oa[r]), , drop = FALSE]; a <- a[!duplicated(a$key), , drop = FALSE]
+  r <- match(d$key, ref$key); i <- which(!is.na(r) & !same_alleles(d$ea, d$oa, ref$ea[r], ref$oa[r]) & d$key %in% a$key)
+  for (cn in intersect(names(d), names(a))) d[[cn]][i] <- a[[cn]][match(d$key[i], a$key)]
+  list(d = d, n = length(i))
+}
+#' A-014: OpenGWAS gives the effect of a proxy on the alleles of the instrument. It matches them by letters, so for a proxy that is
+#' itself palindromic (A/T or C/G) on the other strand the effect is on the wrong allele. Such a proxy is used only when the frequency
+#' given for the instrument's allele and the panel's frequency of that allele are on the same side of 0.5, both with a minor allele
+#' frequency of at most 0.42. `fq` is the panel table (SNP, A1, A2, MAF) of the instruments and their proxies. TRUE: left out.
+pal_proxy_bad <- function(d, fq, panel_eaf = FALSE) {
+  px <- if ("proxy_snp" %in% names(d)) as.character(d$proxy_snp) else rep("", nrow(d)); px[is.na(px)] <- ""
+  j <- match(px, fq$SNP); pal <- nzchar(px) & paste0(fq$A1[j], fq$A2[j]) %in% c("AT", "TA", "CG", "GC")
+  k <- match(d$key, fq$SNP); ea <- toupper(as.character(d$ea)); oa <- toupper(as.character(d$oa))
+  pan <- ifelse(ea == fq$A1[k] & oa == fq$A2[k], fq$MAF[k], ifelse(ea == fq$A2[k] & oa == fq$A1[k], 1 - fq$MAF[k], NA_real_))
+  e <- if ("eaf" %in% names(d) && !panel_eaf) suppressWarnings(as.numeric(d$eaf)) else rep(NA_real_, nrow(d))
+  clear <- function(f) is.finite(f) & pmin(f, 1 - f) <= PAL_CUT + 1e-9
+  pal & !(clear(e) & clear(pan) & (e < 0.5) == (pan < 0.5)) %in% TRUE
+}
+pal_proxy_check <- function(d, dir, ancestry, panel_eaf = FALSE, freq = ld_panel_freq_cached) {
+  px <- if ("proxy_snp" %in% names(d)) as.character(d$proxy_snp) else character(); i <- which(!is.na(px) & nzchar(px))
+  if (!length(i)) return(list(d = d, out = NULL))
+  pop <- ld_pop_for(ancestry); if (length(pop) != 1L || is.na(pop)) pop <- "EUR"
+  fq <- if (identical(freq, ld_panel_freq_cached) && !.panel_ready(pop)) NULL else tryCatch(freq(dir, c(d$key[i], px[i]), pop), error = function(e) NULL)
+  # without the panel, or for a proxy that is not in it, the alleles of the proxy are not known: it is used, and named as not checked
+  if (is.null(fq)) return(list(d = d, out = list(checked = FALSE, pop = pop, n = 0L, unchecked = length(i), unchecked_ids = as.list(as.character(d$key[i])))))
+  b <- pal_proxy_bad(d, fq, panel_eaf); u <- i[!(px[i] %in% fq$SNP)]
+  list(d = d[!b, , drop = FALSE], out = list(checked = TRUE, n = sum(b), ids = as.list(as.character(d$key[b])), proxies = as.list(px[b]), unchecked = length(u), unchecked_ids = as.list(as.character(d$key[u]))))
+}
+#' The sentences about them, for the Methods; "" when none was left out and all were checked.
+proxy_unchecked_text <- function(o) { u <- as.integer(o$unchecked %||% 0L); if (!length(u) || u < 1L) return("")
+  sprintf(" For %d instrument%s found through a proxy (%s) it was not checked whether the proxy is itself palindromic, because %s; if one is, its effect may belong to the other allele.", u, if (u == 1L) "" else "s",
+    paste(unlist(o$unchecked_ids), collapse = ", "), if (isTRUE(o$checked)) "the proxy is not in the LD reference panel" else "the LD reference panel was not installed") }
+proxy_strand_text <- function(o) { n <- as.integer(o$n %||% 0L); if (!length(n) || n < 1L) return(proxy_unchecked_text(o))
+  paste0(sprintf(" %d instrument%s found only through a proxy that is itself palindromic (%s) %s left out and counted as absent, because allele frequencies did not confirm which allele the effect belongs to.", n, if (n == 1L) "" else "s",
+    paste(sprintf("%s through %s", unlist(o$ids), unlist(o$proxies)), collapse = ", "), if (n == 1L) "was" else "were"), proxy_unchecked_text(o)) }
+
 # ---- Round 119 (I-127): palindromic variants, before and after ----------------------------------------------------------------
 PAL_CUT <- 0.42   # TwoSampleMR::harmonise_data: a palindromic variant with minor allele frequency above 0.42 cannot be aligned by frequency
 PAL_WHAT <- c(kept_aligned = "kept, aligned by allele frequency", kept_flipped = "kept, strand flipped by allele frequency", kept_forward = "kept, both datasets taken as forward strand",
               drop_maf = "dropped: minor allele frequency above the cut-off", drop_nofreq_x = "dropped: the exposure has no allele frequency", drop_nofreq_y = "dropped: the outcome has no allele frequency",
-              drop_disagree = "dropped: allele frequencies disagree")
+              drop_disagree = "dropped: allele frequencies disagree", drop_all = "dropped: every palindromic variant was left out")
 #' Apply another cut-off to palindromic variants after harmonisation with action 2 (sensitivity runs only). Below 0.42 more variants are
 #' dropped; above it, variants TwoSampleMR left out are aligned by the same rule (frequencies on opposite sides of 0.5 mean the other strand).
 #' nofreq = "forward": a palindromic variant of a dataset without frequencies is kept as if both datasets were on the forward strand.
-pal_rule <- function(d, pal_v, cut, nofreq = "drop") {
+#' Round 128: the cut-off holds for both datasets, as in TwoSampleMR (A-012); a frequency exactly at the cut-off is kept, as there.
+#' `turned` says which variants were swapped or turned round by the harmonisation, for the label of those brought back (A-010).
+pal_rule <- function(d, pal_v, cut, nofreq = "drop", turned = rep(FALSE, nrow(d))) {
   if (!is.finite(cut) || cut < 0.30 || cut > 0.49) stop("The cut-off for ambiguous palindromic variants must be between 0.30 and 0.49.", call. = FALSE)
-  maf <- pmin(d$eaf_x, 1 - d$eaf_x); both <- is.finite(d$eaf_x) & is.finite(d$eaf_y)
-  tight <- pal_v & d$mr_keep & both & is.finite(maf) & maf >= cut; d$mr_keep[tight] <- FALSE; d$harmonise_action[tight] <- "dropped_palindromic"
-  loose <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & both & maf < cut & abs(d$eaf_y - 0.5) > 0.5 - cut
-  if (any(loose)) { fl <- loose & (d$eaf_x - 0.5) * (d$eaf_y - 0.5) < 0; d$beta_y[fl] <- -d$beta_y[fl]; d$eaf_y[fl] <- 1 - d$eaf_y[fl]; d$mr_keep[loose] <- TRUE; d$harmonise_action[loose] <- ifelse(fl[loose], "flipped", "aligned") }
-  if (identical(nofreq, "forward")) { nf <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & !both; d$mr_keep[nf] <- TRUE; d$harmonise_action[nf] <- "aligned" }
+  maf <- pmax(pmin(d$eaf_x, 1 - d$eaf_x), pmin(d$eaf_y, 1 - d$eaf_y)); both <- is.finite(d$eaf_x) & is.finite(d$eaf_y)
+  tight <- pal_v & d$mr_keep & both & is.finite(maf) & maf > cut + 1e-9; d$mr_keep[tight] <- FALSE; d$harmonise_action[tight] <- "dropped_palindromic"
+  loose <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & both & maf <= cut + 1e-9
+  if (any(loose)) { fl <- loose & (d$eaf_x - 0.5) * (d$eaf_y - 0.5) < 0; d$beta_y[fl] <- -d$beta_y[fl]; d$eaf_y[fl] <- 1 - d$eaf_y[fl]; d$mr_keep[loose] <- TRUE; d$harmonise_action[loose] <- ifelse(fl[loose] | turned[loose], "flipped", "aligned") }
+  if (identical(nofreq, "forward")) { nf <- pal_v & !d$mr_keep & d$harmonise_action == "dropped_palindromic" & !both; d$mr_keep[nf] <- TRUE; d$harmonise_action[nf] <- ifelse(turned[nf], "flipped", "aligned") }
   d
 }
 #' One row per palindromic variant, kept or dropped, with what happened to it (Check card, Instrument review table, supplement sheet).
-pal_table <- function(d, pal_v, cut = PAL_CUT) {
-  if (!any(pal_v)) return(list()); k <- which(pal_v); maf <- pmin(d$eaf_x, 1 - d$eaf_x)
+pal_table <- function(d, pal_v, cut = PAL_CUT, action = 2L) {
+  if (!any(pal_v)) return(list()); k <- which(pal_v); maf <- pmin(d$eaf_x, 1 - d$eaf_x); mafy <- pmin(d$eaf_y, 1 - d$eaf_y)
   what <- vapply(k, function(i) { if (d$mr_keep[i]) { if (!is.finite(d$eaf_x[i]) || !is.finite(d$eaf_y[i])) "kept_forward" else if (identical(d$harmonise_action[i], "flipped")) "kept_flipped" else "kept_aligned" }
-    else if (!is.finite(d$eaf_x[i])) "drop_nofreq_x" else if (!is.finite(d$eaf_y[i])) "drop_nofreq_y" else if (is.finite(maf[i]) && maf[i] >= cut) "drop_maf" else "drop_disagree" }, "")
+    else if (identical(as.integer(action), 3L)) "drop_all" else if (!is.finite(d$eaf_x[i])) "drop_nofreq_x" else if (!is.finite(d$eaf_y[i])) "drop_nofreq_y" else if (max(maf[i], mafy[i]) > cut + 1e-9) "drop_maf" else "drop_disagree" }, "")
   lapply(seq_along(k), function(j) { i <- k[j]; list(id = d$variant_id[i], ea = d$ea[i], oa = d$oa[i], eaf_x = d$eaf_x[i], eaf_y = d$eaf_y[i], maf = maf[i], what = what[j], why = unname(PAL_WHAT[what[j]]), keep = isTRUE(d$mr_keep[i]), bx = d$beta_x[i], sx = d$se_x[i], by = d$beta_y[i], sy = d$se_y[i], w_share = { w <- d$beta_x^2 / d$se_y^2; wk <- sum(w[d$mr_keep], na.rm = TRUE); w[i] / (wk + if (d$mr_keep[i]) 0 else w[i]) }) })
 }
 pal_summary <- function(tab) { if (!length(tab)) return("No palindromic (A/T or C/G) variant among the instruments.")
@@ -2170,12 +2332,12 @@ pal_summary <- function(tab) { if (!length(tab)) return("No palindromic (A/T or 
 # ---- Round 109: harmonisation action as a sensitivity setting (TwoSampleMR::harmonise_data action 1, 2 or 3) ----
 HARM_ACTIONS <- c("1" = "all alleles assumed on the forward strand", "2" = "palindromic variants aligned by allele frequency (those too close to 0.5 dropped)", "3" = "every palindromic variant dropped")
 #' The same pair with another harmonisation action, run as its own labelled pair (the primary stays as it is).
-studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, pal = NULL) {
+studio_run_harm <- function(h, exp_id, out_id, action, methods = c("ivw_mre", "egger"), ci_level = 0.95, idx, params = NULL, pthr = 5e-8, pal = NULL, prev = NULL) {
   action <- as.integer(action); inp <- pair_input(exp_id, out_id, pthr, action = if (!is.null(pal)) 2L else action, pal = pal)   # Round 119 (I-127): pal, another cut-off or forward strand without frequencies
   kept <- sum(inp$input$data$mr_keep); pl <- sens_method_plan(methods, kept, detectors = FALSE)   # a different variant set: the detectors run again
   lab <- if (!is.null(pal)) sprintf("%s [palindromic: MAF cut-off %s%s]", inp$exposure_label, format(as.numeric(pal$cut %||% PAL_CUT)), if (identical(pal$nofreq, "forward")) ", no-frequency forward" else "") else sprintf("%s [harmonisation: action %d]", inp$exposure_label, action)
-  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params)
-  L <- inp$ledger; r$kept <- kept; r$label <- lab; r$not_run <- pl$left; r$counts <- list(flipped = L$flipped, dropped_palindromic = L$dropped_palindromic, dropped_mismatch = L$dropped_mismatch, kept = L$kept); r
+  r <- studio_run(h, lab, inp$outcome_label, inp$input, pl$run, ci_level, idx = idx, params = params, steiger_in = .sens_steiger_in(pl$run, inp, prev))
+  L <- inp$ledger; r$kept <- kept; r$label <- lab; r$not_run <- .sens_not_run(pl$left, r$left_out); r$counts <- list(flipped = L$flipped, dropped_palindromic = L$dropped_palindromic, dropped_mismatch = L$dropped_mismatch, kept = L$kept); r
 }
 
 # ---- Round 116 (I-23): validation of a study before it runs ------------------------------------------------------------------

@@ -356,6 +356,11 @@ The Methods screen shows the methods of your study's question. Each card says wh
 **Check** (it can run, with a note to read), or is **Locked**, with the reason (for example too few instruments). Nothing is
 hidden.
 
+Some methods also have an upper limit or need more columns. Heterogeneity-penalised model averaging takes at most 16 variants, because
+it weighs every subset of them. MR-cML, MRMix, CLR and PPMR need the sample sizes of both GWAS. If you set a minimum F, the variants are
+counted after it. MR Studio checks this again for each pair just before the run: a method the pair's data do not support is left out with
+the reason (in the Run log, in Results and in the report), and the other methods run. Variants are never dropped to make a method fit.
+
 **Use the standard publication set** selects the core set of a two-sample MR paper:
 
 - inverse-variance weighted (IVW), with the Steiger direction test and leave-one-out analysis
@@ -438,7 +443,7 @@ this step (off or on). A choice that cannot vary for the pair is shown as fixed,
 its instruments cannot use a looser P threshold, and instruments made independent by their source are not clumped again. The card
 shows the number of combinations (at most 96) and the expected time before you start. The combinations run one at a time in the
 background, each in its own folder (05_grid) with its own data and R script and the replay check, and are saved as they finish, so Stop
-keeps them and a later run continues. The main analysis stays the one you chose. The result is a specification curve (estimate and 95%
+keeps them and a later run continues. The main analysis stays the one you chose. The result is a specification curve (estimate and its
 CI per combination, sorted, the main analysis in red, the choices underneath), with the number of combinations in the same direction
 and with P below alpha. The package has the curve as a supplementary figure, the table as the Robustness grid sheet, and sentences for
 the Methods, Results and, when the direction or significance depends on the choices, the Limitations. When the main analysis changes,

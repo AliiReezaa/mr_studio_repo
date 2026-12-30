@@ -229,6 +229,34 @@ fullgwas_download_start <- function(id, name, jwt, keep_vcf = TRUE, offline = FA
   fullgwas_job_start(list(key = id, mode = "opengwas", url = url, bytes = p$bytes, name = name, keep_vcf = isTRUE(keep_vcf), facts = facts, source = src), root)
 }
 
+#' Round 132 (A-045, A-047): how many lines with content a text file has, and whether a gzip file ends where it should. R reads a gzip
+#' file that was cut off (an interrupted download) without any message, so its size and end are compared with what the file itself says. Kept here, because a background download loads only this file.
+.gz_file <- function(path) identical(as.integer(readBin(path, "raw", 2L)), c(31L, 139L))
+.gz_problem <- function(path, bytes, last_nl) {
+  sz <- file.size(path); if (sz < 18) return("The compressed file is incomplete (it was cut off).")
+  con <- file(path, "rb"); on.exit(close(con)); h <- as.integer(readBin(con, "raw", 18L)); seek(con, sz - min(28, sz)); e <- as.integer(readBin(con, "raw", 28L)); k <- length(e)
+  bad <- "The compressed file is incomplete: it ends before all of its data, as after an interrupted download. Download it again."
+  if (bitwAnd(h[4], 4L) > 0 && h[13] == 66L && h[14] == 67L) return(if (identical(e, c(31L, 139L, 8L, 4L, 0L, 0L, 0L, 0L, 0L, 255L, 6L, 0L, 66L, 67L, 2L, 0L, 27L, 0L, 3L, rep(0L, 9L)))) "" else bad)
+  if (sum(e[k - 3:0] * 256^(0:3)) == bytes %% 2^32) return("")
+  if (last_nl) "" else bad   # several gzip parts in one file: the last part only states its own size
+}
+.file_facts_memo <- new.env(parent = emptyenv())
+.file_facts <- function(path) {
+  key <- paste(normalizePath(path, mustWork = FALSE), file.size(path), as.numeric(file.mtime(path))); if (!is.null(.file_facts_memo[[key]])) return(.file_facts_memo[[key]])
+  gz <- .gz_file(path); con <- if (gz) gzfile(path, "rb") else file(path, "rb"); on.exit(close(con)); n <- 0; n0 <- 0; bytes <- 0; q <- 0; blank <- TRUE; bl0 <- TRUE; last <- 10L; dam <- FALSE
+  repeat {
+    x <- withCallingHandlers(tryCatch(readBin(con, "raw", 8e6), error = function(e) { dam <<- TRUE; raw() }), warning = function(w) { if (grepl("compressed", conditionMessage(w))) dam <<- TRUE; invokeRestart("muffleWarning") })
+    if (!length(x)) break
+    k <- length(x); bytes <- bytes + k; last <- as.integer(x[k]); q <- q + sum(x == as.raw(34)); e <- which(x == as.raw(10)); cr <- which(x == as.raw(13)); if (length(cr)) e <- sort(c(e, cr))
+    st <- c(1, e + 1); en <- c(e - 1, k); ok <- en >= st; st <- st[ok]; en <- en[ok]   # the pieces between line ends; the first one can continue the line of the block before
+    sp <- x[st] == as.raw(32); sp[sp] <- vapply(which(sp), function(i) all(x[st[i]:en[i]] == as.raw(32)), TRUE)   # a line of spaces only
+    cont <- !bl0 && length(st) && st[1] == 1; n0 <- n0 + length(st) - cont; n <- n + sum(!sp) - (cont && !blank && !sp[1])
+    bl0 <- last %in% c(10L, 13L); blank <- if (bl0 || !length(st)) TRUE else sp[length(sp)] && !(cont && length(st) == 1L && !blank)
+  }
+  r <- list(lines = n, lines_any = n0, bytes = bytes, quotes = q, problem = if (dam) "The compressed file is damaged and cannot be read to its end. Download it again." else if (gz) .gz_problem(path, bytes, last %in% c(10L, 13L)) else "")
+  .file_facts_memo[[key]] <- r; r
+}
+
 # ---- GWAS-VCF -------------------------------------------------------------------------------------------------------------------
 .vcf_sample_meta <- function(hdr) {
   s <- grep("^##SAMPLE=<", hdr, value = TRUE); out <- list()
@@ -249,6 +277,7 @@ vcf_peek <- function(path, rows = 5L) {
   first <- c(first, readLines(con, n = max(0L, rows - length(first)), warn = FALSE))[seq_len(rows)]; first <- first[!is.na(first)]
   fm <- if (length(first)) strsplit(first[1], "\t", fixed = TRUE)[[1]][9] else ""
   keys <- strsplit(fm %||% "", ":", fixed = TRUE)[[1]]
+  if (!length(first)) stop("This VCF has a header but no variants, so there is nothing to read. The file may be incomplete; download it again.", call. = FALSE)   # Round 133 (A-055)
   if (!all(c("ES", "SE") %in% keys)) stop("This VCF has no ES and SE fields, so it is not a GWAS summary statistics file (GWAS-VCF). A genotype VCF cannot be used.", call. = FALSE)
   m <- .vcf_sample_meta(hdr)
   list(columns = cols, samples = cols[-(1:9)], format = keys, meta = m, rows = first, header_lines = length(hdr),
@@ -256,11 +285,43 @@ vcf_peek <- function(path, rows = 5L) {
        ncase = m$TotalCases %||% "", ncontrol = m$TotalControls %||% "", variants = m$TotalVariants %||% "", build = m$assembly %||% "")
 }
 
+#' The values of a dataset judged against each other: impossible numbers and a P that disagrees with effect / SE (used by every import).
+#' A P far from effect / SE is judged on the z scale; a block needs a broken column in more than 5% of the variants, smaller differences are for review (Round 117, I-47).
+values_check <- function(d, binary = FALSE) {
+  blk <- character(); rev <- character(); fm <- function(x) format(x, big.mark = ",")
+  num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
+  p <- num("p"); b <- num("beta"); se <- num("se"); f <- num("eaf")
+  if (!is.null(p)) { bad <- sum(is.finite(p) & (p < 0 | p > 1)); if (bad) blk <- c(blk, sprintf("%s of %s P values are outside 0 to 1 (largest %s), which is impossible for a P value.", fm(bad), fm(sum(is.finite(p))), format(signif(max(p, na.rm = TRUE), 3)))) }
+  if (!is.null(f)) { bad <- sum(is.finite(f) & (f < 0 | f > 1)); if (bad) blk <- c(blk, sprintf("%s allele frequencies are outside 0 to 1.", fm(bad))) }
+  if (!is.null(b) && isTRUE(binary)) { ok <- is.finite(b); if (sum(ok) >= 10 && all(b[ok] > 0) && stats::median(b[ok]) > 0.5 && stats::median(b[ok]) < 2) blk <- c(blk, sprintf("The effects of this binary trait are all positive and centred near 1 (median %s), which looks like odds ratios rather than log odds ratios.", format(signif(stats::median(b[ok]), 3)))) }
+  if (!is.null(p) && !is.null(b) && !is.null(se)) {
+    ok <- is.finite(p) & p > 0 & p <= 1 & is.finite(b) & is.finite(se) & se > 0
+    if (sum(ok) >= 3) {
+      # Round 116 (I-35): log10 P from z on the log scale (no underflow); a stated P at a floor (OpenGWAS keeps 1e-200) with a smaller computed P agrees
+      lpz <- (log(2) + stats::pnorm(-abs(b[ok] / se[ok]), log.p = TRUE)) / log(10); pz <- 10^lpz; lp <- log10(p[ok])
+      # Round 117 (I-47): judged on z, not on the P ratio. Meta-analysis P values (genomic control, another SE) differ from effect / SE by a
+      # few percent of z, which at very small P is many orders of magnitude; that is for review only. A block needs a broken column: one side
+      # says a strong association and the other none, or the two z differ by more than half.
+      zb <- abs(b[ok] / se[ok]); zs <- -stats::qnorm(log(p[ok]) - log(2), log.p = TRUE); zs[!is.finite(zs)] <- 0; zmax <- pmax(zb, zs)
+      flo <- lp <= -15 & lpz <= lp; rel <- ifelse(zmax > 0, abs(zb - zs) / zmax, 0)
+      off <- !flo & ((lp > -5 & lpz < -8) | (lp < -8 & lpz > -5) | (zmax >= 3 & rel > 0.5))
+      mild <- !flo & !off & zmax >= 2 & rel > 0.1 & abs(zb - zs) > 0.5
+      # Round 116: one or two disagreeing variants (rounding) are for review, not a block
+      if (mean(off) > 0.05 && sum(off) >= 3L) { ex <- utils::head(which(off), 3); ids <- if ("snp" %in% names(d)) as.character(d$snp[ok][ex]) else as.character(ex)
+        blk <- c(blk, sprintf("For %s of %s variants the effect and its standard error do not match the stated P value (for example %s: P %s stated, %s from effect / SE), so the effect, SE or P column is wrong.", fm(sum(off)), fm(sum(ok)), ids[1], format(signif(p[ok][ex[1]], 3)), if (lpz[ex[1]] < -300) sprintf("about 1e%.0f", round(lpz[ex[1]])) else format(signif(pz[ex[1]], 3)))) }
+      else if (any(off)) rev <- c(rev, sprintf("For %s of %s %s the effect and SE give a P value far from the stated one.", fm(sum(off)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
+      if (any(mild)) rev <- c(rev, sprintf("For %s of %s %s the stated P value differs from the one given by effect / SE (z differs by more than 10%%), as happens after genomic control or with a P value from another model; the effect and SE are used.", fm(sum(mild)), fm(sum(ok)), if (sum(ok) == 1) "variant" else "variants"))
+    }
+  }
+  if (exists("grammar_counts", mode = "function")) { blk <- grammar_counts(blk); rev <- grammar_counts(rev) }   # Round 117 (I-49)
+  list(block = blk, review = rev)
+}
+
 #' Read a GWAS-VCF (plain or gzipped) into MR Studio's standard columns, in chunks. The effect belongs to the ALT allele, so ea = ALT,
 #' oa = REF and eaf = AF. P = 10^-LP. Only single-nucleotide variants with one ALT allele are kept (as for imported files); every
 #' row left out is counted with its reason. With several samples (studies) in one file, the first is used.
 vcf_read_gwas <- function(path, chunk = 250000L, progress = NULL) {
-  pk <- vcf_peek(path, rows = 1L)
+  pk <- vcf_peek(path, rows = 1L); fp <- .file_facts(path)$problem; if (nzchar(fp)) stop(fp, call. = FALSE)   # Round 132 (A-045)
   con <- gzfile(path, "rt"); on.exit(close(con))
   repeat { l <- readLines(con, n = 1L, warn = FALSE); if (!length(l) || startsWith(l, "#CHROM")) break }
   num <- function(x) { x[x %in% c(".", "", "NA")] <- NA; suppressWarnings(as.numeric(x)) }
@@ -269,12 +330,13 @@ vcf_read_gwas <- function(path, chunk = 250000L, progress = NULL) {
     x <- readLines(con, n = chunk, warn = FALSE); if (!length(x)) break
     x <- x[nzchar(x)]; n <- n + length(x)
     t <- data.table::fread(text = x, sep = "\t", header = FALSE, colClasses = "character", select = c(1:5, 9, 10), quote = "", na.strings = character(0), showProgress = FALSE)
+    if (nrow(t) != length(x)) stop(sprintf("Line %s of the variants does not have the columns of the others, so the file is damaged or incomplete. Download it again.", format(n - length(x) + nrow(t) + 1, big.mark = ",")), call. = FALSE)   # Round 132 (A-045)
     data.table::setnames(t, c("chr", "pos", "id", "ref", "alt", "fmt", "smp"))
     v <- stats::setNames(rep(list(rep(NA_character_, nrow(t))), 6L), c("ES", "SE", "LP", "AF", "SS", "ID"))
     for (f in unique(t$fmt)) { i <- which(t$fmt == f); keys <- strsplit(f, ":", fixed = TRUE)[[1]]
       sp <- data.table::tstrsplit(t$smp[i], ":", fixed = TRUE, fill = NA_character_)
       for (k in intersect(names(v), keys)) { j <- match(k, keys); if (j <= length(sp)) v[[k]][i] <- sp[[j]] } }
-    multi <- grepl(",", t$alt, fixed = TRUE); snv <- grepl("^[ACGTacgt]$", t$ref) & grepl("^[ACGTacgt]$", t$alt)
+    multi <- grepl(",", t$alt, fixed = TRUE); snv <- grepl("^[ACGTacgt]$", t$ref) & grepl("^[ACGTacgt]$", t$alt) & toupper(t$ref) != toupper(t$alt)   # Round 133 (A-055): equal alleles are no variant
     d <- data.frame(snp = ifelse(grepl("^rs[0-9]+$", t$id), t$id, ifelse(grepl("^rs[0-9]+$", v$ID %||% ""), v$ID, paste0(t$chr, ":", t$pos))),
                     chr = sub("^chr", "", t$chr), pos = num(t$pos), ea = toupper(t$alt), oa = toupper(t$ref), beta = num(v$ES), se = num(v$SE),
                     p = 10^(-num(v$LP)), eaf = num(v$AF), n = num(v$SS), stringsAsFactors = FALSE)
@@ -286,11 +348,14 @@ vcf_read_gwas <- function(path, chunk = 250000L, progress = NULL) {
   }
   d <- as.data.frame(data.table::rbindlist(parts)); rm(parts)
   if (!nrow(d)) stop("No usable variant was read from this VCF (each row needs ES and SE for one single-nucleotide ALT allele).", call. = FALSE)
-  dup <- duplicated(d$snp); drop["duplicate"] <- sum(dup); d <- d[!dup, , drop = FALSE]
+  dup <- duplicated(d$snp); drop["duplicate"] <- sum(dup); rpt <- d[dup, , drop = FALSE]; d <- d[!dup, , drop = FALSE]   # Round 128 (A-011): kept aside for match_repeated()
+  rpt$p[!is.finite(rpt$p)] <- 2 * stats::pnorm(-abs(rpt$beta / rpt$se))[!is.finite(rpt$p)]
   d$p[!is.finite(d$p)] <- 2 * stats::pnorm(-abs(d$beta / d$se))[!is.finite(d$p)]
+  d$n[d$n %in% 0 | (is.finite(d$n) & d$n < 0)] <- NA; rpt$n[is.finite(rpt$n) & rpt$n <= 0] <- NA   # Round 133 (A-055): a sample size of 0 is unknown, not 0
   for (k in c("eaf", "n")) if (all(is.na(d[[k]]))) d[[k]] <- NULL
+  vc <- values_check(d, identical(pk$kind, "binary")); if (length(vc$block)) stop(paste(c("This VCF was not saved.", sub("P value[.]$", "P value (LP in the file is -log10 of P).", vc$block)), collapse = " "), call. = FALSE)   # Round 133 (A-055)
   rownames(d) <- NULL
-  list(data = d, peek = pk, stats = list(rows_read = n, rows_kept = nrow(d), dropped = as.list(drop), rsids = sum(grepl("^rs[0-9]+$", d$snp)),
+  list(data = d, repeated = rpt, peek = pk, stats = list(rows_read = n, rows_kept = nrow(d), dropped = as.list(drop), rsids = sum(grepl("^rs[0-9]+$", d$snp)),
        header_variants = suppressWarnings(as.numeric(pk$meta$TotalVariants %||% NA)), sample = pk$samples[1], samples = length(pk$samples)))
 }
 
@@ -300,6 +365,8 @@ fullgwas_save <- function(res, spec, sha, vcf_bytes) {
   lib <- spec$library; dest <- file.path(lib, spec$name); tmp <- file.path(lib, paste0(".", spec$name, ".partial"))
   unlink(tmp, recursive = TRUE); dir.create(tmp, recursive = TRUE)
   nanoparquet::write_parquet(res$data, file.path(tmp, "standardised.parquet"), compression = "zstd")
+  # written here, not with lib_table_write(): this runs in a background process that loads only this file
+  if (NROW(res$repeated)) { rp <- res$repeated[, names(res$data), drop = FALSE]; rownames(rp) <- NULL; nanoparquet::write_parquet(rp, file.path(tmp, "repeated_rows.parquet"), compression = "zstd") }
   f <- spec$facts; f$name <- spec$name; m <- res$peek$meta
   if (!nzchar(f$kind %||% "")) f$kind <- if (nzchar(res$peek$kind)) res$peek$kind else "continuous"
   if (!nzchar(as.character(f$ncase %||% "")) && nzchar(res$peek$ncase)) f$ncase <- res$peek$ncase

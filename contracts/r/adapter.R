@@ -49,8 +49,8 @@ resolve_params <- function(adapter, params = list()) {
       double = as.double(v), integer = as.integer(v), logical = as.logical(v),
       enum = { if (!(v %in% spec$values)) stop(p, " must be one of ", paste(spec$values, collapse = "/")); as.character(v) })
     if (length(v) != 1L || is.na(v)) stop(p, " must be a single non-missing value")
-    if (!is.null(spec$min) && v < spec$min) stop(p, " below minimum ", spec$min)
-    if (!is.null(spec$max) && v > spec$max) stop(p, " above maximum ", spec$max)
+    if (!is.null(spec$min) && v < spec$min) stop(sprintf("%s must be %s or more (%s below minimum %s)", spec$label %||% p, format(spec$min), p, format(spec$min)), call. = FALSE)
+    if (!is.null(spec$max) && v > spec$max) stop(sprintf("%s must be %s or less (%s above maximum %s)", spec$label %||% p, format(spec$max), p, format(spec$max)), call. = FALSE)
     out[[p]] <- v
   }
   out

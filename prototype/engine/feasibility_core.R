@@ -1,7 +1,7 @@
 # Feasibility engine (Round 21, FR-10): the rules of feasibility_rules.csv (ids from mr_feasibility_rules.csv) applied to the
 # facts of every pair. Each method gets a state per study: "ok" (Available), "check" (allowed, with warnings) or "locked",
 # with every rule that fired, its message and its source. Rules that need results (stage "result") are evaluated on a saved pair.
-# The adapters' own check() stays the final guard at run time; a test keeps the two from disagreeing on a block.
+# The adapters' own check() is the final guard: studio_run() calls it for every chosen method (Round 129); a test keeps the two from disagreeing on a block.
 
 FEAS_METHODS <- c("ivw_mre", "divw", "raps", "conmix", "lasso", "egger_simex", "egger", "wm", "smed", "mode", "smode", "presso", "radial", "radegger", "steiger", "loo")
 FEAS_CAUSAL <- setdiff(FEAS_METHODS, c("steiger", "loo"))
@@ -37,6 +37,8 @@ i2gx_bias_text <- function(answer = NULL) {
 #' I2GX of a set of instruments (Bowden 2016), with TwoSampleMR::Isq on the absolute exposure effects.
 feas_i2gx <- function(bx, sx) { ok <- is.finite(bx) & is.finite(sx) & sx > 0; if (sum(ok) < 2) NA_real_ else TwoSampleMR::Isq(abs(bx[ok]), sx[ok]) }
 
+#' Round 129 (A-004): the variants a method would use, the instruments left after the minimum F of the settings, as its check() counts them.
+.feas_n <- function(f, ctx) { mf <- suppressWarnings(as.numeric(ctx$params$min_f %||% 0)); if (length(mf) == 1L && is.finite(mf) && mf > 0 && length(f$f_stats)) sum(unlist(f$f_stats) >= mf) else f$instruments }
 #' One test: does rule `r` fire for method `m` on pair facts `f`? Returns NULL or a list of message values.
 .feas_test <- function(test, r, m, f, ctx) {
   thr <- suppressWarnings(as.numeric(r$threshold))
@@ -45,7 +47,7 @@ feas_i2gx <- function(bx, sx) { ok <- is.finite(bx) & is.finite(sx) & sx > 0; if
     ancestry_differs = { ax <- f$gpop_x %||% f$anc_x %||% "?"; ay <- f$gpop_y %||% f$anc_y %||% "?";   # Round 80: the GWAS populations (OpenGWAS) where known, not the clumping panel
       if (!(ax %in% c("?", "")) && !(ay %in% c("?", "")) && !identical(ax, ay)) list(ax = ax, ay = ay) },
     steiger_data = { w <- f$steiger$why %||% ""; if (nzchar(w)) list(why = w) },
-    iv_below_min = { mi <- ctx$min_ivs[[m]]; if (f$instruments < mi) list(min = mi, n = f$instruments) },
+    iv_below_min = { mi <- ctx$min_ivs[[m]]; n <- .feas_n(f, ctx); if (n < mi) list(min = mi, n = n) },
     iv_below_recommended = if (f$instruments < thr && f$instruments >= ctx$min_ivs[[m]]) list(n = f$instruments, thr = thr,
       median_note = if (m %in% c("wm", "smed") && f$instruments <= 4) " With 3 or 4 instruments the weighted and simple median gave false positives about twice as often as intended in the MR Studio calibration (about 10% instead of 5%)." else ""),   # Round 35
     mean_f_below = if (!(m %in% c("divw", "raps")) && is.finite(f$mean_f) && f$mean_f < thr) list(f = format(round(f$mean_f, 1), nsmall = 1), thr = thr),   # dIVW and MR-RAPS correct this bias (Round 37, 38)
@@ -69,7 +71,9 @@ feas_i2gx <- function(bx, sx) { ok <- is.finite(bx) & is.finite(sx) & sx > 0; if
     palindromic_dropped = { n <- f$ledger$dropped_palindromic %||% 0; if (n > 0) list(n = n) },
     palindromic_kept = { n <- if (identical(f$ledger$strand, "forward")) f$ledger$kept_palindromic %||% 0 else 0; if (n > 0) list(n = n) },   # Round 26
     binary_exposure = if (identical(f$scale_x, "log_or")) list(),
-    presso_nbdist = { nb <- suppressWarnings(as.numeric(ctx$params$nbdist %||% 1000)); if (nb <= f$instruments) list(nb = nb, n = f$instruments) },
+    presso_nbdist = { nb <- suppressWarnings(as.numeric(ctx$params$nbdist %||% 1000)); n <- .feas_n(f, ctx); if (nb <= n) list(nb = nb, n = n) },
+    presso_precision = { nb <- suppressWarnings(as.numeric(ctx$params$nbdist %||% 1000)); s <- suppressWarnings(as.numeric(ctx$params$signif %||% 0.05)); n <- .feas_n(f, ctx)   # Round 131 (A-040)
+      if (isTRUE(nb > n && n / nb > s)) list(nb = nb, n = n, p = format(signif(n / nb, 3)), s = format(s), need = as.integer(ceiling(n / s))) },
     heavy_runtime = list(),
     NULL)
 }

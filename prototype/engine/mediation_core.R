@@ -114,7 +114,7 @@ mediation_script <- function(spec) {
 
 #' Write and run the mediation script for a study. pairs: the study's pair records (with med and folder). Returns the results table, or
 #' NULL when a step has not run yet. The table is what the script writes, so the app shows exactly what the script reproduces.
-mediation_run <- function(h, pairs, ci_level = 0.95, uni_method = "ivw_mre") {
+mediation_run <- function(h, pairs, ci_level = NULL, uni_method = "ivw_mre") {
   med <- Filter(function(p) !is.null(p$med) && !is.null(p$folder), pairs); if (!length(med)) return(NULL)
   role <- function(r, m = NULL) Filter(function(p) identical(p$med$role, r) && (is.null(m) || identical(p$med$m, m)), med)
   tot <- role("total"); if (!length(tot)) return(NULL); f0 <- tot[[1]]$med; ms <- unlist(f0$ms)
@@ -123,7 +123,9 @@ mediation_run <- function(h, pairs, ci_level = 0.95, uni_method = "ivw_mre") {
     list(id = xs[2], label = ds_label(ds_lib_id(xs[2]), (unlist(d[[1]]$exNames) %||% xs)[2]), xm = a[[1]]$folder, direct = d[[1]]$folder) })   # Round 119 (I-121): dataset trait and ID
   if (any(vapply(mm, is.null, TRUE))) return(NULL)
   jt <- role("joint"); x_id <- strsplit(.mv_ids(h, mm[[1]]$direct), "|", fixed = TRUE)[[1]][1]
-  sc <- tryCatch(.est_df(pair_payload(h$dir, tot[[1]]$folder))$scale[1], error = function(e) "beta")
+  te <- tryCatch(.est_df(pair_payload(h$dir, tot[[1]]$folder)), error = function(e) NULL); sc <- te$scale[1] %||% "beta"
+  # Round 131 (A-027): the level the steps ran with (that of the total effect), so reopening the study or building the package keeps it
+  if (is.null(ci_level)) { ci_level <- suppressWarnings(as.numeric(te$ci_level[1] %||% 0.95)); if (!length(ci_level) || !is.finite(ci_level)) ci_level <- 0.95 }
   # Round 119 (I-296): every step must have run on the same scale of each dataset; a conversion to log odds ratios between runs would
   # combine two scales, so the analysis stops and says which pairs to run again. Results from a scale changed since are marked.
   fo <- unique(c(vapply(c(tot, med), `[[`, "", "folder"))); st <- pairs_scale_state(h$dir, fo)
@@ -156,21 +158,22 @@ mediation_forest_df <- function(res) {
   else { d$unit <- "effect on outcome per unit of exposure"; d$ratio <- FALSE }
   d
 }
-mediation_legend <- function(spec, n) sprintf("Figure %d. Mediation of the effect of %s on %s: the total effect (univariable IVW), and for each mediator the direct effect (MVMR-IVW) and the indirect effect by the product and by the difference of coefficients, with 95%% confidence intervals (delta method).", as.integer(n), spec$x_label, spec$y_label)
+mediation_legend <- function(spec, n) sprintf("Figure %d. Mediation of the effect of %s on %s: the total effect (univariable IVW), and for each mediator the direct effect (MVMR-IVW) and the indirect effect by the product and by the difference of coefficients, with %s confidence intervals (delta method).", as.integer(n), spec$x_label, spec$y_label, .pct(spec$ci_level %||% 0.95))
 
 # ---- report text ----
 MEDIATION_METHODS_TEXT <- "Mediation was assessed with Mendelian randomization [Carter 2021]. The total effect of the exposure on the outcome was estimated by univariable MR, the effect of the exposure on each mediator by univariable MR with the exposure's instruments, and the direct effect of the exposure and the effect of each mediator given the exposure by multivariable MR (MVMR-IVW) with the instruments of both [Sanderson 2019]. The indirect effect was estimated by the product of coefficients (two-step MR: the effect of the exposure on the mediator times the effect of the mediator on the outcome given the exposure) and by the difference in coefficients (total minus direct effect), and the proportion mediated as the indirect effect divided by the total effect; standard errors were obtained with the delta method, treating the estimates as independent, as is usual with summary data [Carter 2019]."
 MEDIATION_LIMITS_TEXT <- "The mediation estimates assume no interaction between the exposure and the mediator, linear effects, valid instruments for both the exposure and the mediator, and no overlap between the samples of the exposure, mediator and outcome GWAS; the delta-method intervals ignore the correlation between the estimates. A proportion mediated is hard to interpret when the total effect is small or its confidence interval includes zero, or when the direct and indirect effects have opposite signs."
 mediation_results_text <- function(res, spec) {
   if (is.null(res) || !nrow(res)) return(character())
-  log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %s (%s CI %s to %s)", .fnum(exp(r$estimate), 2), "95%", .fnum(exp(r$ci_lower), 2), .fnum(exp(r$ci_upper), 2)) else sprintf("%s (%s CI %s to %s)", .fnum(r$estimate), "95%", .fnum(r$ci_lower), .fnum(r$ci_upper))   # Round 117 (I-62)
+  lvl <- .pct(spec$ci_level %||% 0.95)   # Round 131 (A-027)
+  log_or <- identical(spec$scale, "log_or"); f <- function(r) if (log_or) sprintf("OR %s (%s CI %s to %s)", .fnum(exp(r$estimate), 2), lvl, .fnum(exp(r$ci_lower), 2), .fnum(exp(r$ci_upper), 2)) else sprintf("%s (%s CI %s to %s)", .fnum(r$estimate), lvl, .fnum(r$ci_lower), .fnum(r$ci_upper))   # Round 117 (I-62)
   tt0 <- res[res$quantity == "total", ][1, ]; weak <- isTRUE(tt0$ci_lower <= 0 && tt0$ci_upper >= 0)   # Round 116 (I-29)
-  pc <- function(r) if (weak) "not estimable" else gsub("-0%", "0%", sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, "95%", 100 * r$ci_lower, 100 * r$ci_upper), fixed = TRUE)
+  pc <- function(r) if (weak) "not estimable" else gsub("-0%", "0%", sprintf("%.0f%% (%s CI %.0f%% to %.0f%%)", 100 * r$estimate, lvl, 100 * r$ci_lower, 100 * r$ci_upper), fixed = TRUE)
   g <- function(m, me, q) res[res$mediator == m & res$method == me & res$quantity == q, , drop = FALSE]
   out <- sprintf("Mediation of the effect of %s on %s. Total effect: %s.", spec$x_label, spec$y_label, f(res[res$quantity == "total", ][1, ]))
   for (m in setdiff(unique(res$mediator), c("(none)", "(all together)"))) {
     out <- c(out, sprintf("Through %s: effect of the exposure on the mediator %s; effect of the mediator on the outcome given the exposure %s; direct effect %s; indirect effect %s by the product of coefficients and %s by the difference in coefficients; proportion mediated %s (product) and %s (difference).",
-      m, sprintf("%s (%s CI %s to %s%s)", .fnum(g(m, "two-step", "exposure on mediator")$estimate), "95%", .fnum(g(m, "two-step", "exposure on mediator")$ci_lower), .fnum(g(m, "two-step", "exposure on mediator")$ci_upper), .med_unit(spec, m)),
+      m, sprintf("%s (%s CI %s to %s%s)", .fnum(g(m, "two-step", "exposure on mediator")$estimate), lvl, .fnum(g(m, "two-step", "exposure on mediator")$ci_lower), .fnum(g(m, "two-step", "exposure on mediator")$ci_upper), .med_unit(spec, m)),
       f(g(m, "two-step", "mediator on outcome given exposure")), f(g(m, "MVMR", "direct")), f(g(m, "product", "indirect")), f(g(m, "difference", "indirect")),
       pc(g(m, "product", "proportion mediated")), pc(g(m, "difference", "proportion mediated"))))
     sens <- med_robust_flag(res, m)   # Round 118 (I-103): the exposure-on-mediator estimate by the weighted median, as a sensitivity row

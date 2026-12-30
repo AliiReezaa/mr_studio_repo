@@ -87,6 +87,6 @@ MRAPSS_METHODS_TEXT <- "The causal effect was also estimated with MR-APSS [Hu 20
 mrapss_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); r <- res[1, ]
-  sprintf("MR-APSS (%d instruments at P < 5e-5, corrected for selection bias, pleiotropy and sample structure), on the standardised scale: %s on %s %.3f (95%% CI %.3f to %.3f; P = %s).",
-          r$instruments, l[["x"]], l[["y"]], r$estimate, r$ci_lower, r$ci_upper, format(signif(r$p, 2)))
+  sprintf("MR-APSS (%d instruments at P < 5e-5, corrected for selection bias, pleiotropy and sample structure), on the standardised scale: %s on %s %.3f (95%% CI %.3f to %.3f; P %s).",
+          r$instruments, l[["x"]], l[["y"]], r$estimate, r$ci_lower, r$ci_upper, .peq(r$p))
 }

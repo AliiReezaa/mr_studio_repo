@@ -323,7 +323,7 @@ outlier_lookup <- function(ol, jwt, backend = ogw_backend(), exclude = character
     if (!is.null(ph)) {
       ph <- ph[is.finite(suppressWarnings(as.numeric(ph$p))) & as.numeric(ph$p) < OUTLIER_PHEWAS_P & !(ph$id %in% exclude), , drop = FALSE]
       for (i in seq_len(nrow(out))) { x <- ph[ph$rsid == out$variant_id[i], , drop = FALSE]; x <- x[order(as.numeric(x$p)), , drop = FALSE]; x <- x[!duplicated(x$trait), , drop = FALSE]
-        out$n_other_traits[i] <- nrow(x); out$top_other_traits[i] <- if (nrow(x)) paste(sprintf("%s (P = %s)", x$trait[seq_len(min(5, nrow(x)))], formatC(as.numeric(x$p[seq_len(min(5, nrow(x)))]), digits = 2, format = "e")), collapse = "; ") else "" } } }
+        out$n_other_traits[i] <- nrow(x); out$top_other_traits[i] <- if (nrow(x)) paste(sprintf("%s (P %s)", x$trait[seq_len(min(5, nrow(x)))], .peq(x$p[seq_len(min(5, nrow(x)))], function(z) formatC(z, digits = 2, format = "e"))), collapse = "; ") else "" } } }
   list(rows = out, notes = notes, date = format(Sys.Date()), skipped = setdiff(ids, rs), sources = c(genes = "Ensembl VEP REST, GRCh37", traits = sprintf("OpenGWAS PheWAS (ieugwasr::phewas), P < %s", format(OUTLIER_PHEWAS_P))))
 }
 

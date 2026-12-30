@@ -130,10 +130,10 @@ LHCMR_METHODS_TEXT <- "Causal effects in both directions were also estimated wit
 lhcmr_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(p) res[res$parameter == p, ][1, ]
-  f <- function(r) sprintf("%.3f (95%% CI %.3f to %.3f; P = %s)", r$estimate, r$ci_lower, r$ci_upper, format(signif(r$p, 2)))
+  f <- function(r) sprintf("%.3f (95%% CI %.3f to %.3f; P %s)", r$estimate, r$ci_lower, r$ci_upper, .peq(r$p))
   tx <- g("tX"); ty <- g("tY")
-  sprintf("LHC-MR (%s variants, every tenth used): %s on %s %s, and %s on %s %s; latent confounder effects %.3f on %s and %.3f on %s (P = %s and %s); cross-trait intercept %.3f.%s",
-          format(res$variants[1], big.mark = ","), l[["x"]], l[["y"]], f(g("axy")), l[["y"]], l[["x"]], f(g("ayx")), tx$estimate, l[["x"]], ty$estimate, l[["y"]], format(signif(tx$p, 2)), format(signif(ty$p, 2)), g("iXY")$estimate,
+  sprintf("LHC-MR (%s variants, every tenth used): %s on %s %s, and %s on %s %s; latent confounder effects %.3f on %s and %.3f on %s (P %s and %s); cross-trait intercept %.3f.%s",
+          format(res$variants[1], big.mark = ","), l[["x"]], l[["y"]], f(g("axy")), l[["y"]], l[["x"]], f(g("ayx")), tx$estimate, l[["x"]], ty$estimate, l[["y"]], .peq(tx$p), .peq(ty$p), g("iXY")$estimate,
           if (any(res$bimodal)) " The jackknife distribution of at least one parameter was bimodal, which the authors read as two competing solutions; interpret with care." else "")
 }
 
@@ -170,7 +170,7 @@ lhcmr_pair_start <- function(h, pair, root = studies_root(), engine = getOption(
     "st <- function(state, msg = '') writeLines(jsonlite::toJSON(list(state = state, msg = msg, pid = Sys.getpid(), time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), auto_unbox = TRUE), sf)",
     "invisible(tools::psnice(value = 15L))   # low priority, so the computer stays responsive during the one to two hours",
     "tryCatch({ options(mrgui.engine_dir = engine); source(file.path(engine, 'studio_core.R')); load_contracts(find_contracts_dir(engine))",
-    "  for (f in c('resource_core.R', 'import_core.R', 'ld_core.R', 'ldsc_core.R', 'lhcmr_runner.R', 'lhcmr_core.R')) source(file.path(engine, f))",
+    "  for (f in c('resource_core.R', 'import_core.R', 'fullgwas_core.R', 'ld_core.R', 'ldsc_core.R', 'lhcmr_runner.R', 'lhcmr_core.R')) source(file.path(engine, f))",
     "  mem_guard_start(Sys.getpid(), sf)   # a separate process stops the run if free memory falls too low",
     "  st('running', 'Preparing the data and the starting points.')   # records this process, so a closed app is noticed later",
     "  pair <- jsonlite::fromJSON(pj); lhcmr_pair_run(list(dir = sdir), pair, root = root, cores = cores); st('done')",

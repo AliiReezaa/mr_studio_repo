@@ -120,6 +120,6 @@ CAUSE_METHODS_TEXT <- "The causal effect was also assessed with CAUSE [Morrison 
 cause_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); r <- res[1, ]
-  sprintf("CAUSE (%d variants): the causal model %s the sharing model (P = %s); %s on %s gamma %.2f (95%% credible interval %.2f to %.2f).",
-          r$instruments, if (r$p < 0.05) "fitted better than" else "did not fit better than", format(signif(r$p, 2)), l[["x"]], l[["y"]], r$gamma, r$gamma_lower, r$gamma_upper)
+  sprintf("CAUSE (%d variants): the causal model %s the sharing model (P %s); %s on %s gamma %.2f (95%% credible interval %.2f to %.2f).",
+          r$instruments, if (r$p < 0.05) "fitted better than" else "did not fit better than", .peq(r$p), l[["x"]], l[["y"]], r$gamma, r$gamma_lower, r$gamma_upper)
 }

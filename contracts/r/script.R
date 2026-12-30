@@ -6,8 +6,9 @@
 # ---- number and string formatting for generated code --------------------------
 .q <- function(x) encodeString(as.character(x), quote = "\"")      # R string literal
 .num <- function(x) {                                              # R number literal, must round-trip
-  s <- as.character(x)
-  if (!identical(as.numeric(s), as.numeric(x))) stop("parameter value does not round-trip as text: ", x)
+  s <- as.character(x)                                             # up to 15 digits; 17 always give the same number back
+  if (!identical(as.numeric(s), as.numeric(x))) s <- sprintf("%.17g", as.numeric(x))
+  if (!identical(as.numeric(s), as.numeric(x))) stop("A setting could not be written into the script exactly: ", x)
   s
 }
 
@@ -513,7 +514,8 @@ read_method_results <- function(pair_dir, method_id) {
     x <- a[[nm]]; y <- b[[nm]]
     both_na <- is.na(x) & is.na(y)
     if (any(is.na(x) != is.na(y))) return(Inf)
-    ok <- !both_na
+    ok <- !both_na & !(is.infinite(x) & is.infinite(y) & sign(x) == sign(y))   # Round 131 (A-037): equal infinite values are identical (Inf - Inf is not a number and stopped the check)
+    if (any(ok & (is.infinite(x) | is.infinite(y)))) return(Inf)
     if (any(ok)) d <- max(d, abs(x[ok] - y[ok]) / pmax(abs(y[ok]), .Machine$double.xmin))
   }
   d

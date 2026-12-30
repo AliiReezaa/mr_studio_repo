@@ -185,7 +185,7 @@ ensembl_annotate <- function(rsids, build = "GRCh37") {
     if (is.null(r) || httr::status_code(r) != 200) break
     g <- httr::content(r, as = "parsed"); if (!length(g)) { if (w == 2e6) d$gene[i] <- "no protein-coding gene within 2 Mb"; next }
     dist <- vapply(g, function(x) max(0, x$start - d$pos[i], d$pos[i] - x$end), 0); k <- which.min(dist); d$gene[i] <- g[[k]]$external_name %||% g[[k]]$id; d$distance_kb[i] <- round(dist[k] / 1000, 1); d$biotype[i] <- g[[k]]$biotype %||% "protein_coding"; break }
-  rownames(d) <- NULL; d
+  rownames(d) <- NULL; attr(d, "failed") <- B$failed; attr(d, "err") <- B$err; d
 }
 .ogw_intergenic_genes <- function(d) {
   for (i in which(is.na(d$gene) & !is.na(d$chr) & is.finite(d$pos))) for (w in c(5e5, 2e6)) {
@@ -197,7 +197,7 @@ ensembl_annotate <- function(rsids, build = "GRCh37") {
     dist <- vapply(g, function(x) max(0, x$start - d$pos[i], d$pos[i] - x$end), 0); k <- which.min(dist)
     nm <- g[[k]]$external_name %||% g[[k]]$id; d$gene[i] <- sprintf("%s (%s kb away)", nm, format(round(dist[k] / 1000))); break
   }
-  attr(d, "failed") <- B$failed; attr(d, "err") <- B$err; d
+  d
 }
 ogw_backend <- function() getOption("mrgui.ogw_backend", .ogw_real_backend())
 
@@ -537,7 +537,8 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
 .ogw_clean_rows <- function(d, what) {
   n0 <- nrow(d); d$ea <- toupper(as.character(d$ea)); d$oa <- toupper(as.character(d$oa))
   bad_allele <- !(grepl("^[ACGT]$", d$ea) & grepl("^[ACGT]$", d$oa)); bad_num <- !(is.finite(d$beta) & is.finite(d$se) & d$se > 0)
-  no_id <- is.na(d$snp) | !nzchar(d$snp); dup <- duplicated(d$snp)
+  no_id <- is.na(d$snp) | !nzchar(d$snp)
+  ok_ <- !bad_allele & !bad_num & !no_id; dup <- rep(FALSE, n0); dup[ok_] <- duplicated(d$snp[ok_])   # Round 128 (A-011): among the usable rows
   keep <- !bad_allele & !bad_num & !no_id & !dup
   w <- character()
   if (any(bad_allele)) w <- c(w, sprintf("%d %s dropped: not single-letter SNPs (insertions or deletions).", sum(bad_allele), if (sum(bad_allele) == 1) "variant was" else "variants were"))
@@ -769,7 +770,8 @@ ogw_check_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = 
                     proxy_snp = ifelse(isprox, as.character(col("proxy_snp.outcome")), ""), stringsAsFactors = FALSE)
   std$n[!is.finite(std$n)] <- meta$sample_size
   # a direct hit is preferred over a proxy for the same instrument
-  std <- std[order(std$proxy_snp != ""), , drop = FALSE]
+  # Round 128 (A-011): then a row with the alleles of the instrument, when the outcome holds the variant more than once
+  xi <- match(std$snp, a$ex$data$snp); std <- std[order(std$proxy_snp != "", !same_alleles(std$ea, std$oa, a$ex$data$ea[xi], a$ex$data$oa[xi])), , drop = FALSE]
   cl <- .ogw_clean_rows(std, "outcome"); std <- cl$d; rownames(std) <- NULL
   w <- cl$warnings
   found <- sum(std$snp %in% snps); n_prox <- sum(std$proxy_snp != "" & std$snp %in% snps); missing <- setdiff(snps, std$snp)

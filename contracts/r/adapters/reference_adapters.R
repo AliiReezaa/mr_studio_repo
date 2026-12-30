@@ -8,6 +8,13 @@
   d[ok, , drop = FALSE]
 }
 
+# Round 129 (A-004): the variants a method works on: the usable ones left after the minimum-F filter (setting min_f), as its script
+# counts them. check() and run() both use it, so a limit is judged on the same number of variants the calculation gets.
+.usable_f <- function(d, params) {
+  d <- .usable(d); mf <- params$min_f
+  if (is.null(mf) || !is.finite(mf) || mf <= 0) d else d[which((d$beta_x / d$se_x)^2 >= mf), , drop = FALSE]
+}
+
 .common_warnings <- function(d) {
   codes <- character(); msgs <- character()
   f <- (d$beta_x / d$se_x)^2
@@ -30,14 +37,14 @@ ADAPTER_IVW_MRE <- mrgui_adapter(
   stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = .ci_param,
   check = function(input, params) {
-    d <- .usable(input$data)
+    d <- .usable_f(input$data, params)
     if (nrow(d) < 2) return(verdict("block", "FEAS_TOO_FEW_IVS",
       sprintf("IVW needs at least 2 usable instruments; %d available.", nrow(d))))
     w <- .common_warnings(d)
     verdict(if (length(w$codes)) "warn" else "ok", w$codes, w$messages)
   },
   run = function(input, params, ctx) {
-    d <- .usable(input$data)
+    d <- .usable_f(input$data, params)
     fit <- summary(stats::lm(beta_y ~ -1 + beta_x, data = d, weights = 1 / d$se_y^2))
     b <- fit$coefficients["beta_x", "Estimate"]
     se <- fit$coefficients["beta_x", "Std. Error"]
@@ -59,14 +66,14 @@ ADAPTER_EGGER <- mrgui_adapter(
   stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = .ci_param,
   check = function(input, params) {
-    d <- .usable(input$data)
+    d <- .usable_f(input$data, params)
     if (nrow(d) < 3) return(verdict("block", "FEAS_TOO_FEW_IVS",
       sprintf("MR-Egger needs at least 3 usable instruments; %d available.", nrow(d))))
     w <- .common_warnings(d)
     verdict(if (length(w$codes)) "warn" else "ok", w$codes, w$messages)
   },
   run = function(input, params, ctx) {
-    d <- .usable(input$data)
+    d <- .usable_f(input$data, params)
     s <- ifelse(d$beta_x == 0, 1, sign(d$beta_x))      # C5.2: orient to positive beta_x
     d$beta_y <- d$beta_y * s; d$beta_x <- abs(d$beta_x)
     fit <- summary(stats::lm(beta_y ~ beta_x, data = d, weights = 1 / d$se_y^2))
