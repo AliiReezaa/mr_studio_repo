@@ -7684,9 +7684,11 @@ local({   # I-427: what a check found is there for the download, which runs in a
   g <- list.files(.ogw_prev_dir(), full.names = TRUE); file.rename(g, sub("_[0-9.]+_", sprintf("_%.6f_", as.numeric(Sys.time()) - 3700), g))
   expect("Round 121 I-427: a kept check is dropped after an hour", length(g) == 1L && is.null(.ogw_prev_take("exposure", "ieu-a-2", pr)) && !length(list.files(.ogw_prev_dir())))
 })
+# Round 125 (I-527): the queued run now resolves its settings with check_opts_for, like every other reader, instead of the bare
+# stored ones. That is what this test asserted before, and it was the line that let B06 be checked at 133 instruments and run at 104.
 expect("Round 121: the settings reach every reading of the data: background jobs, the window's own actions and a queued run", {
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n")
-  grepl("check_opts_use(check_opts_for(h, x$a))", bg, fixed = TRUE) && grepl("check_opts_use(check_opts_for(rv$h, a))", ap, fixed = TRUE) && grepl("a$check <- rq$check", ap, fixed = TRUE) && grepl("rq$check <- check_opts_get(rv$h)", ap, fixed = TRUE) && grepl("check_opts_save = {", ap, fixed = TRUE) })
+  grepl("check_opts_use(check_opts_for(h, x$a))", bg, fixed = TRUE) && grepl("check_opts_use(check_opts_for(rv$h, a))", ap, fixed = TRUE) && grepl("a$check <- rq$check", ap, fixed = TRUE) && grepl("rq$check <- check_opts_for(rv$h, a)", ap, fixed = TRUE) && grepl("check_opts_save = {", ap, fixed = TRUE) })
 if (nzchar(Sys.which("node"))) local({
   f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
