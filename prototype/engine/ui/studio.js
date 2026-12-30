@@ -3820,7 +3820,11 @@ function pairSpec(i) {
   const p = S.pairs[i], f = (S.facts || []).find((x) => x.ex_id === p.ex && x.out_id === p.out), withSt = !p.mv && S.steiger && S.methods.indexOf('ivw_mre') >= 0 && steigerPair(f).ok, withLoo = !p.mv && S.loo && S.methods.indexOf('ivw_mre') >= 0 && !(f && f.instruments < 3);
   // Round 118 (I-75, I-76): a run that only adds methods (Add them and run again) keeps every method the pair already has, with its settings
   const had = S.run && S.run.keep ? pairRan(p) : [], ms = Array.from(new Set(had.concat(S.methods.filter((m) => METHODS.find((x) => x.id === m && x.built && !!x.mv === !!p.mv && methodState(x).st !== 'locked')))));
-  return { i: i, ex: p.ex, out: p.out, rev: !!p.rev, revOf: p.revOf || null, pthr: p.pthr || null,   // Round 125 (I-517): revOf travels with the pair, so the saved record can hold it methods: ms.concat(withSt ? ['steiger'] : []).concat(withLoo ? ['loo'] : []), params: S.params, med: p.med || null,
+  // Round 125 (I-517): revOf travels with the pair, so the saved record can hold it
+  // Round 125 (I-524): methods, params and med are on their own line. A comment put after revOf on the line below swallowed them,
+  // pairSpec returned no methods, and startRun threw on methods.length, so Run analysis did nothing at all in build 104.
+  return { i: i, ex: p.ex, out: p.out, rev: !!p.rev, revOf: p.revOf || null, pthr: p.pthr || null,
+    methods: ms.concat(withSt ? ['steiger'] : []).concat(withLoo ? ['loo'] : []), params: S.params, med: p.med || null,
     prev: { x: prevOk(S.prev[p.ex]) ? S.prev[p.ex] : null, y: prevOk(S.prev[p.out]) ? S.prev[p.out] : null } };
 }
 function runMark(i, at) { const r = S.run, p = S.pairs[i]; if (!r || !p) return; r.t0 = Date.now(); r.mk = 0; r.mn = 0; r.ph = ''; r.m1t = 0; r.rk = 0; r.rn = 0; r.fk = 0; r.s1 = 0; r.busy = true; r.log.push((at || clock24(new Date())) + '  Pair ' + (i + 1) + ': starting ' + p.exName + ' → ' + p.outName); }

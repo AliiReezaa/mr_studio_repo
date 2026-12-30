@@ -2357,7 +2357,11 @@ local({
     m <- gregexpr("(?<![:'\"\\\\])//", l, perl = TRUE)[[1]]; if (m[1] < 0) return(FALSE)
     for (k in m) { before <- substr(l, 1, k - 1); q <- function(ch) lengths(regmatches(before, gregexpr(ch, before, fixed = TRUE)))
       if (q("'") %% 2 || q('"') %% 2 || q("`") %% 2) next
-      after <- substr(l, k + 2, nchar(l)); return(grepl("\\S", before) && grepl("(break;|render\\(\\);|\\bS\\.[A-Za-z]+ = )", after)) }
+      after <- substr(l, k + 2, nchar(l))
+      # Round 125 (I-524): a comment that swallows the rest of an object literal parses fine, so the statement patterns below missed it.
+      # When the code before the comment ends with a comma, the object is still open and a "name: value" after it is swallowed code.
+      prop <- grepl(",\\s*$", before) && grepl("[A-Za-z_$][A-Za-z0-9_$]*: *[A-Za-z_$({[]", after)
+      return(grepl("\\S", before) && (prop || grepl("(break;|render\\(\\);|\\bS\\.[A-Za-z]+ = )", after))) }
     FALSE }, TRUE))
   expect("Round 78: no trailing comment in the screen code swallows statements (the bug that kept the Check screen from finishing)", !length(bad) || { cat("  lines:", bad, "\n"); FALSE })
 })
@@ -8281,5 +8285,17 @@ expect("Round 125 I-520: GRAPPLE is blocked below the 8 variants its own diagnos
   sub <- function(k) { x <- din$input; x$data <- dd[seq_len(k), ]; x }
   pr <- resolve_params(ADAPTER_GRAPPLE_V11, list())
   identical(ADAPTER_GRAPPLE_V11$check(sub(5), pr)$status, "block") && !identical(ADAPTER_GRAPPLE_V11$check(sub(8), pr)$status, "block") })
+
+# Round 125 (I-524): the comment added for I-517 swallowed the rest of pairSpec's object, so every pair was sent without methods and
+# Run analysis did nothing at all in build 104. The pieces are checked on their own line, not as the prefix of the line above them.
+local({
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8")
+  k <- which(grepl("function pairSpec(i) {", js, fixed = TRUE))[1]
+  body <- paste(js[k:(k + 8)], collapse = "\n")
+  expect("Round 125 I-524: pairSpec still gives each pair its methods, params and med, on a line no comment can swallow",
+    !is.na(k) &&
+    any(grepl("^ *methods: ms\\.concat\\(withSt", js[k:(k + 8)])) &&
+    grepl("params: S.params", body, fixed = TRUE) && grepl("med: p.med || null", body, fixed = TRUE))
+})
 
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
