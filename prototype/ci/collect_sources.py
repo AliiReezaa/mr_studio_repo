@@ -116,7 +116,7 @@ def fetch_source(s, dest, quick=20, patient_mirror=60):
     cut-off download); a complete file with another checksum is a different file. Returns the address, the checksum and the reasons
     for the addresses that failed (printed by the caller only when the whole entry fails)."""
     errors, retry = [], []
-    urls = gnu_alternatives(cran_current_first(s["urls"]))
+    urls = cran_mirrors(gnu_alternatives(cran_current_first(s["urls"])))
     for patient in (False, True):
         for u in (urls if not patient else retry):
             own = u in s["urls"]
@@ -150,6 +150,29 @@ def cran_current_first(urls):
     def archived(u):
         return bool(re.search(r"/src/contrib/Archive/[^/]+/[^/]+$", u))
     return [u for u in urls if not archived(u)] + [u for u in urls if archived(u)]
+
+
+def cran_mirrors(urls):
+    """Round 125: on 30 December the build stopped because digest 0.6.39 gave HTTP 404 at both of the recipe's CRAN addresses,
+    while the file was there minutes later: cloud.r-project.org is a content delivery network, and one of its nodes can answer 404
+    for a file that exists. A 404 is permanent to the downloader, so that package was recorded as MISSING and the source archive
+    was incomplete. Every CRAN address now carries three alternatives of the same file: the CRAN host itself (no CDN), Posit's
+    package manager, and the GitHub mirror of CRAN, which tags every version. The order is kept, so nothing changes when the first
+    address answers."""
+    out = []
+    for u in urls:
+        out.append(u)
+        m = re.search(r"^https?://[^/]+/src/contrib/(?:Archive/[^/]+/)?([^/]+)_([^/]+)\.tar\.gz$", u)
+        if not m:
+            continue
+        pkg, ver = m.group(1), m.group(2)
+        for alt in (f"https://cran.r-project.org/src/contrib/{pkg}_{ver}.tar.gz",
+                    f"https://cran.r-project.org/src/contrib/Archive/{pkg}/{pkg}_{ver}.tar.gz",
+                    f"https://packagemanager.posit.co/cran/latest/src/contrib/{pkg}_{ver}.tar.gz",
+                    f"https://github.com/cran/{pkg}/archive/refs/tags/{ver}.tar.gz"):
+            if alt not in urls and alt not in out:
+                out.append(alt)
+    return out
 
 
 def recipe_only(recipe_dir):

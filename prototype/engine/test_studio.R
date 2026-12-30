@@ -6025,7 +6025,7 @@ local({
     alt <- identical(o, paste(rep("True", 9), collapse = " "))
   } else alt <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
   expect("Round 119 I-182: a GNU source is also tried on the GNU mirror network and three full GNU mirrors (checksum still required), and the failed addresses are printed when a source stays missing",
-    isTRUE(alt) && grepl("urls = gnu_alternatives(cran_current_first(s[\"urls\"]))", src, fixed = TRUE) && grepl("res = fetch(u, dest, tries=1, deadline=300 if own else 120, timeout=quick, errors=errors, info=info)", src, fixed = TRUE) && !grepl("quiet=u != urls[-1]", src, fixed = TRUE))
+    isTRUE(alt) && grepl("urls = cran_mirrors(gnu_alternatives(cran_current_first(s[\"urls\"])))", src, fixed = TRUE) && grepl("res = fetch(u, dest, tries=1, deadline=300 if own else 120, timeout=quick, errors=errors, info=info)", src, fixed = TRUE) && !grepl("quiet=u != urls[-1]", src, fixed = TRUE))
 })
 # Round 119 (I-183 to I-211): build-80 log review. Each finding fixed at its cause; these tests check the fixes.
 local({
@@ -6124,7 +6124,12 @@ local({
       "    r1 = c.fetch(base + '/f.tgz', w / 'o1', timeout=20, errors=errs); r2 = c.fetch(base + '/gone.tgz', w / 'o2', tries=1, timeout=20, errors=errs)",
       "u = ['https://cran.r-project.org/src/contrib/Archive/abind/abind_1.4-8.tar.gz', 'https://cran.r-project.org/src/contrib/abind_1.4-8.tar.gz', 'https://x.org/y.tgz']",
       "ok = [r1 == 'checked', r2 is None, len(errs) == 1 and 'gone.tgz' in errs[0] and '404' in errs[0], buf.getvalue() == '',",
-      "      c.cran_current_first(u) == [u[1], u[2], u[0]], c.cran_current_first(u[2:]) == u[2:]]",
+      "      c.cran_current_first(u) == [u[1], u[2], u[0]], c.cran_current_first(u[2:]) == u[2:],",
+      "      # Round 125: a CRAN address carries alternatives of the same file, because one node of the CDN answered 404 for a file that was there",
+      "      c.cran_mirrors(['https://cloud.r-project.org/src/contrib/digest_0.6.39.tar.gz'])[0] == 'https://cloud.r-project.org/src/contrib/digest_0.6.39.tar.gz',",
+      "      [x for x in c.cran_mirrors(['https://cloud.r-project.org/src/contrib/digest_0.6.39.tar.gz']) if 'cran.r-project.org/src/contrib/digest_0.6.39' in x] != [],",
+      "      [x for x in c.cran_mirrors(['https://cloud.r-project.org/src/contrib/digest_0.6.39.tar.gz']) if 'packagemanager.posit.co' in x] != [],",
+      "      c.cran_mirrors(['https://example.org/a.tar.gz']) == ['https://example.org/a.tar.gz']]",
       "import hashlib; good = hashlib.sha256(b'abc').hexdigest(); hits = {'n': 0}",
       "class H(http.server.BaseHTTPRequestHandler):",
       "    def log_message(self, *a): pass",
@@ -6143,7 +6148,7 @@ local({
       "       any('flaky.tgz' in x and '503' in x for x in e1), buf.getvalue() == '']",
       "h2.shutdown(); h.shutdown(); print(' '.join(str(x) for x in ok))"), f)
     o <- suppressWarnings(system2(py, c("-I", shQuote(f), shQuote(w), shQuote(ci)), stdout = TRUE, stderr = FALSE)); unlink(c(w, f), recursive = TRUE); unlink(file.path(ci, "__pycache__"), recursive = TRUE)
-    beh <- identical(o, paste(rep("True", 13), collapse = " "))
+    beh <- identical(o, paste(rep("True", 17), collapse = " "))
   } else beh <- !identical(Sys.getenv("GITHUB_ACTIONS"), "true")
   at <- function(s) regexpr(s, wf, fixed = TRUE)[1]
   ord <- at("- name: Bundle PLINK 1.9") < at("- name: Record the build number") && at("- name: Record the build number") < at("- name: Start the screen logic and server tests") &&
