@@ -7685,7 +7685,7 @@ if (nzchar(Sys.which("node"))) local({
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
 const line = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('\n', i)).replace('const ', 'var '); };
 let sent = [], went = [], tops = 0; global.send = (t, p) => sent.push([t, p]); global.go = (s) => went.push(s); global.render = () => 0; global.window = { scrollTo: () => { tops++; } }; global.esc = String; global.INP = '';
-eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'chkSend', 'chkApplied', 'impNext'].map(grab).join('\n'));
+eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'jointNote', 'chkSend', 'chkApplied', 'impNext'].map(grab).join('\n'));
 global.S = { pairs: [{ ex: 'lib:a', out: 'lib:b' }], screen: 'check' }; const b1 = chkBox(); S.pairs = [{ ex: 'demo', out: 'd' }]; const b0 = chkBox();
 S.pairs = [{ ex: ['lib:a', 'lib:c'], out: 'lib:b', mv: true, mvReady: true }]; S.revFailed = [{ ex: ['lib:a', 'lib:d'], out: 'lib:b', mv: true, revFail: 'x', mvReady: true }]; S.facts = [1]; const b2 = chkBox();
 chkSend({ mv_kb: '1000' }); const busy = S.chkBusy; chkApplied({ ok: false, msg: 'bad', opts: CHK_DEF }); const kept = S.facts.length === 1 && S.chkMsg === 'bad' && !S.chkBusy && went.length === 0;
@@ -7861,7 +7861,7 @@ const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j
 const line = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('\n', i)).replace('const ', 'var '); };
 const kase = (n) => { const i = src.indexOf(" case '" + n + "': {"); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(src.indexOf('{', i), j + 1); };
 let sent = []; global.send = (t, p) => sent.push([t, p]); global.render = () => 0; global.esc = String; global.INP = ''; global.document = { getElementById: () => null };
-eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'chkSend'].map(grab).join('\n'));
+eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'jointNote', 'chkSend'].map(grab).join('\n'));
 const act = new Function('a', 'v', 'S', 'chkOpts', 'chkSend', 'render', 'CHK_DEF', 'document', 'do ' + kase('chk_save') + ' while (false);'), click = (a, v) => act(a, v, S, chkOpts, chkSend, render, CHK_DEF, document);
 global.S = { pairs: [{ ex: ['lib:a', 'lib:c'], exNames: ['Aa', 'Cc'], out: 'lib:b', mv: true, mvReady: true }], screen: 'check', facts: [1] }; const b1 = chkBox();
 click('chk_inst', 'lib:c'); const b2 = chkBox(), quiet = sent.length === 0; click('chk_save'); const p = JSON.stringify(sent[0] || []);
@@ -8282,9 +8282,9 @@ if (requireNamespace("MendelianRandomization", quietly = TRUE))
       grepl("does not report which variants are invalid", d$note[d$name == "cml_invalid"], fixed = TRUE) })
 expect("Round 125 I-520: GRAPPLE is blocked below the 8 variants its own diagnosis needs, and allowed at 8", {
   din <- demo_input("expA", "outA"); dd <- din$input$data[din$input$data$mr_keep, ]
-  sub <- function(k) { x <- din$input; x$data <- dd[seq_len(k), ]; x }
+  first_k <- function(k) { x <- din$input; x$data <- dd[seq_len(k), ]; x }
   pr <- resolve_params(ADAPTER_GRAPPLE_V11, list())
-  identical(ADAPTER_GRAPPLE_V11$check(sub(5), pr)$status, "block") && !identical(ADAPTER_GRAPPLE_V11$check(sub(8), pr)$status, "block") })
+  identical(ADAPTER_GRAPPLE_V11$check(first_k(5), pr)$status, "block") && !identical(ADAPTER_GRAPPLE_V11$check(first_k(8), pr)$status, "block") })
 
 # Round 125 (I-524): the comment added for I-517 swallowed the rest of pairSpec's object, so every pair was sent without methods and
 # Run analysis did nothing at all in build 104. The pieces are checked on their own line, not as the prefix of the line above them.
