@@ -2041,7 +2041,9 @@ local({
   old <- options(mrgui.engine_dir = args_dir); on.exit(options(old), add = TRUE)
   job <- bg_start(h$dir, "mediation", list(ci = 0.95), act = "mediation")
   run_now <- length(bg_running(h$dir)) == 1L && identical(studies_overview()[[which(vapply(studies_overview(), `[[`, "", "name") == "R83 background")]]$status, "RUNNING")
-  for (i in 1:240) { r <- bg_poll(job, 0); if (isTRUE(r$done)) break; Sys.sleep(0.5) }
+  # Round 125: 120 seconds was not enough for this job on the hosted Intel Mac, the slowest machine the suite runs on, and
+  # build-114 failed here on code that passed on Windows and on the analyst's own Mac. The loop still ends as soon as it is done.
+  for (i in 1:600) { r <- bg_poll(job, 0); if (isTRUE(r$done)) break; Sys.sleep(0.5) }
   ts <- vapply(r$lines, function(l) jsonlite::parse_json(l)$t, "")
   expect("Round 83: an analysis runs as a background job of its study (listed as RUNNING meanwhile); its messages arrive, as the screen would get them, and it ends done",
          run_now && isTRUE(r$done) && isTRUE(r$ok) && all(c("live", "mediation", "live_end") %in% ts) && !length(bg_running(h$dir)) &&
@@ -6044,7 +6046,7 @@ local({
   # this one uses a separate R process, which on Windows goes through tasklist and pskill)
   pf <- tempfile("pid201-"); code <- sprintf("writeLines(as.character(Sys.getpid()), %s); Sys.sleep(300)", deparse(normalizePath(pf, winslash = "/", mustWork = FALSE)))
   rscript_background(c("--vanilla", "-e", shQuote(code)))
-  for (w in 1:240) { if (file.exists(pf) && length(readLines(pf, warn = FALSE))) break; Sys.sleep(0.5) }
+  for (w in 1:600) { if (file.exists(pf) && length(readLines(pf, warn = FALSE))) break; Sys.sleep(0.5) }
   pid <- suppressWarnings(as.integer(readLines(pf, warn = FALSE)[1]))
   alive <- function(p) if (.Platform$OS.type == "windows") any(grepl(paste0(" ", p, " "), suppressWarnings(system2("tasklist", c("/FI", shQuote(paste("PID eq", p))), stdout = TRUE)), fixed = TRUE)) else isTRUE(tools::pskill(p, 0L))
   ok <- FALSE; st <- list()
