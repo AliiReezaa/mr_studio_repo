@@ -7684,6 +7684,17 @@ local({   # I-427: what a check found is there for the download, which runs in a
   g <- list.files(.ogw_prev_dir(), full.names = TRUE); file.rename(g, sub("_[0-9.]+_", sprintf("_%.6f_", as.numeric(Sys.time()) - 3700), g))
   expect("Round 121 I-427: a kept check is dropped after an hour", length(g) == 1L && is.null(.ogw_prev_take("exposure", "ieu-a-2", pr)) && !length(list.files(.ogw_prev_dir())))
 })
+local({
+  js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  expect("Round 126: the design is written as it changes, not only when a step is left",
+    grepl("if (typeof draftSave === 'function') draftSave();\n}", js, fixed = TRUE) &&
+    length(gregexpr("draftSave();", js, fixed = TRUE)[[1]]) >= 2L)
+  expect("Round 126: the Instrument review ticks are remembered for their pair and read back when the screen is reopened",
+    grepl("function selRemember()", js, fixed = TRUE) &&
+    grepl("S.selKeep[p.folder || p.ex + '|' + p.out] = (S.sel || []).slice();", js, fixed = TRUE) &&
+    grepl("S.sel = (S.selKeep || {})[p.folder || p.ex + '|' + p.out] || [];", js, fixed = TRUE) &&
+    grepl("S.screen === 'outliers' && typeof selRemember === 'function'", js, fixed = TRUE))
+})
 # Round 125 (I-527): the queued run now resolves its settings with check_opts_for, like every other reader, instead of the bare
 # stored ones. That is what this test asserted before, and it was the line that let B06 be checked at 133 instruments and run at 104.
 expect("Round 121: the settings reach every reading of the data: background jobs, the window's own actions and a queued run", {

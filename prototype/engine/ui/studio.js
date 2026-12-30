@@ -3714,6 +3714,12 @@ function render() {
   else if (!modal && modalOpen) { modalOpen = false; if (lastTrig) { const q = '[data-a="' + lastTrig.a + '"]' + (lastTrig.v ? '[data-v="' + String(lastTrig.v).replace(/"/g, '\\"') + '"]' : ''); const b = r.querySelector(q); if (b) b.focus({ preventScroll: true }); } }   // Round 119 (I-384): focus never scrolls the page
   if (focusId) { const e = document.getElementById(focusId); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(e.value.length, e.value.length); } catch (x) { } } }
   dlgRestore(r, keep.dlg);   // Round 120 (I-424): last, after the figures, the focus and the opening of a dialog
+  // Round 126: the design is kept the moment it changes, not only when the step is left. draftSave was called from go() alone, so a
+  // dataset ticked on the Data step, a method picked, or a prevalence typed was held in memory until the analyst moved on, and a
+  // study closed while still on that step came back without it. The call is cheap: draftSave writes nothing when the choices are
+  // unchanged (S._draftKey), when a run has already made its folders, or while the window is loading (S._quiet).
+  if (S.screen === 'outliers' && typeof selRemember === 'function') selRemember();
+  if (typeof draftSave === 'function') draftSave();
 }
 // Round 83: a study opens once per click, and the engine's answer moves the screen only if the analyst is still waiting for it. A late
 // answer (clicks queued while the engine was busy) reloaded the study and jumped back to Results from wherever the analyst had gone.
@@ -3723,6 +3729,13 @@ function eafStale(pairs) { (pairs || []).forEach((p) => { if (p.med) p.medReady 
 // Round 125 (I-515): a study that has not run yet keeps the datasets, the methods and the step it reached, so closing MR Studio
 // halfway through setting one up loses nothing. A study with results keeps the design its run saved, so it is left alone here.
 function expSave() { if (!S.study || S._quiet) return; send('export_save', { size: S.size || null, pub: S.pub || null, journal: S.journal || null, items: S.xsel || [] }); }
+// Round 126: remembers the Instrument review ticks for the pair they belong to, so they survive leaving the screen. Kept in the window
+// only, like the screen's own scroll position: an unfinished selection is not a decision, and the decision itself is already on disk.
+function selRemember() {
+  const p = typeof curPair === 'function' ? curPair() : null; if (!p) return;
+  if (!S.selKeep) S.selKeep = {};
+  S.selKeep[p.folder || p.ex + '|' + p.out] = (S.sel || []).slice();
+}
 function draftSave() {
   if (!S.study || S._quiet || !(S.pairs || []).length) return;
   if ((S.pairs || []).some((p) => p.folder)) return;
@@ -4071,11 +4084,14 @@ function onClick(e) {
     case 'library_folder': send('library_folder'); break;
     case 'tmpl_delete': S.dialog = { title: 'Remove this template?', body: 'The template "' + v + '" is deleted. Datasets you imported with it are not affected.', danger: true, buttons: [{ label: 'Keep it', a: 'dialog_close' }, { label: 'Remove', a: 'tmpl_delete_yes', v: v, primary: true, danger: true }] }; render(); break;
     case 'tmpl_delete_yes': S.dialog = null; send('template_delete', { name: v }); render(); break;
-    case 'to_outliers': { const p = curPair(); S.inst = null; S.sel = []; go('outliers'); send('instruments', { folder: p.folder, ex: p.ex, out: p.out, pthr: p.pthr || null }); break; }
+    // Round 126: the ticks of the Instrument review screen are remembered for the pair while the window is open, so that leaving the
+    // screen to look at the data or the methods and coming back does not throw away a selection made variant by variant. The adopted
+    // set was already written to disk (ui_state "outliers", field chosen); this is the unfinished selection, which was not kept at all.
+    case 'to_outliers': { const p = curPair(); S.inst = null; S.sel = (S.selKeep || {})[p.folder || p.ex + '|' + p.out] || []; go('outliers'); send('instruments', { folder: p.folder, ex: p.ex, out: p.out, pthr: p.pthr || null }); break; }
     case 'back_results': go('results'); break;
     case 'sel_var': S.selWhy = !S.selWhy || !S.sel.length ? 'chosen by you' : /edited by you$|^chosen by you$/.test(S.selWhy) ? S.selWhy : S.selWhy + ', then edited by you'; S.sel = S.sel.indexOf(v) >= 0 ? S.sel.filter((x) => x !== v) : S.sel.concat([v]); render(); break;
     case 'sel_top': S.selWhy = 'the strongest instrument'; if (S.inst && S.inst.length) { const t0 = S.inst.slice().sort((a, b) => b.share - a.share)[0]; S.sel = [t0.id]; render(); } break;
-    case 'sel_clear': S.selWhy = null; S.sel = []; render(); break;
+    case 'sel_clear': S.selWhy = null; S.sel = []; selRemember(); render(); break;
     case 'det_on': S.detOn = S.detOn || {}; S.detOn[v] = S.detOn[v] === false; render(); break;   // Round 75g
     case 'sel_agree': { const pay = curPay(); if (!pay || !S.inst) break; const A = detAgreeSets(pay), j = Number(v), ids = Object.keys(A.cnt).filter((x) => A.cnt[x].length >= j); if (sameSet(S.sel, ids)) { S.sel = []; S.selWhy = null; render(); break; } S.sel = ids; S.selWhy = j === 1 ? 'flagged by any of: ' + A.use.map((d) => d[1]).join(', ') : 'flagged by ' + (j === A.use.length ? 'all of' : j + ' or more of') + ': ' + A.use.map((d) => d[1]).join(', '); render(); break; }   // Round 119 (I-343): a second click clears
     case 'sel_flag': { const pay = curPay(), inf = pay && detInfo(pay, v), ids = inf && S.inst ? inf.ids.filter((x) => S.inst.some((r) => r.id === x)) : []; if (ids.length && sameSet(S.sel, ids)) { S.sel = []; S.selWhy = null; render(); break; } S.selWhy = 'flagged by ' + ((DETECTORS.find((d) => d[0] === v) || [])[1] || v); if (inf && S.inst) { S.sel = inf.ids.filter((x) => S.inst.some((r) => r.id === x)); render(); } break; }
