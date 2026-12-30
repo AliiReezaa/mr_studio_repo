@@ -8298,4 +8298,35 @@ local({
     grepl("params: S.params", body, fixed = TRUE) && grepl("med: p.med || null", body, fixed = TRUE))
 })
 
+# Round 125 (I-526): a multivariable model is clumped as its exposures were clumped. The default was a fixed r2 of 0.001 whatever the
+# exposures said, so B06, whose exposures were downloaded at 0.01, was built from 104 joint instruments instead of 133 and nothing said so.
+local({
+  mk <- function(name, r2, kb) { dd <- file.path(library_dir(), name); dir.create(dd, recursive = TRUE, showWarnings = FALSE)
+    atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = name, usable_as_exposure = TRUE,
+      source = list(type = "opengwas", id = paste0("id-", name), params = list(pval = 5e-8, clump = 1, r2 = r2, kb = kb))), auto_unbox = TRUE)) }
+  mk("R125 A", 0.01, 10000); mk("R125 B", 0.01, 10000); mk("R125 C", 0.001, 10000)
+  ex2 <- c("lib:R125 A", "lib:R125 B")
+  h <- studio_new("Round 125 joint clumping"); on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
+  ui_state_set(h$con, "design", list(list(ex = as.list(ex2), out = "lib:R125 C", mv = TRUE)))
+  a <- check_opts_for(h, list())
+  b <- check_opts_for(h, list(ex = c("lib:R125 A", "lib:R125 C")))
+  check_opts_set(h, list(maf_min = 0.01, mv_r2 = 0.001, mv_kb = 10000))
+  d <- check_opts_for(h, list(ex = ex2))
+  expect("Round 125 I-526: the joint clumping of a model follows its exposures, falls back to the study setting when they disagree, and never overrides a setting the person chose",
+    identical(mv_ex_clump(ex2), list(r2 = 0.01, kb = 10000)) && is.null(mv_ex_clump(c("lib:R125 A", "lib:R125 C"))) &&
+    is.null(mv_ex_clump("lib:R125 A")) && identical(a$mv_r2, 0.01) && identical(a$mv_kb, 10000) &&
+    identical(b$mv_r2, CHECK_OPTS$mv_r2) && identical(d$mv_r2, 0.001) && identical(check_opts_saved(h), TRUE))
+})
+
+# Round 125 (I-526): the Check step says what the joint set is clumped at, and warns when it differs from the exposures themselves.
+local({
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8")
+  k <- which(grepl("function jointNote(o, au)", js, fixed = TRUE))[1]
+  body <- paste(js[k:(k + 8)], collapse = "\n")
+  expect("Round 125 I-526: the Check step states the joint clumping in use and warns when the exposures were prepared differently",
+    !is.na(k) && grepl("the same as the exposures themselves were prepared with", body, fixed = TRUE) &&
+    grepl("while the exposures themselves were prepared at", body, fixed = TRUE) && grepl("color:var(--warn)", body, fixed = TRUE) &&
+    any(grepl("jointNote(o, au)", js, fixed = TRUE)) && any(grepl("S.chkAuto = (m.check_auto", js, fixed = TRUE)))
+})
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)

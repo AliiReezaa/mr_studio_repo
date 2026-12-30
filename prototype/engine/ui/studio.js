@@ -1664,9 +1664,23 @@ function ovKey(x) { return x.ex_id + ' | ' + x.out_id; }
 const CHK_DEF = { maf_min: 0.01, mv_r2: 0.001, mv_kb: 10000, mv_inst: 'all' };
 function chkOpts() { return Object.assign({}, CHK_DEF, S.chk || {}); }
 function chkMv() { return (S.pairs || []).concat(S.revFailed || []).some((p) => (p.mv || p.med) && isLib([].concat(p.ex)[0])); }
+// Round 125 (I-526): the joint clumping in use and where it comes from, said plainly, because it decides how many instruments the
+// multivariable model has. A joint set clumped differently from the exposures is a real difference in the analysis, not a detail.
+function jointNote(o, au) {
+  const r2 = Number(o.mv_r2), kb = Number(o.mv_kb), w = 'r\u00b2 ' + o.mv_r2 + ' within ' + kb.toLocaleString() + ' kb';
+  if (!au) return '<div style="font-size:12px;color:var(--mute)">The joint instruments of the model are clumped at ' + w + '. The exposures do not record the clumping they were prepared with, so this setting is used as it stands.</div>';
+  const exw = 'r\u00b2 ' + au.r2 + ' within ' + Number(au.kb).toLocaleString() + ' kb';
+  if (r2 === Number(au.r2) && kb === Number(au.kb)) return '<div style="font-size:12px;color:var(--mute)">The joint instruments of the model are clumped at ' + w + ', the same as the exposures themselves were prepared with.</div>';
+  return '<div role="alert" style="font-size:12px;color:var(--warn)">The joint instruments of the model are clumped at ' + w + ', while the exposures themselves were prepared at ' + exw + '. The model is therefore built from a set selected more or less strictly than its exposures, which changes how many instruments it has. Set the two below to ' + exw + ' to follow the exposures.</div>';
+}
 function chkBox() {
   if (!(S.pairs || []).concat(S.revFailed || []).some((p) => isLib([].concat(p.ex)[0]))) return '';
-  const o = chkOpts(), D = S.chkDraft || {}, mv = chkMv(), same = Object.keys(CHK_DEF).every((k) => k === 'mv_inst' ? o[k] === CHK_DEF[k] : Number(o[k]) === CHK_DEF[k]), val = (k) => (D[k] != null ? D[k] : String(o[k]));
+  const o = chkOpts(), D = S.chkDraft || {}, mv = chkMv(), val = (k) => (D[k] != null ? D[k] : String(o[k]));
+  // Round 125 (I-526): the joint clumping of a multivariable model follows the exposures when they were all prepared the same way.
+  // The default used to be a fixed r2 of 0.001 whatever the exposures said, so a model whose exposures were downloaded at 0.01 was
+  // built from a joint set clumped ten times more strictly, and nothing on the screen said so.
+  const au = S.chkAuto, dflt = Object.assign({}, CHK_DEF, au ? { mv_r2: au.r2, mv_kb: au.kb } : {});
+  const same = Object.keys(dflt).every((k) => k === 'mv_inst' ? o[k] === dflt[k] : Number(o[k]) === dflt[k]);
   const inp = (id, k, lab) => '<label style="display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute);flex:1 1 140px">' + lab + '<input id="' + id + '" class="mono" inputmode="decimal" value="' + esc(val(k)) + '" style="' + INP + '"></label>';
   const btn = (a, t) => '<button type="button" data-a="' + a + '" ' + (S.chkBusy ? 'disabled' : '') + ' style="height:36px;padding:0 14px;border-radius:10px;border:1px solid var(--' + (a === 'chk_save' ? 'accent' : 'line') + ');background:transparent;color:var(--' + (a === 'chk_save' ? 'accent' : 'text') + ');font-weight:600;font-size:13px">' + t + '</button>';
   // Round 122 (I-439): the instruments of all exposures, or of one of them only (in a mediation study: of the exposure)
@@ -1676,8 +1690,8 @@ function chkBox() {
   const inst = !mv || !Object.keys(names).length ? '' : '<div role="radiogroup" aria-label="Instruments of the multivariable model" style="display:flex;flex-direction:column;gap:6px"><div style="font-size:12px;color:var(--mute)">Instruments of the multivariable model</div>' + rad('all', 'All exposures, pooled and clumped together (default)') + Object.keys(names).map((x) => rad(x, 'Only the instruments of ' + esc(names[x]))).join('') +
     (one ? '<div style="font-size:12px;color:var(--warn)">The direct effect of ' + esc(one) + ' is the main result. The other exposures can be weakly identified, because these instruments were not chosen for them: read their conditional F on Results. ' + esc(one) + ' keeps its own clumping, so the joint clumping is not used.</div>' : '') + '</div>';
   return '<div style="box-sizing:border-box;padding:18px 20px;border-radius:16px;background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;gap:10px"><div style="font-weight:600">Instrument settings (optional)</div>' +
-    '<div style="font-size:12px;color:var(--mute)">' + (same ? 'The defaults are used. ' : 'Changed from the defaults (MAF 0.01' + (mv ? ', all exposures pooled, joint clumping r² 0.001 within 10,000 kb' : '') + '). ') + 'Instruments with a minor allele frequency below the cut-off are left out; 0 turns the filter off.' +
-    (mv ? ' By default the instruments of all exposures in a multivariable model are pooled and clumped together with the r² and window below. A joint set made from OpenGWAS downloads has no MAF filter.' : '') + ' Set them before you look at results, for example as your protocol or a paper you repeat states. They are saved with the study and written into the draft Methods.</div>' + inst +
+    '<div style="font-size:12px;color:var(--mute)">' + (same ? 'The defaults are used. ' : 'Changed from the defaults (MAF 0.01' + (mv ? ', all exposures pooled, joint clumping r² ' + dflt.mv_r2 + ' within ' + Number(dflt.mv_kb).toLocaleString() + ' kb' : '') + '). ') + 'Instruments with a minor allele frequency below the cut-off are left out; 0 turns the filter off.' +
+    (mv ? ' By default the instruments of all exposures in a multivariable model are pooled and clumped together with the r² and window below. A joint set made from OpenGWAS downloads has no MAF filter.' : '') + ' Set them before you look at results, for example as your protocol or a paper you repeat states. They are saved with the study and written into the draft Methods.</div>' + (mv && !one ? jointNote(o, au) : '') + inst +
     '<div style="display:flex;flex-wrap:wrap;gap:10px">' + inp('chk_maf', 'maf_min', 'MAF cut-off') + (mv && !one ? inp('chk_r2', 'mv_r2', 'Joint clumping r²') + inp('chk_kb', 'mv_kb', 'Joint clumping window (kb)') : '') + '</div>' +
     '<div style="display:flex;flex-wrap:wrap;gap:10px">' + btn('chk_save', S.chkBusy ? 'Applying…' : 'Apply and check again') + (same ? '' : btn('chk_reset', 'Use the defaults')) + '</div>' +
     (S.chkMsg ? '<div role="alert" style="font-size:12px;color:var(--warn)">' + esc(S.chkMsg) + '</div>' : '') +
@@ -4269,7 +4283,7 @@ function applyStudy(m) {
   if (!S.study || S.study.name !== m.name) S.q = '';   // Round 123 (I-490): the trait search of another study is not kept
   if (!S.study || S.study.name !== m.name) prepReset();   // Round 116 (I-40)
   PAIR_CACHES.forEach((k) => { S[k] = {}; }); S.lives = {}; S.sensBusy = false; S.outBusy = false; S.lkBusy = false; S.eafBusy = null;   // Round 116 (I-5): a busy flag never follows into another study
-  S.study = { name: m.name, dir: m.dir }; S.root = m.root || S.root; S.overlap = Array.isArray(m.overlap) ? {} : (m.overlap || {}); S.ovl = null; S.chk = m.check || null; S.chkDraft = null; S.chkMsg = ''; S.chkBusy = false;
+  S.study = { name: m.name, dir: m.dir }; S.root = m.root || S.root; S.overlap = Array.isArray(m.overlap) ? {} : (m.overlap || {}); S.ovl = null; S.chk = m.check || null; S.chkAuto = (m.check_auto && m.check_auto.r2 != null) ? m.check_auto : null; S.chkDraft = null; S.chkMsg = ''; S.chkBusy = false;
   S.genes = geneMap(m.genes); S.popClose = m.pop_closest || {}; S.scrRes = {}; Object.keys(m.screen || {}).forEach((q) => { S.scrRes[q] = scrNorm(m.screen[q]); }); S.scrGet = {}; S.scrQueue = []; S.notes = m.notes || null;   // Round 119: notes for the report, analysis plan, deviations
   const plan = m.plan || {}; S.sample = !!plan.sample; S.sampleChk = null; S.name = m.name; S.aim = plan.aim || ''; S.prereg = !!plan.prereg; S.kind = plan.kind || 'basic'; S.revp = m.rev_p || '';
   const same = (p, d) => JSON.stringify(p.ex) === JSON.stringify(d.ex) && JSON.stringify(p.out) === JSON.stringify(d.out) && !!p.rev === !!d.rev;

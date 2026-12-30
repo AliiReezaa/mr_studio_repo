@@ -463,6 +463,26 @@ lib_pthr <- function(recipe, pthr = NULL) {
   if (identical(recipe$source$type, "opengwas")) return(num(recipe$source$params$pval) %||% 1)
   1
 }
+#' Round 125 (I-526): the clumping an exposure dataset was prepared with, from its own recipe. An OpenGWAS download states it in
+#' source$params, a file clumped at import in facts. NULL when the dataset does not say, for example a file declared independent.
+lib_clump <- function(recipe) {
+  num <- function(x) { v <- suppressWarnings(as.numeric(unlist(x))); if (length(v) == 1L && is.finite(v) && v > 0) v else NULL }
+  s <- recipe$source %||% list(); f <- recipe$facts %||% list()
+  cl <- identical(f$independent, "clump")
+  r2 <- num(s$params$r2) %||% (if (cl) num(f$clump_r2) else NULL)
+  kb <- num(s$params$kb) %||% (if (cl) num(f$clump_kb) else NULL)
+  if (is.null(r2) || is.null(kb)) NULL else list(r2 = r2, kb = kb)
+}
+#' Round 125 (I-526): the clumping every exposure of a multivariable model was prepared with, when they all state the same one.
+#' The joint set then follows it, so a model is never built from instruments clumped more strictly than the exposures a paper
+#' describes. NULL when the exposures disagree or do not say, and the study's own setting is used instead.
+mv_ex_clump <- function(ex_ids, root = studies_root()) {
+  ids <- as.character(unlist(ex_ids)); if (length(ids) < 2L || !all(startsWith(ids, "lib:"))) return(NULL)
+  cs <- lapply(ids, function(i) tryCatch(lib_clump(.lib_recipe0(sub("^lib:", "", i), root)), error = function(e) NULL))
+  if (any(vapply(cs, is.null, TRUE))) return(NULL)
+  r2 <- unique(vapply(cs, function(x) x$r2, 0)); kb <- unique(vapply(cs, function(x) x$kb, 0))
+  if (length(r2) != 1L || length(kb) != 1L) NULL else list(r2 = r2, kb = kb)
+}
 #' Round 119 (I-231): the words for the instrument threshold of a pair, for the narration. With no threshold from the screen each
 #' exposure dataset's own is used (lib_pthr), so that one is named, never "P NULL"; a dataset without a threshold keeps its saved variants.
 pthr_words <- function(pt, ex_ids, root = studies_root()) {
@@ -1874,13 +1894,28 @@ check_opts_set <- function(h, x) { o <- check_opts_clean(x); ui_state_set(h$con,
 #' The settings a saved pair was run with, from its own ledger. Pairs saved before the settings existed had the fixed values.
 check_opts_pair <- function(led) { m <- led$mv
   list(maf_min = as.numeric((if (is.null(m)) led$maf$min else m$maf_min) %||% CHECK_OPTS$maf_min), mv_r2 = as.numeric(m$clump_r2 %||% CHECK_OPTS$mv_r2), mv_kb = as.numeric(m$clump_kb %||% CHECK_OPTS$mv_kb), mv_inst = m$main_id %||% CHECK_OPTS$mv_inst) }
+#' Whether this study has instrument settings of its own, which means the person chose them on the Check step. Round 125 (I-526).
+check_opts_saved <- function(h) !is.null(h) && !is.null(tryCatch(ui_state_get(h$con, "check_opts"), error = function(e) NULL))
+#' The exposures of the multivariable or mediation pair of a study, from its saved design. Round 125 (I-526).
+study_mv_ex <- function(h) {
+  if (is.null(h)) return(NULL)
+  d <- tryCatch(ui_state_get(h$con, "design"), error = function(e) NULL)
+  for (p in d %||% list()) { e <- as.character(unlist(p$ex)); if (length(e) > 1L) return(e) }
+  NULL
+}
 #' The settings for one action: the ones sent with it (a queued run keeps those it was started with), those of the saved pair it names, or the study's.
+#' Round 125 (I-526): a study whose own settings were never chosen clumps the joint set as its exposures were clumped, instead of the
+#' fixed 0.001 that silently overrode them. The exposures of B06 were downloaded at 0.01 and the joint set was built at 0.001, which
+#' cost the study 29 of its 133 instruments without a word anywhere.
 check_opts_for <- function(h, a = list()) {
   if (!is.null(a$check)) return(check_opts_clean(a$check))
   if (!is.null(h) && length(a$folder) == 1L && is.character(a$folder)) {
     p <- Find(function(q) identical(q$folder, a$folder), tryCatch(ui_state_get(h$con, "pairs"), error = function(e) NULL) %||% list())
     if (!is.null(p)) return(check_opts_clean(check_opts_pair(p$ledger))) }
-  check_opts_get(h)
+  o <- check_opts_get(h)
+  if (!check_opts_saved(h)) { j <- tryCatch(mv_ex_clump(a$ex %||% study_mv_ex(h)), error = function(e) NULL)
+    if (!is.null(j)) { o$mv_r2 <- j$r2; o$mv_kb <- j$kb } }
+  o
 }
 #' Which exposure's instruments a multivariable model uses alone: its position, or 0 when the instruments of all exposures are pooled
 #' (also when the chosen exposure is not in this model). Round 122 (I-439).
