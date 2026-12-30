@@ -8329,4 +8329,15 @@ local({
     any(grepl("jointNote(o, au)", js, fixed = TRUE)) && any(grepl("S.chkAuto = (m.check_auto", js, fixed = TRUE)))
 })
 
+# Round 125 (I-513): a token kept in memory only disappears when the app closes. On 29 Dec it was pasted without the box ticked,
+# the app was quit to install a build, and every download was blocked with no hint of why. The state now says so while it is set.
+local({
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8")
+  k <- which(grepl("function ogwTokenCtl()", js, fixed = TRUE))[1]
+  body <- paste(js[k:(k + 12)], collapse = "\n")
+  expect("Round 125 I-513: a token held in memory only says that it is lost when MR Studio closes, and names the secure store",
+    !is.na(k) && grepl("t.store && !t.remembered", body, fixed = TRUE) &&
+    grepl("kept in memory only", body, fixed = TRUE) && grepl("gone when MR Studio closes", body, fixed = TRUE))
+})
+
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); if (n_fail) quit(status = 1)
