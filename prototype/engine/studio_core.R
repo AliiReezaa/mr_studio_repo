@@ -1913,7 +1913,8 @@ check_opts_for <- function(h, a = list()) {
     p <- Find(function(q) identical(q$folder, a$folder), tryCatch(ui_state_get(h$con, "pairs"), error = function(e) NULL) %||% list())
     if (!is.null(p)) return(check_opts_clean(check_opts_pair(p$ledger))) }
   o <- check_opts_get(h)
-  if (!check_opts_saved(h)) { j <- tryCatch(mv_ex_clump(a$ex %||% study_mv_ex(h)), error = function(e) NULL)
+  if (!check_opts_saved(h)) { ex <- if (length(unlist(a$ex))) a$ex else study_mv_ex(h)
+    j <- tryCatch(mv_ex_clump(ex), error = function(e) NULL)
     if (!is.null(j)) { o$mv_r2 <- j$r2; o$mv_kb <- j$kb } }
   o
 }
