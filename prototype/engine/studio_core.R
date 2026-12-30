@@ -1526,11 +1526,14 @@ pair_payload_json <- function(study, pair_folder) {
 #' Round 103: bootstrap MR-Egger and pIVW (bootstrap Fieller) give P as the share of bootstrap draws, so a P of 0 means only
 #' "below 1 / number of draws". Each such estimate gets p_resolution = 1 / draws, and every display shows "< 0.001" there,
 #' never "< 1e-300". The numbers in the tables are unchanged.
+#' Round 127 (A-008): bootstrap MR-Egger now gives a two-sided P, twice that share, so its resolution is 2 / draws. A result saved
+#' before (its diagnostic does not say "two-sided") keeps the one-sided P and 1 / draws until the pair is run again.
 p_resolution_mark <- function(est, dg) {
   nb <- function(m, name, dflt) { d <- Filter(function(x) identical(x$name, name), dg[[m]] %||% list()); v <- if (length(d)) suppressWarnings(as.numeric(d[[1]]$value)) else NA_real_; if (is.finite(v) && v > 0) v else dflt }
   for (m in intersect(names(est), c("egger_boot", "pivw"))) {
     draws <- if (m == "egger_boot") nb(m, "egger_boot_nboot", 1000) else 1000
-    est[[m]] <- lapply(est[[m]], function(e) { if (m == "egger_boot" || identical(e$ci_method, "bootstrap")) e$p_resolution <- 1 / draws; e })
+    sides <- if (m == "egger_boot" && any(vapply(dg[[m]] %||% list(), function(x) identical(x$name, "egger_boot_nboot") && grepl("two-sided", x$note %||% "", fixed = TRUE), TRUE))) 2 else 1
+    est[[m]] <- lapply(est[[m]], function(e) { if (m == "egger_boot" || identical(e$ci_method, "bootstrap")) e$p_resolution <- sides / draws; e })
   }
   est
 }
@@ -1545,6 +1548,8 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   if (length(k) == 2L) return(list(reason = paste0("it needs ", k[2], " or more variants", nn), remedy = paste0("If you set a minimum F on the Methods screen, lower it; otherwise ", more, ".")))
   if (identical(method, "lasso") && has("(non-NA) cases")) return(list(reason = "its R function (MendelianRandomization::mr_lasso) stopped because, for one of the penalty values it tries, no variant was left to fit, which happens with few variants",
     remedy = paste0("With more instruments it usually runs, so ", more, ". The other robust methods are not affected.")))
+  if (identical(method, "mvlasso") && has("(non-NA) cases")) return(list(reason = "its R function (MendelianRandomization::mr_mvlasso) stopped because, for one of the penalty values it tries, no variant was left to fit",
+    remedy = "This depends on the data and is rare; a different set of instruments or exposures may avoid it. The other multivariable methods are not affected."))   # Round 127 (A-005)
   if (grepl("there is no package called|is not installed", msg)) return(list(reason = paste0("an R package it needs is missing (", msg, ")"), remedy = "Install MR Studio again; the installer brings every package it needs."))
   list(reason = paste0("it stopped with an error: ", if (nzchar(msg)) msg else "no message was written"), remedy = "The other methods are not affected. The full message is in 03_console/run_all_console.txt of the pair folder.")
 }

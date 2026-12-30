@@ -1347,11 +1347,14 @@ PIN_TWOSAMPLEMR_V11 <- "5e93ee7d8e1f67581acb8134299759389d73efba"
 .nboot_p <- function(name, def = 1000L) .num_p(name, "integer", def, 100L, 100000L, "Bootstrap iterations", "Iterations for the bootstrap standard error.", "nboot", "TwoSampleMR default (nboot = 1000).", c("se", "ci", "p"))
 
 # MR-Egger with bootstrap standard errors (Bowden et al. 2015), TwoSampleMR::mr_egger_regression_bootstrap
+# Round 127 (A-008): the package's P is the share of bootstrap estimates on the other side of zero, a one-sided P. Every other method
+# reports a two-sided P, so it is doubled here (at most 1), for the slope and the intercept. The estimate and its error are unchanged.
 ADAPTER_EGGER_BOOT_V11 <- .mrpkg_adapter("egger_boot", "MR-Egger (bootstrap)", 3L, .nboot_p("eb_nboot"), TRUE, c(.tsmr_params, .tsmr_wald,
   "pars$nboot <- eb_nboot",
   "f <- TwoSampleMR::mr_egger_regression_bootstrap(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, pars)",
+  "f$pval <- min(1, 2 * f$pval); f$pval_i <- min(1, 2 * f$pval_i)   # the package gives a one-sided P (share of bootstrap estimates beyond zero); two-sided here, as for the other methods",
   "estimates <- rbind(est_w(f), transform(est1(f$b_i, f$se_i, f$b_i - z * f$se_i, f$b_i + z * f$se_i, f$pval_i, f$nsnp), estimand = \"pleiotropy_intercept\"))",
-  "diagnostics <- drow(\"egger_boot_nboot\", eb_nboot, note = \"bootstrap iterations\")"), pkg = "TwoSampleMR", estimands = c("causal_effect", "pleiotropy_intercept"))
+  "diagnostics <- drow(\"egger_boot_nboot\", eb_nboot, note = \"bootstrap iterations; two-sided P\")"), pkg = "TwoSampleMR", estimands = c("causal_effect", "pleiotropy_intercept"), version = "1.1.2")
 
 # Penalised weighted median (Burgess et al. 2016), TwoSampleMR::mr_penalised_weighted_median
 ADAPTER_PWM_V11 <- .mrpkg_adapter("pwm", "Penalised weighted median", 3L, c(.nboot_p("pwm_nboot"),

@@ -196,7 +196,7 @@ mv_add_text <- function(txt, mvx) {
     if (lib) .mv_inst_text(mvx[[1]]) else "",
     "Methods: ", paste(c(if ("mvivw" %in% used) sprintf("MVMR-IVW (%s)", .mv_model_text(st$mv_model)), if ("mvegger" %in% used) sprintf("MVMR-Egger, oriented to %s [Rees 2017]", { o <- as.integer(st$mv_orient %||% 1); lb <- mvx[[1]]$labels; if (!is.na(o) && o >= 1L && o <= length(lb)) sprintf("%s (exposure %d)", lb[o], o) else sprintf("exposure %s", format(st$mv_orient %||% 1)) }),
       if ("mvmedian" %in% used) sprintf("the MVMR median with %s bootstrap iterations [Grant 2021]", format(st$mv_iter %||% 10000)), if ("mvlasso" %in% used) "MVMR-Lasso [Grant 2021]",
-      if ("mvcml" %in% used) sprintf("MVMR-cML, constrained maximum likelihood with BIC selection of invalid variants%s [Lin 2023]", if (identical(st$mv_cml_dp, "ma")) "" else " and data perturbation"),
+      if ("mvcml" %in% used) sprintf("MVMR-cML, constrained maximum likelihood with BIC selection of invalid variants%s [Lin 2023]", .cml_dp_txt(st$mv_cml_dp, st$mv_cml_pert)),
       if ("mvivwme" %in% used) "MVMR-IVW allowing for measurement error in the variant-exposure associations [Patel 2023]",
       if ("mvgrapple" %in% used) sprintf("multivariable GRAPPLE, robust to weak instruments and sample overlap, with %s loss [Wang 2021]", st$gr_loss %||% "tukey"),
       if ("mvgmm" %in% used) sprintf("the multivariable generalised method of moments (GMM) estimator, robust to weak instruments and overlapping samples%s [Patel 2023]", if (identical(st$mv_gmm_robust, "plain")) ", assuming no pleiotropy" else ", allowing for balanced pleiotropy"),

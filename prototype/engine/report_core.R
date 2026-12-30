@@ -639,6 +639,14 @@ report_text <- function(ctxs, study_name) {
   txt <- rapply(txt, function(z) gsub("I2GX", "I\u00b2GX", z, fixed = TRUE), classes = "character", how = "replace")   # Round 117 (I-50)
   sci_thr_text(grammar_counts(txt))   # Round 109: P cut points in scientific form (5e-6, not 0.000005 or 5e-06); Round 117 (I-49): 1 variant was
 }
+#' Round 127 (A-006): the data perturbation of MR-cML and MVMR-cML with its number of perturbations, which the standard error and P depend on.
+.cml_dp_txt <- function(dp, pert) if (identical(dp, "ma")) "" else sprintf(" and %s data perturbations", format(pert %||% 200L))
+#' Round 127 (A-008): which P bootstrap MR-Egger gives. Results saved before Round 127 hold the package's one-sided P, and the text says so.
+.egger_boot_p_txt <- function(ctxs) {
+  nt <- unlist(lapply(ctxs, function(cx) lapply(Filter(function(d) identical(d$name, "egger_boot_nboot"), cx$pay$diagnostics %||% list()), function(d) d$note %||% "")))
+  two <- grepl("two-sided", nt, fixed = TRUE); one <- "one-sided P values (the share of bootstrap estimates on the other side of zero)"; dbl <- "two-sided P values (twice the share of bootstrap estimates on the other side of zero)"
+  if (!length(nt)) "" else if (all(two)) paste0(", with ", dbl, ",") else if (!any(two)) paste0(", with ", one, ",") else paste0(", with ", dbl, " for the pairs run most recently and ", one, " for the others,")
+}
 .report_text_uni <- function(ctxs, study_name) {
   txt <- list(methods = character(), results = character(), limitations = character(), availability = character(), legends = character())
   used <- unique(unlist(lapply(ctxs, function(x) x$methods))); anysim <- any(vapply(ctxs, `[[`, TRUE, "simulated")); anyimp <- any(!vapply(ctxs, `[[`, TRUE, "simulated"))
@@ -716,7 +724,7 @@ report_text <- function(ctxs, study_name) {
     ivw_steiger = "As a sensitivity analysis, variants that explained more variance in the outcome than in the exposure (Steiger filtering) were removed and the IVW estimate was recomputed on the remaining variants [Hemani 2017]; because filtering uses the outcome data to select instruments, this estimate is reported alongside, not instead of, the primary analysis.",
     grip = sprintf("MR-GRIP, a version of MR-Egger whose estimate and intercept do not depend on which allele is coded as the effect allele%s, was computed [Dudbridge 2025].", if (identical(st1$grip_variant, "weak")) ", adjusted for weak instruments," else ""),
     mrmix = "MRMix, a mixture-model estimator robust to a majority of invalid variants, was computed on standardised associations (using allele frequencies and sample sizes) and converted to the per-unit scale of the other methods with the median implied standard deviations [Qi 2019].",
-    egger_boot = sprintf("MR-Egger regression with bootstrap standard errors (%s iterations) was computed [Bowden 2015].", format(st1$eb_nboot %||% 1000)),
+    egger_boot = sprintf("MR-Egger regression with bootstrap standard errors (%s iterations)%s was computed [Bowden 2015].", format(st1$eb_nboot %||% 1000), .egger_boot_p_txt(ctxs)),
     pwm = sprintf("The penalised weighted median, which down-weights variants with heterogeneous ratio estimates (penalty constant %s, %s bootstrap iterations), was computed [Burgess 2017b].", format(st1$pwm_penk %||% 20), format(st1$pwm_nboot %||% 1000)),
     smode_nome = sprintf("The simple mode-based estimate with ratio standard errors assuming no measurement error in the exposure associations (NOME; bandwidth multiplier %s) was computed [Hartwig 2017].", format(st1$smn_phi %||% 1)),
     wmode_nome = sprintf("The weighted mode-based estimate with ratio standard errors assuming no measurement error in the exposure associations (NOME; bandwidth multiplier %s) was computed [Hartwig 2017].", format(st1$wmn_phi %||% 1)),
@@ -724,7 +732,7 @@ report_text <- function(ctxs, study_name) {
     sign = "A sign concordance test assessed whether the variant-exposure and variant-outcome associations had the same direction more often than expected by chance (binomial test) [Hemani 2018].",
     maxlik = sprintf("The two-sample maximum likelihood estimator, which allows for uncertainty in the variant-exposure associations, was computed (model: %s%s) [Burgess 2013].", st1$ml_model %||% "default", if (isTRUE((st1$ml_psi %||% 0) != 0)) sprintf("; correlation between exposure and outcome associations %s", format(st1$ml_psi)) else ""),
     mbe = sprintf("The mode-based estimate (MendelianRandomization, %s mode, bandwidth multiplier %s, %s bootstrap iterations), which is consistent when the largest group of variants with the same ratio estimate is valid, was computed [Hartwig 2017].", st1$mbe_weighting %||% "weighted", format(st1$mbe_phi %||% 1), format(st1$mbe_iter %||% 10000)),
-    cml = sprintf("Constrained maximum likelihood with model averaging by BIC%s (MR-cML), robust to correlated and uncorrelated pleiotropy, was computed with the smaller of the exposure and outcome GWAS sample sizes [Xue 2021].", if (identical(st1$cml_dp, "ma")) "" else " and data perturbation"),
+    cml = sprintf("Constrained maximum likelihood with model averaging by BIC%s (MR-cML), robust to correlated and uncorrelated pleiotropy, was computed with the smaller of the exposure and outcome GWAS sample sizes [Xue 2021].", .cml_dp_txt(st1$cml_dp, st1$cml_pert)),
     robust_ivw = sprintf("MR-Robust, the inverse-variance weighted estimate %s, was used as a sensitivity analysis robust to outlying variants [Rees 2019].", switch(st1$rob_variant %||% "robust", both = "with robust regression (MM-estimation) and penalised weights (penalised robust IVW)", robust = "with robust regression (MM-estimation)", penalized = "with penalised weights")),
     pivw = sprintf("The penalised inverse-variance weighted (pIVW) estimator, robust to many weak instruments, was computed with penalty %s and %s [Xu 2023].", format(st1$piv_lambda %||% 1), if (identical(st1$piv_ci, "wald")) "normal intervals" else "bootstrap Fieller intervals"),
     grapple = sprintf("GRAPPLE, a profile-likelihood estimator robust to weak instruments, balanced horizontal pleiotropy and sample overlap, was computed with %s loss%s [Wang 2021].", st1$gr_loss %||% "tukey", if (isTRUE((st1$gr_rho_xy %||% 0) != 0)) sprintf(" and an exposure-outcome error correlation of %s", format(st1$gr_rho_xy)) else ""),

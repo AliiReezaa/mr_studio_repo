@@ -8,8 +8,6 @@ SCALES <- c("beta", "log_or", "log_hr", "probability", "correlation", "proportio
 CI_METHODS <- c("wald", "wald_t", "profile", "bootstrap", "bayesian", "robust", "as_reported")
 RUNTIME_CLASSES <- c("fast", "moderate", "slow", "very_slow")
 
-.adapter_registry <- new.env(parent = emptyenv())
-
 #' Build and validate an adapter (C6.1). `params` is a named list of
 #' list(type = "double"|"integer"|"logical"|"enum", default, min, max, values).
 mrgui_adapter <- function(id, adapter_version, label, input_kind, estimands, requires,
@@ -39,15 +37,6 @@ mrgui_adapter <- function(id, adapter_version, label, input_kind, estimands, req
                  diagnostic_only = diagnostic_only),
             class = "mrgui_adapter")
 }
-
-register_adapter <- function(adapter, inventory_ids = NULL) {
-  stopifnot(inherits(adapter, "mrgui_adapter"))
-  if (!is.null(inventory_ids) && !(adapter$id %in% inventory_ids))
-    stop("adapter id '", adapter$id, "' is not a method id in mr_inventory.json")
-  assign(adapter$id, adapter, envir = .adapter_registry)
-  invisible(adapter)
-}
-get_adapter <- function(id) get(id, envir = .adapter_registry, inherits = FALSE)
 
 #' Merge user params with defaults and validate (only declared params allowed).
 resolve_params <- function(adapter, params = list()) {

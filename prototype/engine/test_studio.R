@@ -7695,6 +7695,31 @@ local({
     grepl("S.sel = (S.selKeep || {})[p.folder || p.ex + '|' + p.out] || [];", js, fixed = TRUE) &&
     grepl("S.screen === 'outliers' && typeof selRemember === 'function'", js, fixed = TRUE))
 })
+# ---- Round 127: the methods checked one by one against their packages (A-001, A-005, A-006, A-008) ----
+local({
+  set.seed(3); k <- 30L; bx <- runif(k, 0.02, 0.12) * sample(c(-1, 1), k, TRUE); sx <- runif(k, 0.005, 0.012); sy <- runif(k, 0.008, 0.02); by <- 0.06 * bx + rnorm(k, 0, sy)
+  d <- data.frame(variant_id = paste0("rs", seq_len(k)), ea = "A", oa = "G", beta_x = bx, se_x = sx, eaf_x = 0.3, beta_y = by, se_y = sy, eaf_y = 0.3, harmonise_action = "aligned", mr_keep = TRUE, stringsAsFactors = FALSE)
+  run_eb <- function(d) { a <- param_adapters()$egger_boot; a$run(list(kind = "pair_iv", data = d, exposure_id = "x", outcome_id = "y", outcome_scale = "log_or"), resolve_params(a, list(eb_nboot = 400L)), list(seed = 1L)) }
+  r <- run_eb(d); e <- r$estimates; pr <- TwoSampleMR::default_parameters(); pr$nboot <- 400L
+  RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(1L); f <- TwoSampleMR::mr_egger_regression_bootstrap(d$beta_x, d$beta_y, d$se_x, d$se_y, pr)
+  expect("Round 127 (A-008): bootstrap MR-Egger gives a two-sided P for the slope and the intercept, twice the package's one-sided share and at most 1; estimate and standard error are the package's",
+         f$pval > 0 && f$pval < 0.5 && isTRUE(all.equal(e$p, pmin(1, 2 * c(f$pval, f$pval_i)))) && isTRUE(all.equal(e$estimate, c(f$b, f$b_i))) && isTRUE(all.equal(e$se, c(f$se, f$se_i))) &&
+         !identical(param_adapters()$egger_boot$adapter_version, "1.1.1"))
+  dg <- function(note) list(egger_boot = list(list(method = "egger_boot", name = "egger_boot_nboot", value = 500, note = note)))
+  est <- list(egger_boot = list(list(method = "egger_boot", estimand = "causal_effect", p = 0, ci_method = "wald")))
+  expect("Round 127 (A-008): a two-sided bootstrap P resolves to 2 / draws; a result saved before keeps 1 / draws",
+         identical(p_resolution_mark(est, dg(r$diagnostics$note[1]))$egger_boot[[1]]$p_resolution, 2 / 500) && identical(p_resolution_mark(est, dg("bootstrap iterations"))$egger_boot[[1]]$p_resolution, 1 / 500))
+  cx <- function(note) list(list(pay = list(diagnostics = dg(note)$egger_boot)))
+  expect("Round 127 (A-008): the Methods say which P it is, two-sided now and one-sided for a result saved before",
+         grepl("two-sided", .egger_boot_p_txt(cx(r$diagnostics$note[1]))) && !grepl("one-sided", .egger_boot_p_txt(cx(r$diagnostics$note[1]))) && grepl("one-sided", .egger_boot_p_txt(cx("bootstrap iterations"))))
+  m <- method_failure_text("mvlasso", "0 (non-NA) cases", 60L)
+  expect("Round 127 (A-005): MVMR-Lasso that stops inside the package gives a reason in plain words", grepl("mr_mvlasso", m$reason, fixed = TRUE) && grepl("no variant was left", m$reason, fixed = TRUE) && !grepl("non-NA", m$reason, fixed = TRUE))
+  expect("Round 127 (A-006): the Methods give the number of data perturbations of MR-cML and MVMR-cML",
+         identical(.cml_dp_txt("dp", 200L), " and 200 data perturbations") && identical(.cml_dp_txt(NULL, NULL), " and 200 data perturbations") && identical(.cml_dp_txt("ma", 200L), "") &&
+         any(grepl(".cml_dp_txt(st1$cml_dp, st1$cml_pert)", readLines(file.path(args_dir, "report_core.R"), warn = FALSE), fixed = TRUE)) && any(grepl(".cml_dp_txt(st$mv_cml_dp, st$mv_cml_pert)", readLines(file.path(args_dir, "mv_core.R"), warn = FALSE), fixed = TRUE)))
+  expect("Round 127 (A-001): every method id has one adapter of its own, and the unused registry is gone",
+         identical(unname(vapply(param_adapters(), function(a) a$id, "")), names(param_adapters())) && !anyDuplicated(names(param_adapters())) && !exists("register_adapter") && !exists("get_adapter"))
+})
 # Round 125 (I-527): the queued run now resolves its settings with check_opts_for, like every other reader, instead of the bare
 # stored ones. That is what this test asserted before, and it was the line that let B06 be checked at 133 instruments and run at 104.
 expect("Round 121: the settings reach every reading of the data: background jobs, the window's own actions and a queued run", {
