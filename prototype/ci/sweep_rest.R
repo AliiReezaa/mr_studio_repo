@@ -7,8 +7,6 @@ pair_in <- function(bx, sx, by, sy, nx = 1e5, ny = 1e5, eaf = 0.3, px = 2 * pnor
 multi_in <- function(BX, SX, by, sy, nx = 1e5, ny = 1e5) { d <- data.frame(variant_id = sprintf("1:%d:A:G", seq_along(by) * 1000), ea = "A", oa = "G", stringsAsFactors = FALSE)
   for (j in seq_len(ncol(BX))) { d[[paste0("beta_x_", j)]] <- BX[, j]; d[[paste0("se_x_", j)]] <- SX[, j]; d[[paste0("n_x_", j)]] <- rep(nx, length.out = ncol(BX))[j] }
   d$beta_y <- by; d$se_y <- sy; d$n_y <- ny; d$mr_keep <- TRUE; d$harmonise_action <- "aligned"; list(kind = "multi_iv", data = d, exposure_ids = paste0("x", seq_len(ncol(BX))), outcome_id = "y", outcome_scale = "log_or") }
-app <- function(id, input, params = list(), seed = 1L) {   # the app's own path: the generated script, sourced in the pair folder, and its result tables read back
-  d <- tempfile("pair"); dir.create(d); on.exit(unlink(d, recursive = TRUE)); info <- materialise_pair(d, list(list(adapter = AD[[id]], input = input, params = params)), seed)
 gen1 <- function(it) { set.seed(7000 + it); k <- c(3, 4, 6, 12, 40)[(it - 1) %% 5 + 1]; sc <- c("weak", "null", "outlier", "same", "neg", "strong")[((it - 1) %/% 5) %% 6 + 1]; sx <- rep(.005, k); s <- runif(k, .005, .02); x <- runif(k, .03, .12)
   if (sc %in% c("weak", "null")) x <- rnorm(k, 0, .011); y <- .25 * x + rnorm(k, 0, s); if (sc == "outlier") y[1] <- y[1] + .15; if (sc == "same") y <- .25 * x; if (sc == "neg") y <- -.6 * x + rnorm(k, 0, s); if (sc == "strong") { x <- x * 4; y <- .3 * x + rnorm(k, 0, .001) }
   list(k = k, sc = sc, inp = pair_in(round(x + rnorm(k, 0, if (sc == "weak") .005 else 0), 5), sx, round(y, 5), round(s, 5), 5e4, 5e4)) }
