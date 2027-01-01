@@ -1,0 +1,77 @@
+name: heavy-parts
+on:
+  push:
+    branches: [heavy-parts]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [whole, part1, part2, part3, part4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Engine suite (${{ matrix.kind }})
+        run: |
+          mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/cfg"; cp prototype/ci/split_suite.R prototype/ci/suite_times.csv "$RUNNER_TEMP/"
+          git rm -q .github/workflows/parts.yml prototype/ci/split_suite.R prototype/ci/suite_times.csv
+          tar -xzf prototype/engine/tools/gsmr2.tar.gz -C "$RUNNER_TEMP"; rm prototype/engine/tools/gsmr2.tar.gz
+          export MRGUI_GSMR_XMAT="$(ls "$RUNNER_TEMP"/gsmr2-*/gsmr_example.xmat.gz)" MRGUI_CONFIG_DIR="$RUNNER_TEMP/cfg"
+          F=prototype/engine/test_studio.R
+          if [[ "${{ matrix.kind }}" == part* ]]; then "$RBIN" --no-echo --no-restore --vanilla --file="$RUNNER_TEMP/split_suite.R" --args split "$RUNNER_TEMP/suite_times.csv" 4 "$RUNNER_TEMP/parts"; cp "$RUNNER_TEMP/parts/plan.csv" "$RUNNER_TEMP/out/"; cp "$RUNNER_TEMP/parts/${{ matrix.kind }}.R" prototype/engine/test_studio_part.R; F=prototype/engine/test_studio_part.R; fi
+          date +%s > "$RUNNER_TEMP/out/start"; RC=0; "$RBIN" --no-echo --no-restore --vanilla --file="$F" > "$RUNNER_TEMP/out/${{ matrix.kind }}.log" 2>&1 || RC=$?
+          date +%s > "$RUNNER_TEMP/out/end"; echo "exit code $RC, $(( $(cat "$RUNNER_TEMP/out/end") - $(cat "$RUNNER_TEMP/out/start") )) seconds"
+          grep -E '^(FAIL|SKIP)|^[0-9]+ passed|^Error|halted' "$RUNNER_TEMP/out/${{ matrix.kind }}.log" || true; exit $RC
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "suite-${{ matrix.kind }}", path: "${{ runner.temp }}/out", retention-days: 5 }
+  compare:
+    needs: suite
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "suite-*", path: all }
+      - name: Every test line of the parts against the complete run
+        run: |
+          mkdir merged; cp all/suite-part1/plan.csv merged/; for k in 1 2 3 4; do cmp all/suite-part1/plan.csv all/suite-part$k/plan.csv; cp all/suite-part$k/part$k.log merged/; done
+          for d in all/*; do echo "$d $(( $(cat $d/end) - $(cat $d/start) )) seconds"; done
+          "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/split_suite.R --args merge merged all/suite-whole/whole.log
