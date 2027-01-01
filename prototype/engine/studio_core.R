@@ -125,7 +125,10 @@ clean_study_name <- function(x) {
   x <- trimws(gsub("[\\\\/:*?\"<>|[:cntrl:]]", " ", x %||% ""))
   x <- gsub("\\s+", " ", x)
   x <- sub("^\\.+", "", x); x <- sub("[ .]+$", "", x)
-  substr(x, 1L, 60L)
+  # Round 136 (A-457): the cut can leave a space or full stop at the end, which Windows drops, so the folder was not found again; and CON, NUL,
+  # COM1 and the like are names of devices there, so no folder can have them
+  x <- sub("[ .]+$", "", substr(x, 1L, 60L))
+  ifelse(grepl("^(con|prn|aux|nul|com[0-9]|lpt[0-9])( *[.].*)?$", x, ignore.case = TRUE), substr(paste0("_", x), 1L, 60L), x)
 }
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
 #' Round 117 (I-49): singular after a count of 1 in generated sentences ("1 variant was dropped", "1 because its allele frequency"). A decimal
@@ -277,6 +280,10 @@ studio_open <- function(name, root = studies_root(), move_screens = TRUE) {
   if (!file.exists(file.path(dir, ".engine", "project.sqlite"))) stop("This folder is not a study: ", dir)
   if (!.study_db_ok(file.path(dir, ".engine", "project.sqlite"))) stop("The project file of this study is empty or damaged (", file.path(dir, ".engine", "project.sqlite"), "), so the study was not opened and nothing was changed. The scripts, tables and figures of its pairs are still in the folder 03_pairs. To open the study again, put this file back from a backup.")
   study <- normalizePath(dir, winslash = "/", mustWork = TRUE)
+  # Round 136 (A-458): asked before the study is opened for writing; before, its empty folders were removed and its waiting tasks reset first
+  nv <- tryCatch({ c0 <- DBI::dbConnect(RSQLite::SQLite(), file.path(study, ".engine", "project.sqlite"), synchronous = NULL); on.exit(try(DBI::dbDisconnect(c0), silent = TRUE), add = TRUE); RSQLite::sqliteSetBusyHandler(c0, 15000L)
+    v <- suppressWarnings(as.integer(DBI::dbGetQuery(c0, "SELECT value FROM meta WHERE key = 'screen_store_version'")$value)); DBI::dbDisconnect(c0); v }, error = function(e) integer())
+  if (length(nv) && !is.na(nv[1]) && nv[1] > as.integer(SCREEN_STORE_VERSION)) stop("This study was saved by a newer MR Studio. Update MR Studio to open it.")
   con <- db_open(file.path(study, ".engine"))
   for (d in file.path(study, c("02_datasets", "04_across_pairs", "archive"))) if (dir.exists(d) && !length(list.files(d, all.files = TRUE, no.. = TRUE))) unlink(d, recursive = TRUE)   # Round 98: optional folders left empty by earlier versions
   if (!exists("bg_running", mode = "function") || !length(bg_running(study))) db_recover(con)    # a task left "running" by a crash goes back to pending (contracts C8); not while a background job of the study runs (Round 83)
@@ -639,7 +646,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
   mr_ <- match_repeated(Y, X, ou$dir); Y <- mr_$d; led$other_row <- mr_$n   # Round 128 (A-011)
   px_ <- pal_proxy_check(Y, ou$dir, ou$recipe$facts$ancestry, identical(ou$recipe$facts$eaf_fill, "panel"), rsq = ou$recipe$source$params$rsq %||% 0.8); Y <- px_$d; led$proxy_strand <- px_$out   # Round 128 (A-014)
   led$in_outcome <- nrow(Y); led$missing_in_outcome <- led$instruments - nrow(Y); led$by_proxy <- if ("proxy_snp" %in% names(Y)) sum(!is.na(Y$proxy_snp) & nzchar(Y$proxy_snp)) else 0L
-  if (nrow(Y) < 2L) stop("Fewer than 2 instruments were found in \"", ou$recipe$trait, "\".")
+  if (nrow(Y) < 2L) stop("Fewer than 2 instruments of \"", ex$recipe$trait, "\" were found in \"", ou$recipe$trait, "\".")   # Round 136 (A-483): the exposure too, as a study can have several
   if ("proxy_snp" %in% names(Y)) { pk_ <- !is.na(Y$proxy_snp) & nzchar(Y$proxy_snp); led$proxies <- lapply(which(pk_), function(i) list(id = Y$key[i], proxy = Y$proxy_snp[i])) }   # Round 119 (I-116): which instruments entered through a proxy
   if (all(c("chr", "pos") %in% names(X))) led$pos <- stats::setNames(as.list(sprintf("%s:%s", X$chr, format(X$pos, scientific = FALSE, trim = TRUE))), X$key)   # Round 119 (I-128): positions for the variant tables
   fmt <- function(D, type) {
@@ -1001,20 +1008,32 @@ outliers_now <- function(h, folder = NULL) Filter(function(x) !isTRUE(x$old), ou
 
 #' The settings a pair was run with, read back from the settings lines of its scripts (the scripts are the record).
 pair_settings <- function(study, pair_folder) {
-  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, mv_cml_starts = 0, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, cml_starts = 0, cml_pert_starts = 0, rob_variant = "robust", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_gwas_p = 5e-8, gsmr_heidi_single = 0.01, gsmr_heidi_multi = 0.01, gsmr_nsnps = 10, gsmr_ld_r2 = 0.05, gsmr_ld_fdr = 0.05, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0, lasso_dist = "normal", simex_b = 100)
+  out <- list(ci_level = 0.95, min_f = 0, ivw_model = "mre", nboot = 1000, phi = 1, nbdist = 1000, signif = 0.05, alpha = 0.05, alpha_correction = "bonferroni", lso_fraction = 0.3, lso_repeats = 200, mv_model = "default", mv_orient = 1, mv_iter = 10000, mv_qhet_ci = "jackknife", mv_qhet_iter = 1000, mv_cml_dp = "dp", mv_cml_pert = 200, mv_cml_starts = 0, ml_model = "default", ml_psi = 0, mbe_weighting = "weighted", mbe_stderror = "delta", mbe_phi = 1, mbe_iter = 10000, cml_dp = "dp", cml_pert = 200, cml_starts = 0, cml_pert_starts = 0, rob_variant = "robust", egr_variant = "both", gr_loss = "tukey", gr_rho_xy = 0, ppmr_max_iter = 1000, ppmr_eps = 1e-5, gsmr_std = "no", gsmr_dir = "forward", gsmr_heidi = "on", gsmr_gwas_p = 5e-8, gsmr_heidi_single = 0.01, gsmr_heidi_multi = 0.01, gsmr_nsnps = 10, gsmr_ld_r2 = 0.05, gsmr_ld_fdr = 0.05, gsmr_n_ref = 503, mc_prob = 0.8, mc_min = 4, cook_mult = 4, stud_cut = "2", hp_prior = 0.5, hp_grid = 2000, clr_grid = 2000, mv_gmm_robust = "robust", piv_lambda = 1, piv_disp = "balanced", piv_ci = "fieller", eb_nboot = 1000, pwm_nboot = 1000, pwm_penk = 20, smn_nboot = 1000, smn_phi = 1, wmn_nboot = 1000, wmn_phi = 1, grip_variant = "standard", rk_variant = "point", rk_stat = "median", rk_nboot = 1000, mv_r_1_2 = 0, mv_r_1_3 = 0, mv_r_1_4 = 0, mv_r_1_5 = 0, mv_r_1_6 = 0, mv_r_2_3 = 0, mv_r_2_4 = 0, mv_r_2_5 = 0, mv_r_2_6 = 0, mv_r_3_4 = 0, mv_r_3_5 = 0, mv_r_3_6 = 0, mv_r_4_5 = 0, mv_r_4_6 = 0, mv_r_5_6 = 0, weights = "1", tol = 1e-4, r_xxo = 1, r_yyo = 1, dispersion = "balanced", raps_function = param_adapters()$raps$params$raps_function$default, raps_dispersion = "balanced", loss = "huber", psi = 0, ci_step = 0, lasso_dist = "normal", simex_b = 100)
   if (!length(Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_ivw_mre.R")))) out$ivw_model <- "mre_floor"   # Round 134 (A-198): only an old IVW script without the line means "mre"; a pair without IVW has the model of the app
-  for (f in Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_*.R"))) {
+  if (length(Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_raps.R")))) out$raps_function <- "mr.raps"   # Round 136 (A-478): a script without the line was written before the function could be chosen
+  # Round 136 (A-486): the values above are those of old scripts without the line; a setting whose methods did not run in this pair was not changed
+  fs <- Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "[0-9]*_*.R")); ran <- sub("^[0-9]+_(.*)[.]R$", "\\1", basename(fs)); ad <- param_adapters()
+  for (k in names(out)) { own <- names(ad)[vapply(ad, function(x) k %in% names(x$params), NA)]; if (!length(own) || any(own %in% ran)) next
+    dv <- unique(lapply(ad[own], function(x) x$params[[k]]$default)); if (length(dv) == 1L && length(dv[[1]]) == 1L) out[[k]] <- if (is.numeric(dv[[1]])) as.numeric(dv[[1]]) else dv[[1]] }
+  for (f in fs) {
     lns <- readLines(f, warn = FALSE)   # Round 84: once per script (it was read again for every setting, about 775 reads for 31 methods)
     for (k in names(out)) {
       ln <- grep(paste0("^", k, " <- "), lns, value = TRUE)
-      if (length(ln)) { v <- sub(paste0("^", k, " <- "), "", ln[1]); out[[k]] <- if (k %in% c("ivw_model", "mv_model", "mv_qhet_ci", "mv_cml_dp", "ml_model", "mbe_weighting", "mbe_stderror", "cml_dp", "rob_variant", "egr_variant", "mv_gmm_robust", "stud_cut", "gr_loss", "gsmr_std", "gsmr_dir", "gsmr_heidi", "piv_disp", "piv_ci", "rk_variant", "rk_stat", "grip_variant", "alpha_correction", "weights", "dispersion", "raps_dispersion", "loss", "lasso_dist")) gsub("\"", "", v) else as.numeric(v) }
+      if (length(ln)) { v <- sub(paste0("^", k, " <- "), "", ln[1]); out[[k]] <- if (k %in% c("ivw_model", "mv_model", "mv_qhet_ci", "mv_cml_dp", "ml_model", "mbe_weighting", "mbe_stderror", "cml_dp", "rob_variant", "egr_variant", "mv_gmm_robust", "stud_cut", "gr_loss", "gsmr_std", "gsmr_dir", "gsmr_heidi", "piv_disp", "piv_ci", "rk_variant", "rk_stat", "grip_variant", "alpha_correction", "weights", "dispersion", "raps_function", "raps_dispersion", "loss", "lasso_dist")) gsub("\"", "", v) else as.numeric(v) }
     }
   }
   out
 }
 
+#' Round 136 (A-478): the function of the package mr.raps that gave the saved estimate, from the diagnostics of the run (older results: from
+#' their note, else mr.raps); NA when MR-RAPS has no result.
+raps_used <- function(study, pair_folder) { f <- file.path(study, "03_pairs", pair_folder, "04_tables", "raps_diagnostics.csv"); if (!file.exists(f)) return(NA_character_)
+  d <- tryCatch(utils::read.csv(f, stringsAsFactors = FALSE), error = function(e) NULL); if (is.null(d$name)) return(NA_character_)
+  u <- d$value[d$name %in% "raps_used"]; if (length(u)) return(c("mr.raps.mle", "mr.raps")[as.integer(u[1])])
+  if (any(d$name %in% "raps_function")) "mr.raps.mle" else "mr.raps" }
 #' The name of a method as it was actually run, read from the settings line of its script (so a reopened study is labelled correctly).
 method_label <- function(study, pair_folder, m) {
+  if (identical(m, "raps")) { u <- raps_used(study, pair_folder); return(if (is.na(u)) METHOD_NAMES[[m]] else sprintf("%s (%s, %s loss)", METHOD_NAMES[[m]], u, c(huber = "Huber", tukey = "Tukey", l2 = "squared-error")[[pair_settings(study, pair_folder)$loss %||% "huber"]])) }   # Round 136 (A-478): function and loss
   if (!identical(m, "ivw_mre")) return(METHOD_NAMES[[m]])
   f <- Sys.glob(file.path(study, "03_pairs", pair_folder, "02_scripts", "*_ivw_mre.R"))
   if (!length(f)) return(METHOD_NAMES[[m]])
@@ -1768,7 +1787,8 @@ method_notes <- function(est, dg, v = NULL, st = list(), con = character()) {
   e <- dn("bwmr", "bwmr_starts"); if (isTRUE(abs(num(e$value)) >= 0.1)) add("bwmr", est$bwmr[[1]]$method_name %||% "BWMR", paste0(e$note, "."))   # Round 134 (A-165)
   e <- dn("mvcml", "mv_cml_starts_gap"); if (grepl("wrong one", e$note %||% "", fixed = TRUE)) add("mvcml", est$mvcml[[1]]$method_name %||% "MVMR-cML", paste0(e$note, "."))   # Round 134 (A-192)
   e <- dn("pivw", "pivw_ranges"); if (!is.null(e)) add("pivw", est$pivw[[1]]$method_name %||% "Penalised IVW", paste0(e$note, "."))   # Round 134 (A-203)
-  e <- dn("raps", "raps_function"); if (!is.null(e)) add("raps", est$raps[[1]]$method_name %||% "MR-RAPS", paste0(e$note, "."))   # Round 134 (A-193)
+  rw <- dn("raps", "raps_warning"); rw <- if (is.null(rw)) "" else paste0("its package warned: ", rw$note, if (grepl("abnormaly large", rw$note, fixed = TRUE)) " The estimate can then be far from the other methods; look for an outlying variant." else "")
+  e <- dn("raps", "raps_function"); if (!is.null(e) || nzchar(rw)) add("raps", est$raps[[1]]$method_name %||% "MR-RAPS", paste0(if (!is.null(e)) paste0(e$note, "."), if (!is.null(e) && nzchar(rw)) " Also, ", rw))   # Round 134 (A-193), Round 136 (A-501): both are told
   e <- dn("presso", "presso_raw_estimate"); if (grepl("every variant was called|too few variants are left", e$note %||% "")) add("presso", est$presso[[1]]$method_name %||% "MR-PRESSO", paste0(e$note, ". Such strong heterogeneity cannot be solved by leaving out variants; do not use this estimate as one that is robust to outliers."))   # Round 134 (A-196)
   e <- dn("mvcml", "mv_cml_edge"); if (isTRUE(num(e$value) > 0)) add("mvcml", est$mvcml[[1]]$method_name %||% "MVMR-cML", paste0(e$note, "."))
   e <- dn("conmix", "conmix_ci_edge"); if (isTRUE(num(e$value) > 0)) add("conmix", est$conmix[[1]]$method_name %||% "Contamination mixture", paste0(e$note, "."))
@@ -1777,7 +1797,6 @@ method_notes <- function(est, dg, v = NULL, st = list(), con = character()) {
     if (isTRUE(ms > num(ce$se) / 2)) add(m, ce$method_name %||% m, sprintf("the package takes the highest of 512 points spread over all ratio estimates; here one step is %s, which is large next to its standard error (%s), because one or more ratio estimates lie far from the others. The estimate is only precise to that step.", signif(ms, 2), signif(num(ce$se), 2))) }
   pb <- dn("presso", "presso_borderline"); if (!is.null(pb)) add("presso", est$presso[[1]]$method_name %||% "MR-PRESSO", pb$note)   # Round 134 (A-175)
   pp <- dn("presso", "presso_precision"); if (!is.null(pp)) add("presso", est$presso[[1]]$method_name %||% "MR-PRESSO", pp$note)
-  w <- dn("raps", "raps_warning"); if (!is.null(w) && is.null(dn("raps", "raps_function"))) add("raps", est$raps[[1]]$method_name %||% "MR-RAPS", paste0("its package warned: ", w$note, if (grepl("abnormaly large", w$note, fixed = TRUE)) " The estimate can then be far from the other methods; look for an outlying variant." else ""))
   out
 }
 .method_notes_txt <- function(pay) { n <- pay$method_notes %||% list(); if (!length(n)) "" else paste0(" ", paste(vapply(n, function(x) sprintf("%s: %s", x$method_name, sub("([^.])$", "\\1.", x$text)), ""), collapse = " ")) }
@@ -1797,6 +1816,13 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   k <- regmatches(msg, regexec("At least ([0-9]+) SNPs are required", msg))[[1]]   # Round 131 (A-031): the package names its own option (nsnps_thresh) here
   if (identical(method, "gsmr") && length(k) == 2L) return(list(reason = paste0("fewer than ", k[2], " variants were left after its own filters (instrument P threshold, LD r2 threshold and HEIDI-outlier test)", nn, " before them"),
     remedy = "To run it, lower its minimum number of variants or make those filters less strict (settings of GSMR on the Methods screen), or get more instruments. The other methods are not affected."))
+  # Round 136 (A-447): these three showed only the words of their packages
+  if (identical(method, "gsmr") && has("top SNP for the HEIDI-outlier analysis is missing")) return(list(reason = paste0("its HEIDI-outlier test found no variant to start from (none lies in the middle fifth of the ratio estimates), which happens with few variants", nn),
+    remedy = "To run it, switch its HEIDI-outlier test off (settings of GSMR on the Methods screen; outliers are then not removed), or get more instruments. The other methods are not affected."))
+  if (identical(method, "ppmr") && has("chol()")) return(list(reason = "the effects, their standard errors, the sample size and the LD between the variants do not fit together, usually because the variants together would explain more than all of the variance of the exposure",
+    remedy = "Check the sample size of the exposure, the unit of its effects and the LD panel. The other methods are not affected."))
+  if (identical(method, "egger_rob") && (has("'dimnames'") || has("subscript out of bounds"))) return(list(reason = paste0("its robust regression found that most of the variants lie almost exactly on one line, so no spread was left for the standard error; with 3 or 4 variants this happens easily", nn),
+    remedy = paste0("To run it, ", more, ", or choose its variant with penalised weights only. The other methods are not affected.")))
   if (identical(method, "mvcml") && grepl("BIC_theta|Mat::init", msg)) return(list(reason = paste0("its fit did not converge for any number of invalid variants, so its package had nothing to return (", msg, ")"),
     remedy = "This happens when the variants differ extremely from each other, or when two exposures have nearly the same variant effects. Check the data for outliers and the conditional F statistics; the other methods are not affected."))
   if (identical(method, "mvgmm") && has("no sign change found")) return(list(reason = "its R function (MendelianRandomization::mr_mvgmm) found no value for the amount of pleiotropy between the variants, which happens when a variant lies very far from the others",
@@ -1804,7 +1830,7 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   if (identical(method, "pivw") && has("missing value where TRUE/FALSE needed")) return(list(reason = paste0("its interval could not be computed: with so few or so weak instruments its formula has no solution in some of the resampled data sets", nn),
     remedy = paste0("Its setting for the interval has a Wald version that often still runs. Otherwise ", more, ". The other methods are not affected.")))   # Round 134 (A-425)
   if (grepl("there is no package called|is not installed", msg)) return(list(reason = paste0("an R package it needs is missing (", msg, ")"), remedy = "Install MR Studio again; the installer brings every package it needs."))
-  list(reason = paste0("it stopped with an error: ", if (nzchar(msg)) msg else "no message was written"), remedy = "The other methods are not affected. The full message is in 03_console/run_all_console.txt of the pair folder.")
+  list(reason = paste0("it stopped with an error: ", if (nzchar(msg)) sub("[[:space:].]+$", "", msg) else "no message was written"), remedy = "The other methods are not affected. The full message is in 03_console/run_all_console.txt of the pair folder.")
 }
 #' Round 131 (A-038): what in the data of a pair makes methods stop with a technical message; read from the data themselves, "" when nothing stands out.
 .degenerate_reason <- function(d) {
@@ -1893,6 +1919,8 @@ RESULT_FAULTS <- list(
   ppmr = list(before = "1.1.3", pop = TRUE, why = "the LD between the variants was taken from the European panel, although the data are not known to be European"),
   raps = list(before = "1.1.4", when = function(l, pd) { f <- file.path(pd, "04_tables", "raps_diagnostics.csv"); d <- if (file.exists(f)) utils::read.csv(f, stringsAsFactors = FALSE) else NULL
     any(grepl("^raps_dispersion <- \"balanced\"", l)) && isTRUE(suppressWarnings(as.numeric(d$value[d$name %in% "raps_overdispersion"][1])) == 0) }, why = "the R package can miss the overdispersion and go on with a variance of 0, as it did here, so the interval can be too narrow and the P value too small"),
+  raps = list(before = "1.1.5", when = function(l, pd) any(grepl("^loss <- \"tukey\"", l)), why = "with the Tukey loss the R package can return a wrong solution of its equations, far from the right one"),
+  raps = list(before = "1.2.0", why = "a result that does not solve the equations of the method could be reported without a word, above all with the Tukey loss or a large overdispersion, and the function of the package was not named"),
   gsmr = list(before = "1.1.2", when = function(l, ...) any(grepl("^gsmr_std <- \"yes\"", l)), why = "GSMR with standardised exposure effects gave the effect per SD of the exposure, described as the effect per unit"),
   egger_boot = list(before = "1.1.3", why = "the bootstrapped MR-Egger did not weight the variants correctly when the standard errors of the outcome differ, so with directional pleiotropy its estimate, interval and P value could be wrong; before version 1.1.2 its P values were also one-sided"),
   rucker = list(before = "1.1.2", when = function(l, ...) any(grepl("^ci_level <- ", l)) && !any(grepl("^ci_level <- 0\\.95$", l)), why = "the interval of the Rucker model selection was always the 95% interval, whatever confidence level was chosen"),
@@ -1963,6 +1991,9 @@ outdated_results <- function(pd, ran, root = studies_root(), v = NULL) {
   if (!is.null(out$outdated)) out$method_notes <- c(out$outdated$notes, out$method_notes); if (!is.null(out$outdated)) out$outdated$notes <- NULL
   out$left_out <- tryCatch(.left_out_read(pd), error = function(e) list())   # Round 129 (A-004)
   out$data_check <- tryCatch(pair_data_check(pd, est), error = function(e) NULL)   # Round 118 (I-93)
+  # Round 136 (A-481): a saved row without an estimate, interval and P value (MR-cML of an older version without sample sizes) was shown as
+  # 0.000, counted as a method that disagrees with IVW, and stopped the package; the method is named in the notes (it ran but gave no estimate)
+  out$estimates <- Filter(function(e) any(is.finite(suppressWarnings(as.numeric(unlist(e[c("estimate", "ci_lower", "ci_upper", "p")]))))), out$estimates)
   out$methods_run <- union(names(est), names(dg)); out$earlier <- tryCatch(pair_earlier_methods(study, pair_folder, out$methods_run), error = function(e) NULL)   # Round 118 (I-76)
   out$ds_scale <- pair_scale_read(study, pair_folder)   # Round 119 (I-291, option 3)
   out$timing <- tryCatch(.pair_timing(file.path(study, "03_pairs", pair_folder)), error = function(e) NULL)   # Round 113: for the run time estimate

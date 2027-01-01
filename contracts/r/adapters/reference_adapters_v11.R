@@ -772,15 +772,68 @@ ADAPTER_DIVW_V11 <- mrgui_adapter(
 
 # ---- Round 38: MR-RAPS (Zhao, Wang, Hemani, Bowden and Small 2020, Ann Stat 48:1742-1769, doi:10.1214/19-AOS1866) -----
 # mr.raps 0.4.3 from GitHub (qingyuanzhao/mr.raps, GPL-3), pinned by commit like MR-PRESSO; its imports come from conda-forge.
-# shrinkage = FALSE, as TwoSampleMR::mr_raps does by default. Round 134 (A-157): function mr.raps solves the estimating equations with another
-# weight for the overdispersion than function mr.raps.mle, with which the tables of the 2020 paper were made, and has another standard error;
-# on the data of the paper (bmi.sbp) the two differ by up to 0.03 in the estimate. The report names the function.
+# The package has two functions for the same estimator. mr.raps.mle looks for the maximum of the robust profile likelihood; the tables of the
+# 2020 paper were made with it. mr.raps (here with shrinkage = FALSE, as in TwoSampleMR::mr_raps) solves estimating equations with another
+# weight for the overdispersion and has another standard error; on the data of the paper (bmi.sbp) the two differ by up to 0.03.
+# Round 136 (A-478): the function is a setting. Each of the two can return a result that does not solve the equations: mr.raps.mle when the
+# overdispersion is large, mr.raps with the Tukey loss when there are outliers (A-193, A-472). The lines below check the result; they run in
+# the app and are written into the script, so both do exactly the same.
 PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
-RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the estimate, its error and the overdispersion come from function mr.raps.mle of the same package, the method of the 2020 paper"
+RAPS_LINES <- c(
+  "# the robust likelihood and the two equations of Zhao et al. 2020, written without the package, to check its result",
+  "raps_rho <- function(t, L) switch(L, l2 = t^2 / 2, huber = ifelse(abs(t) <= 1.345, t^2 / 2, 1.345 * (abs(t) - 1.345 / 2)), tukey = ifelse(abs(t) <= 4.685, 1 - (1 - (t / 4.685)^2)^3, 1) * 4.685^2 / 6)",
+  "raps_psi <- function(t, L) switch(L, l2 = t, huber = pmax(-1.345, pmin(1.345, t)), tukey = ifelse(abs(t) <= 4.685, t * (1 - (t / 4.685)^2)^2, 0))",
+  "raps_lik <- function(b, tau2, d, L) -sum(raps_rho((d$beta_y - b * d$beta_x) / sqrt(tau2 + d$se_y^2 + d$se_x^2 * b^2), L))",
+  "# the largest variance of the pleiotropic effects that solves the second equation at the effect b; 0 when there is none",
+  "raps_tau2 <- function(b, d, L) {",
+  "  delta <- stats::integrate(function(x) x * raps_psi(x, L) * stats::dnorm(x), -Inf, Inf)$value",
+  "  eq <- function(a) { v <- a + d$se_y^2 + d$se_x^2 * b^2; t <- (d$beta_y - b * d$beta_x) / sqrt(v); sum(d$se_x^2 * (t * raps_psi(t, L) - delta) / v) }",
+  "  top <- 4 * max((d$beta_y - b * d$beta_x)^2) + 100 * max(d$se_y)^2; g <- c(0, exp(seq(log(1e-4 * min(d$se_y)^2), log(top), length.out = 200L)))",
+  "  k <- which(vapply(g, eq, 0) > 0); if (!length(k)) return(0); k <- max(k); if (k == length(g)) return(NA_real_)",
+  "  stats::uniroot(eq, g[c(k, k + 1L)], tol = 1e-10 * g[k + 1L])$root }",
+  "# the effect with the largest robust likelihood at the variance tau2, looked for over the whole range of the ratio estimates",
+  "raps_best <- function(tau2, d, L) {",
+  "  q <- (d$beta_y / d$beta_x)[d$beta_x != 0]; r <- range(q); g <- sort(c(seq(r[1] - diff(r), r[2] + diff(r), length.out = 400L), q)); k <- which.max(vapply(g, raps_lik, 0, tau2, d, L))",
+  "  stats::optimize(raps_lik, g[c(max(1L, k - 1L), min(length(g), k + 1L))], tau2, d, L, maximum = TRUE, tol = 1e-10)$maximum }",
+  "# what is wrong with a result: 0 nothing, 1 the variance does not solve its equation, 2 another effect has a larger likelihood, 3 no result",
+  "raps_wrong <- function(f, d, L, balanced) {",
+  "  if (!isTRUE(is.finite(f$b) && is.finite(f$se) && f$se > 0 && is.finite(f$tau2))) return(3L)",
+  "  if (balanced) { a <- raps_tau2(f$b, d, L); if (!isTRUE(abs(sqrt(a) - sqrt(f$tau2)) <= 0.25 * sqrt(a) + 0.5 * stats::median(d$se_y))) return(1L) }",
+  "  if (isTRUE(abs(raps_best(f$tau2, d, L) - f$b) > 0.5 * f$se)) 2L else 0L }",
+  "# one of the two functions of the package; its printed text and its warnings are caught and kept",
+  "raps_one <- function(fun, d, L, balanced) {",
+  "  w <- character(); keep <- function(x) { w <<- c(w, conditionMessage(x)); invokeRestart(\"muffleWarning\") }",
+  "  txt <- utils::capture.output(r <- tryCatch(withCallingHandlers(if (fun == \"mr.raps.mle\")",
+  "    mr.raps::mr.raps.mle(d$beta_x, d$beta_y, d$se_x, d$se_y, over.dispersion = balanced, loss.function = L, pruning = FALSE) else",
+  "    mr.raps::mr.raps(data.frame(beta.exposure = d$beta_x, beta.outcome = d$beta_y, se.exposure = d$se_x, se.outcome = d$se_y), diagnostics = FALSE,",
+  "                     over.dispersion = balanced, loss.function = L, shrinkage = FALSE), warning = keep), error = function(e) NULL), type = \"output\")",
+  "  list(fun = fun, b = if (is.null(r)) NA_real_ else r$beta.hat, se = if (is.null(r)) NA_real_ else r$beta.se, tau2 = if (is.null(r)) NA_real_ else if (balanced) r$tau2.hat else 0,",
+  "       tau2_se = if (is.null(r$tau2.se) || !balanced) NA_real_ else r$tau2.se, w = unique(trimws(w[grepl(\"overdispersion|converge\", w)])), skipped = any(grepl(\"diagonal element is zero\", txt, fixed = TRUE))) }",
+  "raps_named <- function(fun, L) sprintf(\"the estimate comes from function %s of the R package mr.raps, with the %s loss\", fun, c(huber = \"Huber\", tukey = \"Tukey\", l2 = \"squared-error\")[[L]])",
+  "# the chosen function; the other one of the same package is used when only its result solves the equations",
+  "raps_run <- function(fun, d, L, balanced) {",
+  "  f <- raps_one(fun, d, L, balanced); k <- raps_wrong(f, d, L, balanced); if (k == 0L) return(c(f, code = 0L, note = \"\"))",
+  "  o <- raps_one(if (fun == \"mr.raps.mle\") \"mr.raps\" else \"mr.raps.mle\", d, L, balanced); j <- raps_wrong(o, d, L, balanced); n <- function(x) format(signif(x, 4))",
+  "  if (j == 3L && k == 3L) stop(\"neither function of the package mr.raps gave a result\", call. = FALSE)",
+  "  why <- c(\"gave a variance of the pleiotropic effects that does not solve the equation of the method\", \"gave an effect that is far from the maximum of the robust likelihood\", \"gave no result\")[k]",
+  "  was <- if (k == 3L) \"\" else sprintf(\" (estimate %s, SE %s)\", n(f$b), n(f$se))",
+  "  if (j == 0L || k == 3L) c(o, code = k, note = sprintf(\"function %s %s%s, so the estimate, its error and the overdispersion come from function %s of the same package%s\", fun, why, was, o$fun, if (j == 0L) \"\" else \"; its result does not solve the equations either, so do not rely on it\"))",
+  "  else c(f, code = 4L, note = sprintf(\"function %s %s, and function %s of the same package gave no right solution either, so do not rely on this estimate\", fun, why, o$fun)) }")
+.raps_env <- new.env(parent = globalenv()); eval(parse(text = RAPS_LINES), .raps_env)
+.raps_fun_param_v11 <- list(raps_function = list(
+  type = "enum", default = "mr.raps", values = c("mr.raps", "mr.raps.mle"),
+  value_labels = c(mr.raps = "mr.raps (standard, used by TwoSampleMR)", mr.raps.mle = "mr.raps.mle (follows the 2020 paper)"),
+  value_hints = c(mr.raps = "The later function of the same package, which TwoSampleMR uses. With the Huber loss its result rarely needs to be replaced. With the Tukey loss it often has to be: see there.",
+                  mr.raps.mle = "Looks for the maximum of the robust profile likelihood, as in the 2020 paper, whose tables were made with it. The better choice with the Tukey loss, unless the overdispersion is large."),
+  label = "Function of the package mr.raps",
+  hint = "Both functions estimate the same effect; their results differ a little. MR Studio checks each result against the equations of the method and takes the other function when only that one solves them; a note then says so.",
+  package_arg = NA_character_, kind = "enum", conventional = TRUE, advanced = FALSE,
+  evidence = "Zhao et al. 2020 (Ann Stat, doi:10.1214/19-AOS1866); Zhao et al. 2019 (Int J Epidemiol, doi:10.1093/ije/dyz142); TwoSampleMR::mr_raps calls mr.raps.",
+  affects = c("estimate", "se", "ci", "p")))
 .raps_disp_param_v11 <- list(raps_dispersion = list(
   type = "enum", default = "balanced", values = c("balanced", "none"),
   value_labels = c(balanced = "Allow for balanced pleiotropy (standard)", none = "No pleiotropy"),
-  value_hints = c(balanced = "Each variant may have its own pleiotropic effect, normally distributed around zero; its variance is estimated (over.dispersion = TRUE, the default of mr.raps and TwoSampleMR).",
+  value_hints = c(balanced = "Each variant may have its own pleiotropic effect, normally distributed around zero; its variance is estimated (over.dispersion = TRUE, as in TwoSampleMR).",
                   none = "Assumes every variant is a valid instrument (over.dispersion = FALSE). Use it only with a strong reason."),
   label = "Pleiotropy model",
   hint = "Whether the model allows for balanced horizontal pleiotropy. It changes the estimate a little and its standard error more.",
@@ -791,7 +844,7 @@ RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the
   type = "enum", default = "huber", values = c("huber", "tukey", "l2"),
   value_labels = c(huber = "Huber (standard)", tukey = "Tukey biweight", l2 = "Squared error (not robust)"),
   value_hints = c(huber = "Limits the influence of variants with large residuals (k = 1.345). Default of mr.raps and TwoSampleMR.",
-                  tukey = "Gives variants with very large residuals no influence at all (k = 4.685); more robust to a few strong outliers.",
+                  tukey = "Gives variants with very large residuals no influence at all (k = 4.685); more robust to a few strong outliers. Function mr.raps often finds a wrong solution with this loss, and MR Studio must then take the other function (19% of simulated data sets with a small overdispersion, against 0.3% for mr.raps.mle). So choose mr.raps.mle with it, unless the overdispersion is large (several times the standard errors of the outcome): then mr.raps.mle is the one that fails often.",
                   l2 = "Every variant keeps full influence: no protection against outlying variants."),
   label = "Robust loss function",
   hint = "How strongly variants with large residuals (possible outliers from pleiotropy) are down-weighted.",
@@ -801,11 +854,11 @@ RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the
 
 ADAPTER_RAPS_V11 <- NULL
 ADAPTER_RAPS_V11 <- mrgui_adapter(
-  id = "raps", adapter_version = "1.1.4", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "raps", adapter_version = "1.2.0", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(mr.raps = PIN_MRRAPS), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
-  params = c(.ci_param_v11, .raps_disp_param_v11, .raps_loss_param_v11, .minf_param_v11),
+  params = c(.ci_param_v11, .raps_fun_param_v11, .raps_disp_param_v11, .raps_loss_param_v11, .minf_param_v11),
   check = function(input, params) {
     d <- .usable_f(input$data, params)
     if (nrow(d) < 3) return(verdict("block", "FEAS_TOO_FEW_IVS", sprintf("MR-RAPS needs at least 3 usable instruments; %d available.", nrow(d))))
@@ -815,55 +868,37 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
   run = function(input, params, ctx) {
     d <- .usable_f(input$data, params)
     RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(as.integer(ctx$seed))
-    # Round 119 (I-203): rootSolve, used by mr.raps for its starting points, prints from compiled code when one start meets a singular
-    # matrix ("diagonal element is zero" and "[1] 2"); that start is skipped and the estimate comes from the others. The text is caught here.
-    # Round 131 (A-036): the package's own warnings about the overdispersion are kept as a diagnostic instead of being thrown away
-    rw <- character(); keep_w <- function(w) { rw <<- c(rw, conditionMessage(w)); invokeRestart("muffleWarning") }
-    so <- utils::capture.output(fit <- withCallingHandlers(mr.raps::mr.raps(data.frame(beta.exposure = d$beta_x, beta.outcome = d$beta_y, se.exposure = d$se_x, se.outcome = d$se_y),
-             diagnostics = FALSE, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = params$loss, shrinkage = FALSE), warning = keep_w), type = "output")
-    # Round 134 (A-193): function mr.raps can miss the solution with overdispersion and go on with a variance of 0, which makes the interval too narrow; mr.raps.mle, the function of the 2020 paper, is used then
-    tau <- any(grepl("finite over.dispersion", rw, fixed = TRUE)); if (tau) { so2 <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(d$beta_x, d$beta_y, d$se_x, d$se_y, over.dispersion = TRUE, loss.function = params$loss, pruning = FALSE)), error = function(e) NULL)); if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau <- FALSE }
-    rw <- unique(trimws(rw[grepl("overdispersion", rw, fixed = TRUE)]))
+    f <- .raps_env$raps_run(params$raps_function, d, params$loss, identical(params$raps_dispersion, "balanced"))
     z <- stats::qnorm(1 - (1 - params$ci_level) / 2)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
-           fit$beta.hat, fit$beta.se, fit$beta.hat - z * fit$beta.se, fit$beta.hat + z * fit$beta.se, "wald",
-           2 * stats::pnorm(-abs(fit$beta.hat / fit$beta.se)), nrow(d), params$ci_level),
-         diagnostics = rbind(diagnostic_row("raps_overdispersion", fit$tau2.hat, NA_real_, NA_real_, sprintf("estimated variance of the pleiotropic effects (SE %s)", format(signif(fit$tau2.se, 4)))),
-           # Round 119 (I-203): the solver's printed note is kept as a diagnostic, so the app run records it as the script does
-           if (any(grepl("diagonal element is zero", so, fixed = TRUE))) diagnostic_row("raps_solver_start_skipped", 1, NA_real_, NA_real_, "one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points"),
-           if (tau) diagnostic_row("raps_function", 1, NA_real_, NA_real_, RAPS_MLE_NOTE),
-           if (length(rw)) diagnostic_row("raps_warning", length(rw), NA_real_, NA_real_, paste(rw, collapse = " "))))
+           f$b, f$se, f$b - z * f$se, f$b + z * f$se, "wald",
+           2 * stats::pnorm(-abs(f$b / f$se)), nrow(d), params$ci_level),
+         diagnostics = rbind(diagnostic_row("raps_overdispersion", f$tau2, NA_real_, NA_real_, if (is.na(f$tau2_se)) "no pleiotropy assumed" else sprintf("estimated variance of the pleiotropic effects (SE %s)", format(signif(f$tau2_se, 4)))),
+           diagnostic_row("raps_used", match(f$fun, c("mr.raps.mle", "mr.raps")), NA_real_, NA_real_, .raps_env$raps_named(f$fun, params$loss)),
+           if (f$skipped) diagnostic_row("raps_solver_start_skipped", 1, NA_real_, NA_real_, "one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points"),
+           if (f$code > 0L) diagnostic_row("raps_function", f$code, NA_real_, NA_real_, f$note),
+           if (length(f$w)) diagnostic_row("raps_warning", length(f$w), NA_real_, NA_real_, paste(f$w, collapse = " "))))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_RAPS_V11, spec, params, seed, "mr.raps", c(
-    "# ---- 5. Analysis: MR-RAPS, robust adjusted profile score (mr.raps) -------------",
-    "# mr.raps tries several starting points with rootSolve, which prints from compiled code when one meets a singular matrix;",
-    "# that start is skipped, so its text is caught and replaced by one note",
-    "# the package's warnings about the overdispersion are kept and written to the diagnostics",
-    "pkg_warnings <- character(); keep_warning <- function(w) { pkg_warnings <<- c(pkg_warnings, conditionMessage(w)); invokeRestart(\"muffleWarning\") }",
-    "solver_text <- utils::capture.output(fit <- withCallingHandlers(mr.raps::mr.raps(",
-    "  data.frame(beta.exposure = dat$beta_x, beta.outcome = dat$beta_y, se.exposure = dat$se_x, se.outcome = dat$se_y),",
-    "  diagnostics = FALSE,",
-    "  over.dispersion = identical(raps_dispersion, \"balanced\"),   # TRUE allows for balanced pleiotropy (package default)",
-    "  loss.function = loss,                                   # robust loss: huber (default), tukey or l2",
-    "  shrinkage = FALSE), warning = keep_warning), type = \"output\")   # the published RAPS estimator, as TwoSampleMR::mr_raps",
-    "# function mr.raps can miss the solution with overdispersion and go on with a variance of 0, which makes the interval too narrow; mr.raps.mle, the function of the 2020 paper, is used then",
-    "tau_missed <- any(grepl(\"finite over.dispersion\", pkg_warnings, fixed = TRUE))",
-    "if (tau_missed) { more_text <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, over.dispersion = TRUE, loss.function = loss, pruning = FALSE)), error = function(e) NULL))",
-    "  if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau_missed <- FALSE }",
-    "pkg_warnings <- unique(trimws(pkg_warnings[grepl(\"overdispersion\", pkg_warnings, fixed = TRUE)]))",
-    "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) message(\"Note: one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points.\")",
+    "# ---- 5. Analysis: MR-RAPS, robust adjusted profile score (package mr.raps) -----",
+    "# Zhao Q, Wang J, Hemani G, Bowden J, Small DS (2020) Ann Stat 48:1742-1769, doi:10.1214/19-AOS1866",
+    if (identical(params$raps_function, "mr.raps")) "# function mr.raps: Zhao Q, Chen Y, Wang J, Small DS (2019) Int J Epidemiol 48:1478-1492, doi:10.1093/ije/dyz142",
+    RAPS_LINES, "",
+    "fit <- raps_run(raps_function, dat, loss, identical(raps_dispersion, \"balanced\"))",
+    "message(\"MR-RAPS: \", raps_named(fit$fun, loss), \".\"); if (fit$code > 0L) message(\"Note: \", fit$note, \".\")",
     "z <- stats::qnorm(1 - (1 - ci_level) / 2)   # normal interval, as in the paper",
     "estimates <- data.frame(estimand = \"causal_effect\",",
     paste0("  ", .est_cols(spec)),
-    "  estimate = fit$beta.hat, se = fit$beta.se, ci_lower = fit$beta.hat - z * fit$beta.se, ci_upper = fit$beta.hat + z * fit$beta.se,",
-    "  ci_level = ci_level, ci_method = \"wald\", p = 2 * stats::pnorm(-abs(fit$beta.hat / fit$beta.se)), n_ivs_used = nrow(dat),",
+    "  estimate = fit$b, se = fit$se, ci_lower = fit$b - z * fit$se, ci_upper = fit$b + z * fit$se,",
+    "  ci_level = ci_level, ci_method = \"wald\", p = 2 * stats::pnorm(-abs(fit$b / fit$se)), n_ivs_used = nrow(dat),",
     "  stringsAsFactors = FALSE)",
-    "diagnostics <- data.frame(name = \"raps_overdispersion\", value = fit$tau2.hat, df = NA_real_, p = NA_real_,",
-    "  note = sprintf(\"estimated variance of the pleiotropic effects (SE %s)\", format(signif(fit$tau2.se, 4))), stringsAsFactors = FALSE)",
-    "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_solver_start_skipped\", value = 1, df = NA_real_, p = NA_real_,",
-    "  note = \"one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points\", stringsAsFactors = FALSE))",
-    sprintf("if (tau_missed) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_function\", value = 1, df = NA_real_, p = NA_real_, note = %s, stringsAsFactors = FALSE))", .q(RAPS_MLE_NOTE)),
-    "if (length(pkg_warnings)) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_warning\", value = length(pkg_warnings), df = NA_real_, p = NA_real_, note = paste(pkg_warnings, collapse = \" \"), stringsAsFactors = FALSE))"),
+    "drow <- function(name, value, note) data.frame(name = name, value = value, df = NA_real_, p = NA_real_, note = note, stringsAsFactors = FALSE)",
+    "diagnostics <- rbind(",
+    "  drow(\"raps_overdispersion\", fit$tau2, if (is.na(fit$tau2_se)) \"no pleiotropy assumed\" else sprintf(\"estimated variance of the pleiotropic effects (SE %s)\", format(signif(fit$tau2_se, 4)))),",
+    "  drow(\"raps_used\", match(fit$fun, c(\"mr.raps.mle\", \"mr.raps\")), raps_named(fit$fun, loss)),",
+    "  if (fit$skipped) drow(\"raps_solver_start_skipped\", 1, \"one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points\"),",
+    "  if (fit$code > 0L) drow(\"raps_function\", fit$code, fit$note),",
+    "  if (length(fit$w)) drow(\"raps_warning\", length(fit$w), paste(fit$w, collapse = \" \")))"),
     "fixed seed: mr.raps draws random starting values, so the same seed gives the same numbers"),
   column_requirements = .colreq_basic)
 
@@ -1953,7 +1988,7 @@ PIN_GSMR2 <- "e7953cc136ad1cfae14674facde21e90caddea5f"
   d <- .usable_f(input$data, params); ld <- input$ld
   if (is.null(ld) || !is.matrix(ld)) return(verdict("block", "FEAS_NEEDS_LD", "GSMR needs the LD correlation between the instruments. Install the 1000 Genomes LD reference panel for this ancestry (Settings > Data and access)."))
   miss <- setdiff(d$variant_id, rownames(ld))
-  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument(s) are not in the LD reference panel (%s); leave them out or use another panel.", length(miss), paste(utils::head(miss, 5), collapse = ", "))))
+  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument%s %s not in the LD reference panel, or %s other alleles there (%s); leave %s out or use another panel.", length(miss), if (length(miss) == 1L) "" else "s", if (length(miss) == 1L) "is" else "are", if (length(miss) == 1L) "has" else "have", paste(utils::head(miss, 5), collapse = ", "), if (length(miss) == 1L) "it" else "them")))
   if (identical(params$gsmr_std, "yes") && !(all(c("eaf_x", "n_x") %in% names(d)) && all(is.finite(d$eaf_x) & d$eaf_x > 0 & d$eaf_x < 1 & is.finite(d$n_x))))
     return(verdict("block", "FEAS_NEEDS_EAF_N", "Standardising the exposure effects needs the effect allele frequency (eaf_x) and the sample size (n_x) of every variant. Choose 'As given' or use a dataset that reports them."))
   if (identical(params$gsmr_std, "yes") && identical(input$exposure_scale %||% "beta", "log_or")) return(verdict("block", "FEAS_STD_BINARY", "std_effect standardises continuous exposures only; this exposure is binary (log odds ratios). Choose 'As given'."))
@@ -2109,7 +2144,7 @@ PIN_PPMR <- "1.0.1"
   d <- .usable_f(input$data, params); ld <- input$ld
   if (is.null(ld) || !is.matrix(ld)) return(verdict("block", "FEAS_NEEDS_LD", "PPMR needs the LD correlation between the instruments. Install the 1000 Genomes LD reference panel for this ancestry (Settings > Data and access)."))
   miss <- setdiff(d$variant_id, rownames(ld))
-  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument(s) are not in the LD reference panel (%s).", length(miss), paste(utils::head(miss, 5), collapse = ", "))))
+  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument%s %s not in the LD reference panel, or %s other alleles there (%s); leave %s out or use another panel.", length(miss), if (length(miss) == 1L) "" else "s", if (length(miss) == 1L) "is" else "are", if (length(miss) == 1L) "has" else "have", paste(utils::head(miss, 5), collapse = ", "), if (length(miss) == 1L) "it" else "them")))
   if (!all(c("n_x", "n_y") %in% names(d)) || !all(is.finite(d$n_x) & is.finite(d$n_y))) return(verdict("block", "FEAS_NEEDS_N", "PPMR needs the sample sizes of the exposure and outcome GWAS (n_x, n_y) to put the associations on the standardised scale."))
   if (nrow(d) < 3) return(verdict("block", "FEAS_TOO_FEW_IVS", sprintf("PPMR needs at least 3 variants; %d available.", nrow(d))))
   w <- .common_warnings(d); verdict(if (length(w$codes)) "warn" else "ok", w$codes, w$messages)
