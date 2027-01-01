@@ -54,9 +54,15 @@ ogw_token_get <- function() if (exists("jwt", envir = .ogw_mem, inherits = FALSE
 # ---- Round 118 (I-96): opt-in "Remember on this computer", only in the system's secure store (macOS Keychain, Windows Credential
 # Manager). The token never goes on a command line (it is passed on standard input), never into a file, a study, a package or a log.
 KC_SERVICE <- "MR Studio OpenGWAS token"; KC_ACCOUNT <- "mrstudio"
+# Round 136 (A-465): with a separate settings folder (the tests, a second copy of the app) the remembered token is separate as well. Before,
+# "Forget token" there, and every run of the engine tests on a Mac, deleted the token that the user's own MR Studio remembered
+kc_service <- function() if (nzchar(Sys.getenv("MRGUI_CONFIG_DIR", ""))) paste(KC_SERVICE, "(separate settings)") else KC_SERVICE
 # Round 119 (I-145): no secure store on a lab server: the engines of all lab users run under one system account and would share it
 ogw_keychain_kind <- function() if (!is.null(getOption("mrstudio.lab"))) "" else if (identical(.Platform$OS.type, "windows")) "windows" else if (identical(Sys.info()[["sysname"]], "Darwin") && nzchar(Sys.which("security"))) "mac" else ""
-.kc_ps <- function(body) { ps <- Sys.which("powershell"); if (!nzchar(ps)) stop("PowerShell was not found.")
+# Round 137 (A-580): system2(input = ) of R writes its input to a temporary file first, so the token was in a file for a moment. A pipe writes none.
+.kc_pipe <- function(cmd, lines) { p <- pipe(paste(cmd, if (identical(.Platform$OS.type, "windows")) "> NUL 2>&1" else "> /dev/null 2>&1"), "w"); st <- NULL
+  tryCatch(writeLines(lines, p), finally = st <- close(p)); if (is.null(st)) 0L else as.integer(st) }
+.kc_ps <- function(body, secret = FALSE) { ps <- Sys.which("powershell"); if (!nzchar(ps)) stop("PowerShell was not found.")
   hdr <- paste0("$ErrorActionPreference='Stop'; Add-Type -TypeDefinition @'\nusing System; using System.Runtime.InteropServices; using System.Text;\npublic class MrsCred {\n",
     " [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct C { public int Flags; public int Type; public string TargetName; public string Comment; public long LastWritten; public int BlobSize; public IntPtr Blob; public int Persist; public int AttrCount; public IntPtr Attrs; public string Alias; public string User; }\n",
     " [DllImport(\"advapi32.dll\", CharSet=CharSet.Unicode, SetLastError=true)] public static extern bool CredWrite(ref C c, int f);\n",
@@ -66,22 +72,23 @@ ogw_keychain_kind <- function() if (!is.null(getOption("mrstudio.lab"))) "" else
     " public static void Put(string t, string s) { byte[] b = Encoding.Unicode.GetBytes(s); C c = new C(); c.Type = 1; c.TargetName = t; c.User = \"", KC_ACCOUNT, "\"; c.Persist = 2; c.BlobSize = b.Length; c.Blob = Marshal.AllocHGlobal(b.Length); Marshal.Copy(b, 0, c.Blob, b.Length); try { if (!CredWrite(ref c, 0)) throw new Exception(\"CredWrite failed\"); } finally { Marshal.FreeHGlobal(c.Blob); } }\n",
     " public static string Get(string t) { IntPtr p; if (!CredRead(t, 1, 0, out p)) return \"\"; try { C c = (C)Marshal.PtrToStructure(p, typeof(C)); return Marshal.PtrToStringUni(c.Blob, c.BlobSize / 2); } finally { CredFree(p); } }\n",
     " public static void Del(string t) { CredDelete(t, 1, 0); }\n}\n'@\n")
+  if (secret) return(.kc_pipe("powershell -NoProfile -NonInteractive -Command -", c(strsplit(paste0(hdr, body), "\n")[[1]], "")))
   system2(ps, c("-NoProfile", "-NonInteractive", "-Command", "-"), input = c(strsplit(paste0(hdr, body), "\n")[[1]], ""), stdout = TRUE, stderr = FALSE) }
 ogw_keychain_save <- function(tok) {
   k <- ogw_keychain_kind(); if (!nzchar(k)) stop("This computer has no secure store MR Studio can use.")
   if (!grepl("^[A-Za-z0-9._-]+$", tok)) stop("The token has characters a token cannot have.")
-  if (k == "mac") { st <- suppressWarnings(system2("security", "-i", input = sprintf('add-generic-password -U -a "%s" -s "%s" -w "%s"', KC_ACCOUNT, KC_SERVICE, tok), stdout = FALSE, stderr = FALSE)); if (!identical(as.integer(st), 0L)) stop("The Keychain did not accept the token.") }
-  else .kc_ps(sprintf("[MrsCred]::Put('%s', '%s')", KC_SERVICE, tok))
+  if (k == "mac") { st <- .kc_pipe(paste(shQuote(Sys.which("security")), "-i"), sprintf('add-generic-password -U -a "%s" -s "%s" -w "%s"', KC_ACCOUNT, kc_service(), tok)); if (!identical(as.integer(st), 0L)) stop("The Keychain did not accept the token.") }
+  else { .kc_ps(sprintf("[MrsCred]::Put('%s', '%s')", kc_service(), tok), secret = TRUE); if (!identical(ogw_keychain_load(), tok)) stop("The Windows Credential Manager did not accept the token.") }
   invisible(TRUE)
 }
 ogw_keychain_load <- function() {
   k <- ogw_keychain_kind(); if (!nzchar(k)) return(NULL)
-  x <- tryCatch(if (k == "mac") suppressWarnings(system2("security", c("find-generic-password", "-a", KC_ACCOUNT, "-s", shQuote(KC_SERVICE), "-w"), stdout = TRUE, stderr = FALSE)) else .kc_ps(sprintf("[MrsCred]::Get('%s')", KC_SERVICE)), error = function(e) character())
+  x <- tryCatch(if (k == "mac") suppressWarnings(system2("security", c("find-generic-password", "-a", KC_ACCOUNT, "-s", shQuote(kc_service()), "-w"), stdout = TRUE, stderr = FALSE)) else .kc_ps(sprintf("[MrsCred]::Get('%s')", kc_service())), error = function(e) character())
   x <- trimws(paste(x, collapse = "")); if (nzchar(x) && grepl("^[A-Za-z0-9._-]+$", x)) x else NULL
 }
 ogw_keychain_forget <- function() {
   k <- ogw_keychain_kind(); if (!nzchar(k)) return(invisible(FALSE))
-  tryCatch(if (k == "mac") suppressWarnings(system2("security", c("delete-generic-password", "-a", KC_ACCOUNT, "-s", shQuote(KC_SERVICE)), stdout = FALSE, stderr = FALSE)) else .kc_ps(sprintf("[MrsCred]::Del('%s')", KC_SERVICE)), error = function(e) NULL)
+  tryCatch(if (k == "mac") suppressWarnings(system2("security", c("delete-generic-password", "-a", KC_ACCOUNT, "-s", shQuote(kc_service())), stdout = FALSE, stderr = FALSE)) else .kc_ps(sprintf("[MrsCred]::Del('%s')", kc_service())), error = function(e) NULL)
   invisible(TRUE)
 }
 #' At start: a remembered token is read back into memory.
@@ -130,7 +137,8 @@ ogw_ca_candidates <- function() {
 ogw_ca_setup <- function(candidates = ogw_ca_candidates(), force = FALSE) {
   if (!force && !is.null(.ogw_ca_state$path)) return(invisible(.ogw_ca_state$path))
   ok <- Filter(.ogw_ca_valid, candidates)
-  .ogw_ca_state$list <- vapply(ok, normalizePath, "", winslash = "/", mustWork = FALSE, USE.NAMES = FALSE)
+  # Round 136 (A-559): each file once; /etc/ssl/cert.pem and /private/etc/ssl/cert.pem are one file on a Mac, and the search for the next one never ended
+  .ogw_ca_state$list <- unique(vapply(ok, normalizePath, "", winslash = "/", mustWork = FALSE, USE.NAMES = FALSE))
   if (!length(ok)) { .ogw_ca_state$path <- ""; return(invisible("")) }
   invisible(.ogw_ca_apply(ok[1]))
 }

@@ -1,0 +1,41 @@
+name: heavy-privacy
+on:
+  push:
+    branches: [heavy-privacy]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  privacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      T: prototype/ci/failures
+      E: prototype/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - name: Privacy
+        run: |
+          export HOME="$RUNNER_TEMP/markeruser_zz9"; mkdir -p "$HOME/app" "$HOME/tmp" "$RUNNER_TEMP/out"; cp -R contracts prototype ci_tmp "$HOME/app/"; cd "$HOME/app"; RH="$HOME/app/prototype/runtime/lib/R"
+          export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" TMPDIR="$HOME/tmp" TZ="Antarctica/Troll" LD_LIBRARY_PATH="$HOME/app/prototype/runtime/lib"
+          set +e; "$RH/bin/exec/R" --no-echo --no-restore --vanilla --file=ci_tmp/run_privacy.R --args "$HOME/app/prototype/engine" "$HOME/work" "$(command -v python3)" > "$RUNNER_TEMP/out/log.txt" 2>&1; RC=$?; cut -c1-500 "$RUNNER_TEMP/out/log.txt" | tail -70; [ $RC -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: privacy, path: "${{ runner.temp }}/out", retention-days: 5 }
