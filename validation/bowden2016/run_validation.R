@@ -5,11 +5,12 @@
 # throw-away studies folder, and also through TwoSampleMR directly with every variant kept, then compares both with Table 4.
 # Run from the repository root:  Rscript --vanilla validation/bowden2016/run_validation.R
 repo <- normalizePath("."); vdir <- file.path(repo, "validation", "bowden2016"); args_dir <- file.path(repo, "prototype", "engine")
-stopifnot(identical(unname(tools::md5sum(file.path(vdir, "dodata.csv"))), "49485561fb97887a16805d1a1652b21c"))
+# Git stores text with LF line endings, so the file is compared after its CR are removed (MD5 of the published file, with CR LF: 49485561fb97887a16805d1a1652b21c)
+local({ f <- file.path(vdir, "dodata.csv"); x <- readBin(f, "raw", file.size(f)); t <- tempfile(); on.exit(unlink(t)); writeBin(x[x != as.raw(13)], t); stopifnot(identical(unname(tools::md5sum(t)), "519061b88ddd89ccb770c5962b2af8e7")) })
 tmp <- tempfile("bowden-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "fullgwas_core.R")) source(file.path(args_dir, f)) })
 
 # The file gives betas and P values (written like 4X10-19), not standard errors. SE = |beta| / z(P/2), computed on the log scale so
 # that P values below the smallest double (for example 1X10-292 is fine, but smaller would not be) do not become 0.

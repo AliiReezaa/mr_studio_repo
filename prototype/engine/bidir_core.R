@@ -5,14 +5,17 @@
 # (04_across_pairs/bidirectional_cml/<forward pair>.R) that reads both pairs' analysis data and runs both methods.
 PIN_BIDIRECTCAUSAL <- "b463ff10621a700ad72d28337135e1a799229812"; PIN_MRCML <- "58a3481976093175cbb82a5e6bf06c10e3c576f2"; PIN_MRCD <- "11ca09599063ac236ba66c0307aa1186aebb0cad"
 
-bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr) {
+bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr, min_f = c(0, 0)) {   # Round 134 (A-098): min_f, the F filter of the forward and the reverse pair
   q <- function(s) encodeString(s, quote = "\"")
   c("# MR Studio: bidirectional MR with constrained maximum likelihood (Xue and Pan 2022, PLoS Genet 18:e1010205).",
     sprintf("# Packages: BiDirectCausal commit %s; MRcML commit %s; MRCD commit %s (GitHub xue-hr).", PIN_BIDIRECTCAUSAL, PIN_MRCML, PIN_MRCD),
     "# Run from the study folder. Reads the analysis data of the forward pair (instruments of X, effects on Y) and of the reverse pair",
     "# (instruments of Y, effects on X), takes their union and estimates the effect in both directions at once.",
     sprintf("FORWARD <- %s   # %s on %s", q(fwd), xl, yl), sprintf("REVERSE <- %s   # %s on %s", q(rev), yl, xl),
-    sprintf("SIG_CUTOFF <- %s   # P-value threshold that defines the instruments of each trait (as in the pairs)", format(pthr)), sprintf("seed <- %dL", as.integer(seed)),
+    sprintf("SIG_CUTOFF <- %s   # P-value threshold that defines the instruments of %s, as in its pair", format(pthr[1]), if (length(unique(pthr)) > 1L) xl else "each trait"),
+    if (length(unique(pthr)) > 1L) sprintf("SIG_CUTOFF_Y <- %s   # the same for %s", format(pthr[2]), yl), sprintf("seed <- %dL", as.integer(seed)),
+    "STARTS <- 5L   # random starting points of every fit, besides 0: the likelihood can have more than one maximum",
+    "PERT_STARTS <- 3L   # the same for each perturbation",
     "for (p in c(\"BiDirectCausal\", \"MRcML\", \"MRCD\")) if (!requireNamespace(p, quietly = TRUE)) stop(sprintf(\"Package %s is not installed (GitHub xue-hr/%s).\", p, p))",
     "suppressPackageStartupMessages({ library(MRcML); library(MRCD) })   # BiDirectCausal calls their functions without importing them",
     ANALYSIS_READER_LINES,   # Round 119 (I-397): a pair's data is the first sheet of its workbook; a pair saved before has a CSV
@@ -20,17 +23,27 @@ bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr) {
     "  x <- if (file.exists(wb)) read_analysis_sheet(wb, readxl::excel_sheets(wb)[1]) else utils::read.csv(Sys.glob(file.path(\"03_pairs\", f, \"01_data\", \"analysis_data_*.csv\"))[1], stringsAsFactors = FALSE)",
     "  x[x$mr_keep %in% c(TRUE, \"TRUE\"), , drop = FALSE] }",
     "a <- rd(FORWARD); b <- rd(REVERSE)",
+    if (any(min_f > 0)) c("# The two pairs leave out variants whose F, (beta / SE)^2 for their exposure, is below the minimum F of their settings",
+      sprintf("a <- a[(a$beta_x / a$se_x)^2 >= %s, , drop = FALSE]; b <- b[(b$beta_x / b$se_x)^2 >= %s, , drop = FALSE]", format(min_f[1]), format(min_f[2]))),
     "u <- rbind(data.frame(id = a$variant_id, bX = a$beta_x, sX = a$se_x, bY = a$beta_y, sY = a$se_y, nX = a$n_x, nY = a$n_y),",
     "           data.frame(id = b$variant_id, bX = b$beta_y, sX = b$se_y, bY = b$beta_x, sY = b$se_x, nX = b$n_y, nY = b$n_x))",
     "u <- u[!duplicated(u$id) & stats::complete.cases(u[, c(\"bX\", \"sX\", \"bY\", \"sY\")]), ]",
     "nX <- stats::median(u$nX, na.rm = TRUE); nY <- stats::median(u$nY, na.rm = TRUE)",
     "RNGkind(\"Mersenne-Twister\", \"Inversion\", \"Rejection\"); set.seed(seed)",
-    "f1 <- BiDirectCausal::BiDirMRcML(u$bX, u$bY, u$sX, u$sY, nX, nY, sig.cutoff = SIG_CUTOFF, random.seed = seed)",
-    "set.seed(seed); f2 <- BiDirectCausal::BiDirCDcML(u$bX, u$bY, u$sX, u$sY, nX, nY, sig.cutoff = SIG_CUTOFF, random.seed = seed)",
+    "# The two functions of BiDirectCausal call mr_cML_DP of MRcML with the same number of points for the data and for each perturbation; 3 are enough for a perturbation.",
+    "own <- new.env(parent = globalenv()); own$PERT_STARTS <- PERT_STARTS",
+    "own$mr_cML_DP <- function(...) { a <- list(...); a$random_start_pert <- min(a$random_start_pert, PERT_STARTS); do.call(MRcML::mr_cML_DP, a) }; environment(own$mr_cML_DP) <- own",
+    if (length(unique(pthr)) > 1L) c("# The package has one threshold for both traits. The first two P values it calculates are those of X and of Y; P of Y is put on the scale of the threshold of X, so that",
+      "# P(Y) < SIG_CUTOFF_Y selects the instruments of Y.",
+      "own$pnorm <- function(...) { own$calls <- own$calls + 1L; stats::pnorm(...) * if (own$calls == 2L) SIG_CUTOFF / SIG_CUTOFF_Y else 1 }; environment(own$pnorm) <- environment()"),
+    "BiDirMRcML <- BiDirectCausal::BiDirMRcML; BiDirCDcML <- BiDirectCausal::BiDirCDcML; environment(BiDirMRcML) <- environment(BiDirCDcML) <- own",
+    "own$calls <- 0L; f1 <- BiDirMRcML(u$bX, u$bY, u$sX, u$sY, nX, nY, sig.cutoff = SIG_CUTOFF, num_pert = 100, random_start = STARTS, random.seed = seed)",
+    "own$calls <- 0L; set.seed(seed); f2 <- BiDirCDcML(u$bX, u$bY, u$sX, u$sY, nX, nY, sig.cutoff = SIG_CUTOFF, num_pert = 100, random_start = STARTS, random.seed = seed)",
     "row <- function(m, f, v) do.call(rbind, lapply(c(\"XtoY\", \"YtoX\"), function(d) { b <- f[[sprintf(\"%s.est.%s\", d, v)]]; se <- f[[sprintf(\"%s.se.%s\", d, v)]]",
     "  data.frame(method = m, version = v, direction = d, estimate = b, se = se, ci_lower = b - 1.96 * se, ci_upper = b + 1.96 * se, p = 2 * stats::pnorm(-abs(b / se)), stringsAsFactors = FALSE) }))",
     "out <- do.call(rbind, c(lapply(c(\"S.DP\", \"S\", \"NoS.DP\", \"NoS\"), function(v) row(\"BiDirMRcML\", f1, v)), lapply(c(\"S.DP\", \"S\", \"NoS.DP\", \"NoS\"), function(v) row(\"BiDirCDcML\", f2, v))))",
-    "out$variants <- nrow(u)",
+    "out$variants <- nrow(u); out$instruments_x <- sum(2 * stats::pnorm(-abs(u$bX / u$sX)) < SIG_CUTOFF)   # the variants that serve as instruments of X, and of Y",
+    sprintf("out$instruments_y <- sum(2 * stats::pnorm(-abs(u$bY / u$sY)) < %s)", if (length(unique(pthr)) > 1L) "SIG_CUTOFF_Y" else "SIG_CUTOFF"),
     "dir.create(file.path(\"04_across_pairs\", \"bidirectional_cml\"), recursive = TRUE, showWarnings = FALSE)",
     "utils::write.csv(out, file.path(\"04_across_pairs\", \"bidirectional_cml\", paste0(FORWARD, \"_results.csv\")), row.names = FALSE)",
     "out")
@@ -44,39 +57,54 @@ bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr) {
   r <- tryCatch(.lib_recipe0(sub("^lib:", "", id), root), error = function(e) NULL)
   if (!is.null(r) && (r$source$type %||% "") %in% c("opengwas", "opengwas_vcf") && !is.null(r$source$id)) paste0("ogw:", r$source$id) else id
 }
+#' Round 134 (A-182): the sentence about an earlier bidirectional result that may have been a wrong maximum; NULL when there is none or a package was built after the correction.
+.bidir_was_file <- function(dir, folder) file.path(dir, "04_across_pairs", "bidirectional_cml", paste0(folder, "_before_correction.csv"))
+.bidir_was <- function(dir, folder, res) tryCatch({ f <- .bidir_was_file(dir, folder); if (!file.exists(f)) return(NULL)
+  k <- Sys.glob(file.path(dir, "05_publication", "package_*")); if (length(k) && any(file.mtime(k) > file.mtime(f))) return(NULL)
+  o <- utils::read.csv(f, stringsAsFactors = FALSE); g <- function(d, w) { x <- d[d$method == "BiDirMRcML" & d$version == "S.DP" & d$direction == w, ]; sprintf("%s (SE %s)", .fnum(x$estimate[1]), .fnum(x$se[1])) }
+  sprintf("The earlier result of this study was OUTDATED: the likelihood was searched from one starting point only, so a wrong maximum could be reported. It has been calculated again (BiDirMRcML, forward: before %s, now %s; reverse: before %s, now %s).%s", g(o, "XtoY"), g(res, "XtoY"), g(o, "YtoX"), g(res, "YtoX"),
+    if (length(k)) " The packages built before still have the old numbers: build the package again and do not use the old ones." else "") }, error = function(e) NULL)
 bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = FALSE) {
   pr <- Filter(function(p) !is.null(p$folder) && !isTRUE(p$mv), pairs); out <- list(); tk <- function(id) .bidir_trait(id, root)
   for (p in Filter(function(p) !isTRUE(p$rev), pr)) {
     r <- Filter(function(q) isTRUE(q$rev) && identical(tk(q$ex), tk(p$out)) && identical(tk(q$out), tk(p$ex)), pr)
     if (!length(r)) { out[[p$folder]] <- structure(list(error = sprintf("No reverse pair was found for %s on %s, so MR-cML in both directions was not run for it.", p$exName %||% p$ex, p$outName %||% p$out)), class = "bidir_cml_error"); next }
     rel <- file.path("04_across_pairs", "bidirectional_cml"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
-    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .seed_of(paste("bidircml", p$folder)), { cu <- suppressWarnings(as.numeric(p$pthr %||% pthr)); if (length(cu) == 1L && is.finite(cu) && cu >= 1) 5e-8 else p$pthr %||% pthr })   # Round 123 (I-485): a list has no threshold, but this method needs one to tell the instruments of each trait
+    sf <- file.path(h$dir, rel, paste0(p$folder, ".R")); code <- bidir_cml_script(p$folder, r[[1]]$folder, ds_label(p$ex, p$exName), ds_label(p$out, p$outName), .across_seed("bidircml", p$folder, sf), vapply(list(p$pthr %||% pthr, r[[1]]$pthr %||% p$pthr %||% pthr), function(x) { cu <- suppressWarnings(as.numeric(x)[1]); if (is.finite(cu) && cu < 1) cu else 5e-8 }, 0), vapply(c(p$folder, r[[1]]$folder), function(z) { v <- suppressWarnings(as.numeric(pair_settings(h$dir, z)$min_f))[1]; if (is.finite(v)) v else 0 }, 0))   # Round 123 (I-485): a list has no threshold, but this method needs one to tell the instruments of each trait
     # Round 119 (I-296): both directions must have run on the same scale of each dataset; the scales go into the script, so a saved
     # result is not reused once a dataset was converted to log odds ratios (or the conversion undone) and the pairs ran again
     st <- pairs_scale_state(h$dir, c(p$folder, r[[1]]$folder))
     if (length(st$mixed)) { out[[p$folder]] <- structure(list(error = sprintf("The two directions of %s and %s ran on different scales of %s: it was converted to log odds ratios (or the conversion was undone) between their runs. Run both pairs again.", p$exName %||% p$ex, p$outName %||% p$out, paste(st$mixed, collapse = " and "))), class = "bidir_cml_error"); next }
     if (nzchar(st$key)) code <- c(paste0("# Dataset scales the two pairs ran on: ", st$key), code)
+    # Round 134 (A-118): the data of the two pairs are named in the script, so a result of earlier data is not used again
+    code <- c(sprintf("# Data of the two pairs (MD5): %s", paste(vapply(c(p$folder, r[[1]]$folder), function(f) tryCatch(.run_facts(h, f)$md5 %||% "not known", error = function(e) "not known"), ""), collapse = " and ")), code)
     rf <- file.path(h$dir, rel, paste0(p$folder, "_results.csv"))
     # Round 95: the package reuses the saved result when the script is unchanged (the joint fit takes minutes on real data)
     if (reuse && file.exists(rf) && file.exists(sf) && identical(readLines(sf, warn = FALSE), unlist(strsplit(paste(code, collapse = "\n"), "\n", fixed = TRUE)))) {
-      res <- utils::read.csv(rf, stringsAsFactors = FALSE); attr(res, "labels") <- c(x = p$exName, y = p$outName); out[[p$folder]] <- res; next }
-    writeLines(code, sf)
-    old <- setwd(h$dir); res <- tryCatch({ sys.source(sf, envir = new.env(parent = globalenv()), keep.source = FALSE)
+      res <- utils::read.csv(rf, stringsAsFactors = FALSE); attr(res, "was") <- .bidir_was(h$dir, p$folder, res); attr(res, "labels") <- c(x = p$exName, y = p$outName); out[[p$folder]] <- res; next }
+    # Round 134 (A-182): a result of the search from one starting point is calculated again here; the study says so while its last package still has the old number
+    was <- if (file.exists(sf) && file.exists(rf) && !any(grepl("^STARTS <- ", readLines(sf, warn = FALSE)))) tryCatch(utils::read.csv(rf, stringsAsFactors = FALSE), error = function(e) NULL)
+    # Round 134 (A-183): the script gets its name only when its result is there. Written first, it stood beside the result of the run before when a calculation was cut off, and a package took that old result for the new one
+    sr <- file.path(h$dir, rel, paste0(p$folder, "_running.R")); writeLines(code, sr)
+    old <- setwd(h$dir); res <- tryCatch({ sys.source(sr, envir = new.env(parent = globalenv()), keep.source = FALSE)
       utils::read.csv(file.path(rel, paste0(p$folder, "_results.csv")), stringsAsFactors = FALSE) }, error = function(e) e, finally = setwd(old))
-    if (inherits(res, "error")) { out[[p$folder]] <- structure(list(error = conditionMessage(res)), class = "bidir_cml_error"); next }
+    if (inherits(res, "error")) { out[[p$folder]] <- structure(list(error = conditionMessage(res)), class = "bidir_cml_error"); unlink(sr); next }
+    file.rename(sr, sf)
     manifest_register(h$dir, file.path(rel, paste0(p$folder, c(".R", "_results.csv"))), role = "bidirectional_cml")
+    if (is.data.frame(was) && nrow(was)) { nf <- .bidir_was_file(h$dir, p$folder); utils::write.csv(was, nf, row.names = FALSE); manifest_register(h$dir, file.path(rel, basename(nf)), role = "bidirectional_cml") }
+    attr(res, "was") <- .bidir_was(h$dir, p$folder, res)
     attr(res, "labels") <- c(x = p$exName, y = p$outName); if (length(st$stale)) attr(res, "scale_stale") <- st$stale; out[[p$folder]] <- res
   }
   out
 }
 
-BIDIR_CML_METHODS_TEXT <- "Effects in both directions were also estimated jointly with bidirectional constrained maximum likelihood (BiDirMRcML) and with its causal-direction version on standardised effects (BiDirCDcML, per standard deviation), which use the instruments of both traits together and are robust to correlated and uncorrelated pleiotropy; the versions with instrument screening and data perturbation were the main results [Xue 2022]."
+BIDIR_CML_METHODS_TEXT <- "Effects in both directions were also estimated jointly with bidirectional constrained maximum likelihood (BiDirMRcML) and with its causal-direction version on standardised effects (BiDirCDcML, per standard deviation), which use the instruments of both traits together (for each trait the variants that pass the P value threshold of its own pair; listed variants above that threshold are not used here) and are robust to correlated and uncorrelated pleiotropy when the valid variants form the largest group, assuming that the two GWAS are independent samples; the versions with instrument screening and data perturbation were the main results (100 perturbations, every fit searched from 0 and 5 random starting points, each perturbation from 0 and 3) [Xue 2022]. They were computed with the R packages BiDirectCausal (commit b463ff1062), MRcML (commit 58a3481976) and MRCD (commit 11ca095990)."
 bidir_cml_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(m, d) res[res$method == m & res$version == "S.DP" & res$direction == d, ][1, ]
   f <- function(r) sprintf("%s (95%% CI %s to %s; P %s)", .fnum(r$estimate), .fnum(r$ci_lower), .fnum(r$ci_upper), .peq(r$p))   # Round 117 (I-62)
-  sprintf("Bidirectional constrained maximum likelihood (%d variants): %s on %s %s, and %s on %s %s (BiDirMRcML); BiDirCDcML, which works on standardised effects (per SD of one trait on SD of the other), gave %s and %s.",
-          res$variants[1], l[["x"]], l[["y"]], f(g("BiDirMRcML", "XtoY")), l[["y"]], l[["x"]], f(g("BiDirMRcML", "YtoX")), f(g("BiDirCDcML", "XtoY")), f(g("BiDirCDcML", "YtoX")))
+  sprintf("Bidirectional constrained maximum likelihood (%s): %s on %s %s, and %s on %s %s (BiDirMRcML); BiDirCDcML, which works on standardised effects (per SD of one trait on SD of the other), gave %s and %s.",
+          if (is.null(res$instruments_x)) sprintf("%d variants", res$variants[1]) else sprintf("%d variants, of which %d were instruments of %s and %d of %s", res$variants[1], res$instruments_x[1], l[["x"]], res$instruments_y[1], l[["y"]]), l[["x"]], l[["y"]], f(g("BiDirMRcML", "XtoY")), l[["y"]], l[["x"]], f(g("BiDirMRcML", "YtoX")), f(g("BiDirCDcML", "XtoY")), f(g("BiDirCDcML", "YtoX")))
 }
 
 # ---- Round 72c: the reverse direction of a bidirectional study from OpenGWAS downloads ----------------------------------------------
@@ -85,7 +113,7 @@ bidir_cml_text <- function(res) {
 # prepared from the same datasets with the same settings: B is downloaded as an exposure (P threshold, clumping, ancestry as for A)
 # and A as an outcome for it (proxy settings as for B). Matching downloads already in the Data library are reused.
 .lib_recipes <- function(root = studies_root()) {
-  d <- list.dirs(library_dir(root), recursive = FALSE, full.names = TRUE); d <- d[file.exists(file.path(d, "recipe.json"))]
+  d <- list.dirs(library_dir(root), recursive = FALSE, full.names = TRUE); d <- d[!startsWith(basename(d), ".") & file.exists(file.path(d, "recipe.json"))]
   r <- lapply(d, function(x) tryCatch(jsonlite::fromJSON(file.path(x, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)); names(r) <- basename(d); Filter(Negate(is.null), r)
 }
 .same_params <- function(a, b, keys) all(vapply(keys, function(k) identical(as.character(a[[k]] %||% ""), as.character(b[[k]] %||% "")), TRUE))

@@ -30,8 +30,8 @@ study_path_problem <- function(path) {
   p <- gsub("\\\\", "/", path)
   if (grepl("^//", p)) return("network drive (UNC path)")
   cloud <- c("Library/Mobile Documents", "iCloud", "OneDrive", "Dropbox", "Google Drive", "GoogleDrive",
-             "CloudStorage", "Box Sync", "pCloud", "Sync.com")
-  hit <- cloud[vapply(cloud, function(k) grepl(k, p, fixed = TRUE), logical(1))]
+             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud")   # Round 134 (A-308): the last two, and any upper or lower case
+  hit <- cloud[vapply(cloud, function(k) grepl(paste0("(^|[^a-z0-9])", gsub(".", "[.]", tolower(k), fixed = TRUE)), tolower(p)), logical(1))]   # Round 134 (A-323): not inside another word (hpcloud, epicloud)
   if (length(hit)) return(paste("cloud-sync folder:", hit[[1]]))
   NULL
 }
@@ -79,8 +79,10 @@ exposure_slug <- function(label) {
 #' Write bytes to a temporary file in the same folder, then rename (atomic on one volume).
 atomic_write_raw <- function(path, bytes) {
   tmp <- paste0(path, ".tmp-", Sys.getpid())
-  con <- file(tmp, open = "wb"); writeBin(bytes, con); flush(con); close(con)
-  if (!file.rename(tmp, path)) { unlink(tmp); stop("SYS_DISK_FULL: could not move ", basename(path), " into place") }
+  # Round 134 (A-300): the size is compared before the old file is replaced, and a file that could not be replaced is not called a full disk
+  con <- file(tmp, open = "wb"); ok <- tryCatch({ writeBin(bytes, con); flush(con); TRUE }, error = function(e) FALSE); close(con)
+  if (!ok || !identical(as.numeric(file.size(tmp)), as.numeric(length(bytes)))) { unlink(tmp); stop("SYS_DISK_FULL: only a part of ", basename(path), " could be written, so the earlier file was kept. Free some space on the disk and try again.") }
+  if (!suppressWarnings(file.rename(tmp, path))) { unlink(tmp); stop("SYS_FILE_NOT_REPLACED: ", basename(path), " could not be replaced. Close it if it is open in another program, and check that this folder allows changes: ", dirname(path)) }
   invisible(path)
 }
 atomic_write_text <- function(path, text) atomic_write_raw(path, charToRaw(enc2utf8(text)))
@@ -161,27 +163,36 @@ manifest_check <- function(study_dir, tracked_folders = c("01_study_plan", "02_d
   substring(p, nchar(s) + 2L)
 }
 
+#' A new folder archive/run_<time>/<pair>; two runs within one second get their own folders.
+.archive_dest <- function(study_dir, pair_dir) {
+  run <- file.path(study_dir, "archive", paste0("run_", format(Sys.time(), "%Y%m%d-%H%M%S", tz = "UTC"))); r0 <- run; i <- 1L
+  while (dir.exists(file.path(run, basename(pair_dir)))) { i <- i + 1L; run <- paste0(r0, "_", i) }
+  file.path(run, basename(pair_dir))
+}
+.archive_copy <- function(from, to_dir, dest) {
+  size <- function(p) sum(file.size(if (dir.exists(p)) list.files(p, recursive = TRUE, full.names = TRUE, all.files = TRUE) else p))
+  dir.create(to_dir, recursive = TRUE, showWarnings = FALSE); ok <- suppressWarnings(file.copy(from, to_dir, recursive = TRUE))
+  ok <- ok & vapply(from, function(p) identical(size(p), size(file.path(to_dir, basename(p)))), NA)
+  if (all(ok)) return(invisible(TRUE))
+  unlink(dest, recursive = TRUE)
+  stop("The earlier files of this pair could not be copied to the archive folder of the study (", paste(basename(from[!ok]), collapse = ", "), "). Nothing was changed. Check the free disk space and that the study folder can be written, then run the pair again.", call. = FALSE)
+}
+
 #' Move earlier outputs of this pair to archive/run_<datetime>/ (C9: re-running with changed settings).
 archive_pair_outputs <- function(study_dir, pair_dir) {
-  stamp <- format(Sys.time(), "%Y%m%d-%H%M%S", tz = "UTC")
-  dest <- file.path(study_dir, "archive", paste0("run_", stamp), basename(pair_dir))
-  moved <- FALSE
+  dest <- .archive_dest(study_dir, pair_dir); jobs <- list()
   for (d in c("02_scripts", "03_console", "04_tables", "07_replay_check")) {
-    src <- file.path(pair_dir, d)
-    if (dir.exists(src) && length(list.files(src))) {
-      dir.create(file.path(dest, d), recursive = TRUE, showWarnings = FALSE)
-      file.copy(list.files(src, full.names = TRUE), file.path(dest, d), recursive = TRUE)
-      unlink(list.files(src, full.names = TRUE), recursive = TRUE)
-      moved <- TRUE
-    }
+    src <- list.files(file.path(pair_dir, d), full.names = TRUE)
+    if (length(src)) jobs[[d]] <- src
   }
   # Round 119 (I-397): the analysis data the earlier scripts read (the workbook, or one CSV per method before Round 119) goes with
   # them; the new run writes the workbook again. The other files of 01_data (harmonised data, instrument selection) stay.
   old_data <- c(Sys.glob(file.path(pair_dir, "01_data", "analysis_data_*.csv")), Sys.glob(file.path(pair_dir, "01_data", "analysis_data.xlsx")))
-  if (length(old_data)) {
-    dir.create(file.path(dest, "01_data"), recursive = TRUE, showWarnings = FALSE)
-    file.copy(old_data, file.path(dest, "01_data")); unlink(old_data); moved <- TRUE
-  }
+  if (length(old_data)) jobs[["01_data"]] <- old_data
+  # Round 134 (A-113): everything is copied and compared before anything is removed; a failed copy (full disk, no permission) lost the files
+  for (d in names(jobs)) .archive_copy(jobs[[d]], file.path(dest, d), dest)
+  for (d in names(jobs)) unlink(jobs[[d]], recursive = TRUE)
+  moved <- length(jobs) > 0L
   # Round 41: the moved files are no longer in the pair folder, so their manifest rows go too. Otherwise a later run
   # sees a renumbered script (for example 05_loo.R that became 07_loo.R) as missing and stops with SCRIPT_USER_MODIFIED.
   if (moved) {
@@ -206,6 +217,14 @@ archive_pair_outputs <- function(study_dir, pair_dir) {
   invisible(length(drop) > 0)
 }
 
+#' Round 134 (A-080): seed of a pair. A pair that has scripts keeps the seed written in them, so its replay gives the same numbers; for a new
+#' pair the number in the folder name (P07_) is left out, so the same exposure and outcome give the same bootstrap error at every position.
+pair_seed <- function(pair_dir) {
+  f <- list.files(file.path(pair_dir, "02_scripts"), "[.]R$", full.names = TRUE)
+  for (x in f) { l <- grep("^set[.]seed[(][0-9]+[)]", readLines(x, warn = FALSE), value = TRUE); if (length(l)) return(as.integer(sub("^set[.]seed[(]([0-9]+)[)].*", "\\1", l[1]))) }
+  task_seed(sub("^[A-Z]+[0-9]+_", "", basename(pair_dir)))
+}
+
 #' Run the methods of one pair as generated scripts (C6.2, C8 task type `script`), read the results back,
 #' commit them to the project database, run the replay check (C6.5) and update MANIFEST.csv.
 #'
@@ -221,7 +240,7 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
   check_path_length(file.path(pair_dir, "02_scripts", "00_run_all.R"))
   for (d in PAIR_SUBFOLDERS) dir.create(file.path(pair_dir, d), recursive = TRUE, showWarnings = FALSE)
   pair_id <- basename(pair_dir)
-  if (is.null(seed)) seed <- task_seed(pair_id)
+  if (is.null(seed)) seed <- pair_seed(pair_dir)
 
   # 1. fingerprints: the same composition as v1.0.0 (inputs are the hashes of the analysis tables)
   tmp_in <- file.path(pair_dir, "01_data", ".fp-check"); dir.create(tmp_in, showWarnings = FALSE)
@@ -229,8 +248,11 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
     a <- m$adapter; params <- resolve_params(a, m$params)
     csv <- file.path(tmp_in, "d.csv"); write_analysis_csv(m$input$data, csv)
     data_sha <- sha256_file(csv)
-    fp <- task_fingerprint("method", list(analysis_data = data_sha, exposure = m$input$exposure_id,
-                                          outcome = m$input$outcome_id, scale = m$input$outcome_scale), params, a)
+    # Round 134 (A-197): also the LD matrix, and the scale of the exposure when it is not the usual one; without them a result of another panel or scale could be used again
+    fp <- task_fingerprint("method", c(list(analysis_data = data_sha, exposure = m$input$exposure_id,
+                                          outcome = m$input$outcome_id, scale = m$input$outcome_scale),
+                                       if (!is.null(m$input$ld)) list(ld = digest::digest(m$input$ld, algo = "sha256")),
+                                       if (!identical(m$input$exposure_scale %||% "beta", "beta")) list(exposure_scale = m$input$exposure_scale)), params, a)
     list(adapter = a, input = m$input, params = params, data_sha = data_sha, fp = fp,
          task_id = sprintf("%s:%s", pair_id, a$id))
   })
@@ -244,14 +266,25 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
   chk <- manifest_check(study_dir)
   pair_rel <- paste0("03_pairs/", pair_id, "/")
   touched <- chk[startsWith(chk$relative_path, pair_rel) & chk$status %in% c("modified", "missing"), , drop = FALSE]
+  # Round 134 (A-081): .manifest_heal_archived takes a deleted table for an archived one when an earlier run in archive/ has the same numbers;
+  # a method that is done but has lost its table counts as a deleted file, or the run was reused without it
+  lost <- paste0(pair_rel, "04_tables/", vapply(plans[done_same], function(p) p$adapter$id, ""), "_estimates.csv")[seq_len(sum(done_same))]
+  ids <- vapply(plans, function(p) p$adapter$id, ""); in_folder <- sub("^[0-9]+_(.*)[.]R$", "\\1", list.files(file.path(pair_dir, "02_scripts"), "^[0-9]+_.*[.]R$")); in_folder <- setdiff(in_folder, "run_all")
+  gone <- ids[done_same][!file.exists(file.path(study_dir, lost))]; done_same[ids %in% gone] <- FALSE
+  # only a method of the current run (its script is in the folder) has a deleted table; the tables of a method left out later are in archive/
+  lost <- setdiff(lost[!file.exists(file.path(study_dir, lost)) & sub("^.*/04_tables/(.*)_estimates[.]csv$", "\\1", lost) %in% in_folder], touched$relative_path)
+  # Round 134 (A-115): the folder holds only the methods of this run; with one method less the run was reused and the results still showed it
+  if (length(setdiff(in_folder, ids))) done_same[] <- FALSE
+  if (length(lost)) { add <- touched[rep(NA_integer_, length(lost)), , drop = FALSE]; add$relative_path <- lost; add$status <- "missing"; touched <- rbind(touched, add) }
   if (all(done_same) && !nrow(touched)) return(invisible(list(reused = TRUE, pair_dir = pair_dir, task_ids = vapply(plans, `[[`, "", "task_id"))))
 
   # 3. never overwrite the user's files silently
+  kept_in <- NA_character_
   if (nrow(touched)) {
     if (on_modified == "stop")
       stop("SCRIPT_USER_MODIFIED: these files were changed or deleted outside the app: ",
            paste(touched$relative_path, collapse = ", "), ". Choose 'archive' to keep your versions in archive/ and regenerate.")
-    archive_pair_outputs(study_dir, pair_dir)
+    kept_in <- archive_pair_outputs(study_dir, pair_dir)
   } else if (!all(done_same)) {
     archive_pair_outputs(study_dir, pair_dir)       # settings changed: earlier outputs move to archive/
   }
@@ -331,5 +364,6 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
                        SELECT relative_path, version, sha256, CAST(bytes AS INTEGER), role, NULLIF(task_id, ''), created_by, created_at FROM manifest_tmp")
   DBI::dbExecute(con, "DROP TABLE IF EXISTS manifest_tmp")
   invisible(list(reused = FALSE, pair_dir = pair_dir, results = results, replay = rp, run_status = run$status,
+                 user_files = touched$relative_path, user_status = touched$status, archived_to = kept_in,
                  task_ids = vapply(plans, `[[`, "", "task_id")))
 }

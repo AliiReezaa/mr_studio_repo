@@ -59,7 +59,8 @@ thanks to the participants and investigators of UK Biobank and FinnGen.
 Open **Settings > Data and access**.
 
 - **OpenGWAS access token.** Needed to search and download public GWAS from OpenGWAS. It is free: sign in at api.opengwas.io and
-  copy your token. MR Studio keeps it in memory only, never in a file, so you paste it again after closing the app.
+  copy your token. MR Studio keeps it in memory only, never in a file, so you paste it again after closing the app, unless you
+  choose **Remember on this computer**: then the macOS Keychain or the Windows Credential Manager keeps it.
 - **OpenGWAS catalogue.** The list of every public dataset. It is downloaded once and kept on your computer, so searching is instant.
   When you refresh it, MR Studio compares the new copy with the old one. If the refresh added a dataset with the same trait and
   population as one your studies use, with a larger sample or a later year, Home lists it under **Newer datasets for your
@@ -152,9 +153,9 @@ Choose **Find more on OpenGWAS**, search by trait name or dataset ID, and pick a
   exposure (clumped on this computer), and the data of the analyses that need full summary statistics. Complete downloads count
   against your OpenGWAS allowance.
 
-An outcome downloaded with **Use as outcome** holds only the variants of the exposure you chose, so it can be paired only with that exposure. To
-use the same outcome with another exposure, download it again for that exposure. The study's Check step tells you if a pair
-cannot be used for this reason.
+An outcome downloaded with **Use as outcome** holds only the variants of the exposure you chose. You can still pair it with any other exposure
+downloaded from OpenGWAS: before the Check step MR Studio looks the outcome up again for that exposure (online, with your token). For an
+exposure from another source, use the complete GWAS of the outcome or import it; a message on the Check step says so.
 
 ### Importing your own file
 
@@ -240,13 +241,13 @@ A3 exclusion restriction, drawn as red crossed paths that are assumed absent). B
 as you choose the type and the datasets, and becomes Figure 1 of the report (SVG, PDF and PNG in the figures folder), with a sentence
 in the Methods. The figures that follow are numbered from 2.
 
-**Earlier studies on this question** (optional, also on the Publish step): once exposures and outcomes are chosen, **Check earlier
-studies** looks up each pair (each exposure with each outcome, and each mediator in both directions; at most 12 pairs) in two free
+**Earlier studies on this question** (optional, also on the Publish step): once exposures and outcomes are chosen, MR Studio looks up
+each pair by itself (each exposure with each outcome, and each mediator in both directions; at most 12 pairs; not while you work offline) in two free
 sources and lists what they give, without summarising or judging it. EpiGraphDB MR-EvE gives precomputed MR estimates between
 OpenGWAS datasets with the same trait names (dataset IDs, direction, estimate, SE, P, method); rows with your own datasets are shaded.
-PubMed is searched for MR studies naming both traits in the title or abstract (the exact search is shown); the newest 20 are listed
+PubMed is searched for MR studies naming both traits in the title or abstract (the exact search is shown); every study found is listed (at most 500, 20 to a page)
 with first author, year, journal, title and a PMID link. Only the two trait names are sent. The answers are saved in the study with the
-date checked (01_study_plan/lookups), so they show again offline. After you add datasets the button checks only the new pairs;
+date checked (01_study_plan/lookups), so they show again offline. After you add datasets only the new pairs are checked, and the button on the card checks again;
 once all are checked, **Check again** asks the sources anew. PubMed requests are paced to its limit of 3 a second. Simulated
 datasets are skipped.
 
@@ -316,8 +317,9 @@ The app checks every pair before you choose methods, and shows each result with 
 - **Sample overlap**: whether the two GWAS share participants. This cannot be calculated from instruments alone, so you answer it
   (**Answer now**); the answer is reported in the draft text.
 - **Overlap between the exposure studies** (multivariable studies and the multivariable steps of mediation): for every pair of
-  exposures you answer whether their GWAS share participants, with **No, different cohorts** or **Yes, some people are in both**. You
-  cannot continue until every pair is answered. With "No" the correlation between their association estimates is 0. With "Yes" MR
+  exposures you answer whether their GWAS share participants, with **No, different cohorts**, **Yes, some people are in both**,
+  **Yes, but do not estimate it (use 0)** or **I know the correlation** (you type the value and where it comes from). You
+  cannot continue until every pair is answered. With "No" the correlation between their association estimates is 0. With "Yes, some people are in both" MR
   Studio calculates it from the complete GWAS of both exposures: the LD score regression cross-trait intercept when LDSC can run (the
   LD scores and GenomicSEM installed), otherwise the correlation of the z-scores of variants with P above 0.5 in both GWAS, corrected
   for that selection, with a standard error from a block jackknife. When a complete GWAS is missing, the window offers to download it
@@ -357,7 +359,7 @@ The Methods screen shows the methods of your study's question. Each card says wh
 hidden.
 
 Some methods also have an upper limit or need more columns. Heterogeneity-penalised model averaging takes at most 16 variants, because
-it weighs every subset of them. MR-cML, MRMix, CLR and PPMR need the sample sizes of both GWAS. If you set a minimum F, the variants are
+it weighs every subset of them. MR-cML, MRMix, CLR, PPMR, MVMR-cML and MVMR GMM need the sample sizes of all GWAS, and MRMix also needs allele frequencies. If you set a minimum F, the variants are
 counted after it. MR Studio checks this again for each pair just before the run: a method the pair's data do not support is left out with
 the reason (in the Run log, in Results and in the report), and the other methods run. Variants are never dropped to make a method fit.
 
@@ -369,7 +371,8 @@ the reason (in the Run log, in Results and in the report), and the other methods
 - weighted mode
 - simple mode
 
-MR-PRESSO, radial MR, Cook's distance and Studentized residuals, the outlier detectors of the instrument review on Results, are not in the set; tick them when you want that review. (MR-Lasso is an estimation method, not an outlier detector.)
+MR-PRESSO, radial MR, Cook's distance and Studentized residuals, the outlier detectors of the instrument review on Results, are ticked in a new study but are not in the set, so choosing the set
+unticks them; tick them again when you want that review. (MR-Lasso is an estimation method, not an outlier detector.)
 
 Each rests on a different assumption about pleiotropy. Add others as needed. **Customise** on a card changes its settings; the
 settings are written into the script and the report. The correlations between the exposures of a multivariable model are not typed in
@@ -445,7 +448,7 @@ shows the number of combinations (at most 96) and the expected time before you s
 background, each in its own folder (05_grid) with its own data and R script and the replay check, and are saved as they finish, so Stop
 keeps them and a later run continues. The main analysis stays the one you chose. The result is a specification curve (estimate and its
 CI per combination, sorted, the main analysis in red, the choices underneath), with the number of combinations in the same direction
-and with P below alpha. The package has the curve as a supplementary figure, the table as the Robustness grid sheet, and sentences for
+and with P below 0.05. The package has the curve as a supplementary figure, the table as the Robustness grid sheet, and sentences for
 the Methods, Results and, when the direction or significance depends on the choices, the Limitations. When the main analysis changes,
 the saved combinations no longer apply and run again.
 
@@ -473,7 +476,7 @@ reference style of the report, the draft text, the HTML report and the STROBE-MR
 Harvard, or MR Studio's default author and year in brackets). Numbered styles count the references in the order they are first
 cited. Vancouver lists up to six authors and AMA three when a paper has more than six. Journal names are written in full and
 without italics. These five styles are built into MR Studio; no CSL style files are included, so a style outside these five is
-not available. A preset can also set the figure width (60 to 250 mm; the figure files keep it, and the Word and PDF
+not available. A preset can also set the figure width (75 to 250 mm; the figure files keep it, and the Word and PDF
 reports show figures at most 160 mm wide, the page width) and resolution, and adds TIFF copies of the figures when the journal asks
 for TIFF. With the
 report or the draft text, the package adds `journal_check.txt`: the word counts of the drafted Methods, Results and Limitations
@@ -485,13 +488,14 @@ because MR Studio does not write it. STROBE-MR has one official checklist for ev
 that layout, names the journal and gives its references in the journal's style. Use New preset, or Copy and edit, to keep your own presets. They are saved in `journal_presets.json`
 in the MR Studio settings folder, and a preset of yours with a built-in name replaces the built-in one. Check the journal's page
 before you submit, because journals change their limits and format references in their own ways. Two references by the same first author in the same year are told
-apart as 2016a and 2016b, in title order, in every style.
+apart as 2016a and 2016b, in title order (GWAS datasets after the other references), in every style.
 
 **Plain-language summary and graphical abstract.** With the report or the draft text, the package also holds
 `plain_language_summary.txt`, a short summary for patients and the press, and `figures/graphical_abstract` (PDF, SVG and PNG):
 one panel with the study design, the IVW estimate of each single-exposure pair (up to eight; pairs on different scales get their
 own axis) and the key checks, with how many pairs passed each. The figure's alt text is in the SVG and at the end of the summary
-file. A study with only multivariable or mediation pairs gets neither, and the package notes say why. Both come
+file. For a mediation study both also give the indirect effect through each mediator. A study with only multivariable pairs gets neither, and the package
+notes say why. Both come
 from fixed wording: a clear result is described as consistent with an effect and never as proof, a result without clear
 evidence is never called "no effect", the checks that need review are named in plain words, and the limits of the design are
 stated. The report opens with the summary and the figure. Adapt the wording with care before you share it.
@@ -502,12 +506,13 @@ I2GX, the Steiger direction, agreement between methods, outliers, proxies, palin
 calculation. Each check shows its status (REVIEW, NOT RUN, OK or NOT APPLICABLE), the numbers and a plain sentence you can adapt in a
 reply to reviewers; the sentences state the numbers and what was done and never claim causality. The report has the same list as a
 section "Reviewer self-check" and the supplement workbook as a sheet; the draft manuscript text does not include it. The ancestry
-check uses the population match of each pair (grade and Fst). Multivariable pairs get one line pointing to their own sheets. When
+check uses the population match of each pair (grade and Fst). Multivariable pairs get two lines: one points to the Diagnostics
+sheet, the other says whether the other methods agree with MVMR-IVW. When
 the results change after a check, the card asks you to run it again.
 
 **Earlier studies.** When you have checked earlier studies (step 1 or the card on this step), the report, the draft text and the
 supplement workbook list them for your Discussion: a section "Earlier studies (for the Discussion)" with each PubMed study (first
-author, year, title, journal, PMID) and up to five EpiGraphDB MR-EvE estimates per pair (datasets, estimate, SE, P, method, direction;
+author, year, title, journal, PMID) and every EpiGraphDB MR-EvE estimate of each pair (datasets, estimate, SE, P, method, direction;
 those using a dataset of this study marked), and an "Earlier studies" sheet with every row, its source, link, search and date checked.
 They are taken from the answers saved in the study, so the package builds offline, and they are listed as given: MR Studio draws no
 conclusion from them. If you never checked, the package says so.
@@ -519,7 +524,7 @@ These run from a pair's Results page, in the background at low priority, after a
 | Analysis | What it adds | Needs |
 |---|---|---|
 | LD score regression | Heritability, genetic correlation, and the cross-trait intercept (a sign of shared participants) | Full GWAS of both traits; LD scores of their ancestry (European: 34 MB download; others computed from the panel) |
-| LHC-MR | Effects in both directions with a heritable confounder | Full GWAS of both traits, both European; the LHC-MR LD files (524 MB); several hours |
+| LHC-MR | Effects in both directions with a heritable confounder | Full GWAS of both traits, both European; the LHC-MR LD files (524 MB); one hour to several days, depending on the computer; the card shows an estimate |
 | MRlap | IVW corrected for weak instruments, winner's curse and sample overlap | Full GWAS of both traits; LD scores of their ancestry |
 | MR-APSS | Allows for pleiotropy and sample structure, with more instruments | Full GWAS of both traits; LD scores and 1000 Genomes panel of their ancestry |
 | CAUSE | Tests a causal effect against correlated pleiotropy (a shared heritable factor) | Full GWAS of both traits; 1000 Genomes panel of their ancestry |
@@ -573,20 +578,21 @@ pairs not rerun are reported as not verified. A package needs the reproducibilit
 ## Where things are kept
 
 - **Studies and the Data library**: by default the `MR Studio` folder in your home folder (you can choose another in Settings). Each study is an ordinary folder that you can back
-  up, share or archive. Do not keep it in a folder that a cloud service syncs while a run is going.
+  up, share or archive. MR Studio refuses the folders of the usual cloud services (for example iCloud,
+  OneDrive, Google Drive and Dropbox) and network drives, because syncing during a run can damage a study.
 - **Inside a study**: `01_study_plan` (the question and settings), `02_datasets` (data prepared for the study, such as LD score inputs), `03_pairs` (one folder per
-  analysis: `01_data`, `02_scripts`, `03_console`, `04_tables`, `07_replay_check`, and `08_outlier_analysis` once an outlier analysis is run), `04_across_pairs`
-  (analyses that combine pairs, such as mediation, MR-cML, LD score regression, MRlap and CAUSE), `05_publication` (each package you build) and `archive` (earlier
-  runs of a pair you ran again). Only `01_study_plan` and `03_pairs` are made with the study; the others appear when the analysis that uses them runs.
+  analysis: `01_data`, `02_scripts`, `03_console`, `04_tables`, `07_replay_check`, and `08_outlier_analysis` or `09_instrument_screen` once one of these is run), `04_across_pairs`
+  (analyses that combine pairs, such as mediation, MR-cML, LD score regression, MRlap and CAUSE), `05_publication` (each package you build), `05_grid` (robustness grid), `06_comparisons` (comparisons of two runs) and `archive` (earlier
+  runs of a pair you ran again, and files that were changed outside MR Studio). Only `01_study_plan` and `03_pairs` are made with the study; the others appear when the analysis that uses them runs.
 - **Reference data** (1000 Genomes panel, LD scores, the OpenGWAS catalogue): the app's data folder, shared by all studies.
-- **Your OpenGWAS token**: in memory only.
+- **Your OpenGWAS token**: in memory only, or in the macOS Keychain or the Windows Credential Manager if you chose **Remember on this computer**.
 
 ## Troubleshooting
 
 | What you see | What to do |
 |---|---|
 | "No token yet" or "token expired" | Paste a new token in Settings > Data and access (api.opengwas.io; tokens expire after a while). |
-| An outcome "cannot be paired" with an exposure | It was downloaded for another exposure. Download it again for this exposure, or use one study per exposure. |
+| An outcome "cannot be paired" with an exposure | It was downloaded for the variants of another exposure, and this exposure is not an OpenGWAS download, so MR Studio cannot look it up again. Use the complete GWAS of the outcome or import it. |
 | A method is locked | The card gives the reason, for example too few instruments for that method. |
 | A pair finished with some methods failed | The activity log names each failed method and its error; the others are saved. |
 | Clumping on this computer is not offered | Install the 1000 Genomes panel in Settings > Data and access. |

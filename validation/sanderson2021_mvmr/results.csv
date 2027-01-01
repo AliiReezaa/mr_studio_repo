@@ -4,25 +4,25 @@
 "conditional F, Triglycerides",39.3445242059058,39.3445242059058,"zero",0,0
 "Q_A",683.08069740576,683.08069740576,"zero",0,0
 "Q_A df",142,142,"zero",0,0
-"MVMR-IVW estimate, LDL-c",-0.0218450610344051,-0.0218450610344051,"zero",0,0
+"MVMR-IVW estimate, LDL-c",-0.021845061034405,-0.021845061034405,"zero",3.46944695195361e-18,1.58820657286761e-16
 "MVMR-IVW estimate, HDL-c",0.00373524873152023,0.00373524873152023,"zero",8.67361737988404e-19,2.32209900954947e-16
 "MVMR-IVW estimate, Triglycerides",0.0255720415818304,0.0255720415818304,"zero",0,0
 "MVMR-IVW SE, LDL-c",0.0141725528417633,0.0141725528417633,"zero",0,0
 "MVMR-IVW SE, HDL-c",0.010337785590056,0.010337785590056,"zero",0,0
 "MVMR-IVW SE, Triglycerides",0.0160191300440206,0.0160191300440206,"zero",0,0
-"conditional F, LDL-c",48.884194335076,48.884194335076,"tutorial correlation matrix",0,0
+"conditional F, LDL-c",48.884194335076,48.884194335076,"tutorial correlation matrix",7.105427357601e-15,1.45352244304099e-16
 "conditional F, HDL-c",70.5246850634721,70.5246850634721,"tutorial correlation matrix",0,0
-"conditional F, Triglycerides",40.3295301113335,40.3295301113335,"tutorial correlation matrix",0,0
+"conditional F, Triglycerides",40.3295301113335,40.3295301113335,"tutorial correlation matrix",7.105427357601e-15,1.76184233686477e-16
 "Q_A",682.843045156779,682.843045156779,"tutorial correlation matrix",0,0
-"Q-min estimate, LDL-c",-0.0243130706972979,-0.0243130706972979,"tutorial correlation matrix",0,0
-"Q-min estimate, HDL-c",0.00897347964470984,0.00897347964470984,"tutorial correlation matrix",0,0
-"Q-min estimate, Triglycerides",0.00737536883665311,0.00737536883665311,"tutorial correlation matrix",0,0
-"Q-min jackknife SE, LDL-c",0.0140657011431561,0.0140657011435211,"tutorial correlation matrix",3.64982349898568e-13,2.59483936267305e-11
-"Q-min jackknife SE, HDL-c",0.00940791763067122,0.00940791762683305,"tutorial correlation matrix",3.83816936566639e-12,4.07972254471423e-10
-"Q-min jackknife SE, Triglycerides",0.0150597644395451,0.0150597644389756,"tutorial correlation matrix",5.69502778269282e-13,3.78161810269647e-11
-"Q-min bootstrap BCa lower, LDL-c",-0.061,-0.061,"tutorial correlation matrix",0,0
-"Q-min bootstrap BCa lower, HDL-c",-0.017,-0.017,"tutorial correlation matrix",0,0
-"Q-min bootstrap BCa lower, Triglycerides",-0.024,-0.024,"tutorial correlation matrix",0,0
-"Q-min bootstrap BCa upper, LDL-c",0.021,0.021,"tutorial correlation matrix",0,0
-"Q-min bootstrap BCa upper, HDL-c",0.029,0.029,"tutorial correlation matrix",0,0
-"Q-min bootstrap BCa upper, Triglycerides",0.028,0.028,"tutorial correlation matrix",0,0
+"Q-min estimate, LDL-c",-0.0243130706972972,-0.0243130706972972,"tutorial correlation matrix",5.89805981832114e-17,2.42588025665422e-15
+"Q-min estimate, HDL-c",0.0089734796447104,0.00897347964471023,"tutorial correlation matrix",1.64798730217797e-16,1.83650865375218e-14
+"Q-min estimate, Triglycerides",0.00737536883665779,0.00737536883665265,"tutorial correlation matrix",5.14345510627123e-15,6.973827641957e-13
+"Q-min jackknife SE, LDL-c",0.014065701143066,0.0140657011408511,"tutorial correlation matrix",2.21493483276713e-12,1.57470630879929e-10
+"Q-min jackknife SE, HDL-c",0.00940791763162429,0.00940791764000753,"tutorial correlation matrix",8.38324375196375e-12,8.91083880643667e-10
+"Q-min jackknife SE, Triglycerides",0.0150597644396818,0.0150597644409075,"tutorial correlation matrix",1.22565325944013e-12,8.13859515764128e-11
+"Q-min bootstrap BCa lower, LDL-c",-0.051,-0.051,"tutorial correlation matrix",0,0
+"Q-min bootstrap BCa lower, HDL-c",-0.003,-0.003,"tutorial correlation matrix",0,0
+"Q-min bootstrap BCa lower, Triglycerides",-0.018,-0.018,"tutorial correlation matrix",0,0
+"Q-min bootstrap BCa upper, LDL-c",0.01,0.01,"tutorial correlation matrix",0,0
+"Q-min bootstrap BCa upper, HDL-c",0.025,0.025,"tutorial correlation matrix",0,0
+"Q-min bootstrap BCa upper, Triglycerides",0.054,0.054,"tutorial correlation matrix",0,0

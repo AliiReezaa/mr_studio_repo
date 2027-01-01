@@ -406,7 +406,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     v[!is.finite(v)] <- NA_real_; d[[r]] <- v
   }
   # Round 79: a cell with several rsIDs (FinnGen rsids "rs1,rs2") keeps the first one
-  if ("snp" %in% names(d)) { d$snp <- trimws(d$snp); ml <- grepl("[,;]", d$snp); if (any(ml)) { d$snp[ml] <- sub("\\s*[,;].*$", "", d$snp[ml]); ch <- c(ch, sprintf("%s cells listed several variant IDs; the first one was kept.", fm(sum(ml)))) }
+  if ("snp" %in% names(d)) { d$snp <- sub("^RS([0-9]+)", "rs\\1", trimws(d$snp)); ml <- grepl("[,;]", d$snp); if (any(ml)) { d$snp[ml] <- sub("\\s*[,;].*$", "", d$snp[ml]); ch <- c(ch, sprintf("%s cells listed several variant IDs; the first one was kept.", fm(sum(ml)))) }
     d$snp[d$snp %in% c(".", "", "NA")] <- NA_character_ }
   if ("oa_alt" %in% names(d)) {   # Round 79: PLINK 2: where A1 is REF, the other allele is ALT
     sw <- toupper(trimws(d$ea)) == toupper(trimws(d$oa)); d$oa[sw] <- d$oa_alt[sw]; d$oa_alt <- NULL
@@ -477,6 +477,8 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     if (!("se" %in% names(d))) d$se <- NA_real_
     oks <- sem & is.finite(se) & se > 0; d$se[oks] <- se[oks]; left <- sem & !oks
     if (any(oks)) ch <- c(ch, sprintf("Standard errors derived from the effect and its P value for %s (Altman and Bland 2011). The P values must be two-sided and from the same test as the effect; rounded P values give approximate standard errors.", vv(sum(oks))))
+    p0 <- left & is.infinite(lp) & lp < 0; left <- left & !p0   # Round 134 (A-200): the strongest variants were dropped with a reason that is not true of them
+    if (sum(p0)) warn <- c(warn, sprintf("%s with P = 0 will be dropped. Such a P value was too small for the file, so these are the strongest signals of the GWAS, and no standard error can be derived from them. Use a file with standard errors, or with -log10(P).", vv(sum(p0))))
     if (sum(left)) warn <- c(warn, sprintf("%s with an effect of 0, a P value of 1 or no P value will be dropped (no standard error can be derived).", vv(sum(left))))
   }
   list(d = d, changes = ch, warnings = warn, errors = err)
@@ -492,7 +494,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
 # run cannot start), REVIEW (reported as a limitation), INFO (reported). Each row says what was found, why it matters and what to do.
 VALID_COLS <- c("level", "code", "what", "found", "action")
 .vrow <- function(level, code, what, found, action = "") data.frame(level = level, code = code, what = what, found = found, action = action, stringsAsFactors = FALSE)
-dataset_validate <- function(d, facts = list(), label = "") {
+dataset_validate <- function(d, facts = list(), label = "", ogw = FALSE) {
   out <- list(); add <- function(...) out[[length(out) + 1L]] <<- .vrow(...); fm <- function(x) format(x, big.mark = ",", scientific = FALSE)
   binary <- identical(facts$kind, "binary") || identical(facts$scale, "log_or")
   if (!is.data.frame(d) || !nrow(d)) { add("BLOCK", "A2", "Empty table", "The dataset has no rows.", "Import or download it again."); return(do.call(rbind, out)) }
@@ -519,6 +521,12 @@ dataset_validate <- function(d, facts = list(), label = "") {
         else sprintf("Allele frequencies are present for %s of them; harmonisation aligns those by frequency (dropping those too close to 0.5) and drops the rest when they are instruments.", fm(nf)),
         " What happened to the instruments of each pair is shown on the Check step (What happened to the variants)."))
     } }
+  # Round 134 (A-248): a file that the analyst declared to hold independent variants is not clumped, so variants close together and the special regions are named
+  if (identical(facts$independent, "yes") && !identical(facts$role, "outcome") && all(c("chr", "pos") %in% names(d))) { h <- .chr_num(d$chr); q <- suppressWarnings(as.numeric(d$pos)); o <- order(h, q); o <- o[is.finite(h[o]) & is.finite(q[o])]
+    if (length(o) > 1L) { g <- diff(h[o]) == 0 & diff(q[o]) < 1e6; nr <- length(unique(c(o[-1][g], o[-length(o)][g]))); if (nr) add("REVIEW", "D14", "Variants close together", if (ogw) sprintf("%s of the %s downloaded instruments lie within 1 Mb of another one.", fm(nr), fm(length(o))) else sprintf("The file was declared to hold independent variants, but %s of its %s variants lie within 1 Mb of another one.", fm(nr), fm(length(o))),
+      paste("Correlated variants count one signal several times, and the intervals become too narrow.", if (ogw) "A list of chosen SNPs is not clumped, and a clumping window below 1,000 kb keeps such variants; download the instruments again with the usual window if you are not sure." else "Check how the file was clumped. If you are not sure, import the file again and let MR Studio clump it.")) }
+    k <- sum(h %in% 6 & q >= 28.5e6 & q <= 33.5e6, na.rm = TRUE); if (k) add("REVIEW", "D15", "MHC region", sprintf("%s variant%s in the MHC region.", fm(k), if (k == 1L) " lies" else "s lie"), MHC_TXT)
+    k <- sum(h %in% 23); if (k) add("INFO", "D16", "Chromosome X", sprintf("%s variant%s on chromosome X.", fm(k), if (k == 1L) " lies" else "s lie"), CHRX_TXT) }
   vc <- values_check(d, binary)
   for (x in vc$block) add("BLOCK", "B11", "Impossible or inconsistent values", x, "Choose another copy of this GWAS or fix the columns.")
   for (x in vc$review) add("REVIEW", "B11", "Effect, SE and P agreement", x, "Check the columns; a few disagreements can come from rounding.")
@@ -611,7 +619,7 @@ import_validate <- function(path, sep, columns, mapping, facts, max_rows = 5e6) 
   keep <- ok_al & bse & (if ("pos" %in% names(d) && identical(facts$build, "38")) !is.na(d$pos) else TRUE)
   keep[keep] <- !duplicated(key[keep])   # Round 128 (A-011): the first usable row, not the first row
   if (!length(err) && !any(keep)) err <- c(err, paste("No row can be used, so nothing would be saved.", if (!any(ok_al)) "No row has single-letter alleles." else if (!any(bse)) "No row has both an effect and a standard error above 0: check that the right columns are chosen and that they hold numbers." else ""))   # Round 132 (A-051)
-  if (exists("grammar_counts", mode = "function")) warn <- grammar_counts(warn)
+  if (exists("grammar_counts", mode = "function")) { warn <- grammar_counts(warn); err <- grammar_counts(err) }
   list(ok = !length(err), errors = err, warnings = warn, changes = as.list(tr$changes), stats = list(rows = nr, kept = sum(keep), palindromic = pal, snps = if ("snp" %in% names(d)) sum(grepl("^rs[0-9]+$", d$snp)) else 0L, has_eaf = "eaf" %in% names(d) && identical(facts$frq, "eaf")))
 }
 
@@ -658,13 +666,14 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   mp <- mapping[nzchar(unlist(mapping))]
   nm <- clean_study_name(facts$name); if (!nzchar(nm)) stop("Give the trait a name.")
   dest <- file.path(library_dir(root), nm)
-  if (dir.exists(dest)) stop("A dataset named \"", nm, "\" already exists in the Data library. Choose another name.")
+  if (lib_taken(dest)) stop("A dataset named \"", nm, "\" already exists in the Data library. Choose another name.")
   p <- study_path_problem(library_dir(root)); if (!is.null(p)) stop(p)
   d <- .import_read(path, sep, columns, mp); n_all <- nrow(d)   # Round 99: the row count of the whole file, not of the check
+  final <- dest; dest <- lib_partial(final); on.exit(unlink(dest, recursive = TRUE), add = TRUE)   # Round 134 (A-338)
   # Round 77: frequencies from the 1000 Genomes panel, matched by rsID and allele; palindromic variants only on the forward strand
   pan <- character()
   if (identical(facts$eaf_fill, "panel")) {
-    dir.create(dest, recursive = TRUE); pop <- toupper(facts$ancestry)
+    dir.create(dest, recursive = TRUE, showWarnings = FALSE); pop <- toupper(facts$ancestry)
     fq <- ld_panel_freq_cached(dest, d$snp, pop); i <- match(d$snp, fq$SNP); ea <- toupper(trimws(d$ea)); oa <- toupper(trimws(d$oa))
     if (identical(facts$ea_ok, "swap")) { tmp <- ea; ea <- oa; oa <- tmp }
     f <- ifelse(!is.na(i) & ea == fq$A1[i] & oa == fq$A2[i], fq$MAF[i], ifelse(!is.na(i) & ea == fq$A2[i] & oa == fq$A1[i], 1 - fq$MAF[i], NA_real_))
@@ -673,11 +682,12 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
     d$eaf <- as.character(f); mp$eaf <- "eaf"; facts$frq <- "eaf"
     pan <- sprintf("Effect allele frequencies taken from the 1000 Genomes %s panel for %s of %s variants (matched by rsID and alleles%s).", pop, format(sum(!is.na(f)), big.mark = ","), format(nrow(d), big.mark = ","), if (identical(facts$strand, "forward")) "" else "; palindromic variants left without a frequency because the strand is not known")
   }
-  tr <- .import_transform(d, facts, final = TRUE); d <- tr$d
+  tr <- .import_transform(d, facts, final = TRUE); d <- tr$d; build_w <- NULL
   if (!("snp" %in% names(d)) && all(c("chr", "pos") %in% names(d))) {   # Round 79: position-only files get rsIDs where the panel has the variant
     rr <- tryCatch(.rsid_from_panel(d), error = function(e) NULL)
     if (!is.null(rr) && rr$n > 0) { n0 <- nrow(d); d$snp <- rr$snp; d <- d[!is.na(d$snp), , drop = FALSE]; mp$snp <- "rsID from the 1000 Genomes panel"
-      tr$changes <- c(tr$changes, sprintf("rsIDs added from the 1000 Genomes panel for %s of %s variants, matched by chromosome, position (GRCh37) and alleles%s.", format(rr$n, big.mark = ","), format(n0, big.mark = ","), if (n0 > rr$n) sprintf("; the %s not in the panel are left out, because datasets are matched by rsID", format(n0 - rr$n, big.mark = ",")) else "")) }
+      tr$changes <- c(tr$changes, sprintf("rsIDs added from the 1000 Genomes panel for %s of %s variants, matched by chromosome, position (GRCh37) and alleles%s.", format(rr$n, big.mark = ","), format(n0, big.mark = ","), if (n0 > rr$n) sprintf("; the %s not in the panel are left out, because datasets are matched by rsID", format(n0 - rr$n, big.mark = ",")) else ""))
+      if (n0 >= 10 && rr$n < n0 / 2) build_w <- sprintf("Only %s of %s positions (%.0f%%) were found with these alleles in the 1000 Genomes panel. This happens when the genome build is wrong: the file was read as GRCh%s. Check the build in the source; if it is the other one, import the file again.", format(rr$n, big.mark = ","), format(n0, big.mark = ","), 100 * rr$n / n0, facts$build %||% "37") }   # Round 134 (A-173)
     else tr$changes <- c(tr$changes, "No rsIDs: this dataset can be paired only with datasets that also identify variants by position. Install the 1000 Genomes panel (Settings) to add rsIDs when importing.")
   }
   key <- if ("snp" %in% names(d)) d$snp else paste(d$chr, d$pos, d$ea, d$oa)
@@ -699,23 +709,31 @@ import_save <- function(path, orig_name, sep, columns, mapping, facts, root = st
   if (length(facts$pmid) && nzchar(as.character(facts$pmid))) { facts$pmid <- sub("^PMID:? *", "", trimws(as.character(facts$pmid)), ignore.case = TRUE)   # Round 109: optional PubMed ID of the GWAS (item 10)
     if (!grepl("^[0-9]{1,9}$", facts$pmid)) stop("The PubMed ID must be digits only (for example 30054458), or empty.", call. = FALSE) } else facts$pmid <- NULL
   rec <- list(trait = nm, role = facts$role, facts = facts, mapping = mp, original = list(file = orig_name, bytes = file.size(orig_path), sha256 = sha256_file(orig_path)),
-              rows_in_file = n_all, rows_kept = nrow(d), warnings = v$warnings[!startsWith(v$warnings, "This check looked at the first")], changes = as.list(c(prep_notes, pan, tr$changes)), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
+              rows_in_file = n_all, rows_kept = nrow(d), warnings = c(v$warnings[!startsWith(v$warnings, "This check looked at the first")], build_w), changes = as.list(c(prep_notes, pan, tr$changes)), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               build_saved = if ((facts$build %||% "unknown") %in% c("37", "38")) "GRCh37" else "as in the file (build not known)", liftover = if (identical(facts$build, "38")) LIFTOVER_CHAIN[c("file", "sha256", "source")] else NULL,
               usable_as_exposure = isTRUE(facts$role %in% c("exposure", "either")) && (identical(facts$independent, "yes") || identical(facts$independent, "clump")),
               usable_as_outcome = facts$role %in% c("outcome", "either"), usable_in_runs = TRUE, sample_size_note = IMPORT_N_NOTE)
   rec$n_file <- n_range(d$n)
   if (!is.null(fcn)) rec$file_counts <- fcn
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  lib_dataset_place(dest, final)
   rec
 }
 
 #' Round 115: datasets removed from MR Studio with their folders kept are left out; hidden = TRUE lists only those, NA lists all.
 library_list <- function(root = studies_root(), hidden = FALSE) {
   ld <- library_dir(root); if (!dir.exists(ld)) return(list())
-  d <- list.dirs(ld, recursive = FALSE, full.names = TRUE); d <- d[file.exists(file.path(d, "recipe.json"))]
+  d <- list.dirs(ld, recursive = FALSE, full.names = TRUE); d <- d[!startsWith(basename(d), ".") & file.exists(file.path(d, "recipe.json"))]
   if (!is.na(hidden) && exists("hidden_read", mode = "function")) { hn <- hidden_read("library", root); h <- basename(d) %in% hn; if (isTRUE(hidden)) h <- basename(d) %in% setdiff(hn, rm_pending_trash("library")); d <- d[if (isTRUE(hidden)) h else !h] }
   recs <- lapply(d, function(x) tryCatch(recipe_read(file.path(x, "recipe.json")), error = function(e) NULL))   # Round 116 (I-38, I-45)
   Filter(Negate(is.null), recs)
+}
+
+#' Round 134 (A-298): dataset folders whose recipe.json is there but cannot be read; library_list() leaves them out.
+library_damaged <- function(root = studies_root()) {
+  ld <- library_dir(root); if (!dir.exists(ld)) return(character())
+  d <- list.dirs(ld, recursive = FALSE, full.names = TRUE); d <- d[!startsWith(basename(d), ".") & file.exists(file.path(d, "recipe.json"))]
+  basename(d)[!vapply(d, function(x) is.list(tryCatch(recipe_read(file.path(x, "recipe.json")), error = function(e) NULL)), logical(1))]
 }
 
 # ---- column-mapping templates (FR-77) ------------------------------------------------------------------------------------------

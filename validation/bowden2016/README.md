@@ -44,7 +44,7 @@ from one table with the same effect allele. For comparison it also runs TwoSampl
 - **Through MR Studio, both files declared forward strand (Round 26):** the palindromic variants are kept, and the result
   equals TwoSampleMR with every variant kept exactly (difference 0 for IVW and MR-Egger). HDL IVW is -0.254 (0.070), as in
   Table 4. All 30 replay checks are identical.
-- **Not compared:** the penalized weighted median (NOT BUILT in MR Studio).
+- **Not compared here:** the penalized weighted median (built later; see `twosamplemr_methods`).
 - **Found and fixed on the way:** pairing an imported file without a sample-size column failed inside
   `TwoSampleMR::format_data` (Round 26, test added).
 

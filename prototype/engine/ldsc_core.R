@@ -192,10 +192,10 @@ LDSC_METHODS_TEXT <- "SNP heritability, genetic correlation and the LD score reg
 ldsc_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(q, t = NULL) { k <- res$quantity == q; if (!is.null(t)) k <- k & res$trait == t; res[k, ][1, ] }
-  f <- function(r, d = 3) sprintf("%.*f (SE %.*f)", d, r$estimate, d, r$se)
+  f <- function(r, d = 3) sprintf("%s (SE %s)", .fnum(r$estimate, d), .fnum(r$se, d))
   rg <- g("rg"); ci <- g("cross_trait_intercept")
-  sprintf("LD score regression (%s variants): SNP heritability %s for %s and %s for %s; genetic correlation %s (95%% CI %.3f to %.3f; P %s). Intercepts %s and %s; cross-trait intercept %s%s.",
-          format(res$snps[1], big.mark = ","), f(g("h2", l[["x"]])), l[["x"]], f(g("h2", l[["y"]])), l[["y"]], f(rg), rg$ci_lower, rg$ci_upper, .peq(rg$p),
+  sprintf("LD score regression (%s variants): SNP heritability %s for %s and %s for %s; genetic correlation %s (95%% CI %s to %s; P %s). Intercepts %s and %s; cross-trait intercept %s%s.",
+          format(res$snps[1], big.mark = ","), f(g("h2", l[["x"]])), l[["x"]], f(g("h2", l[["y"]])), l[["y"]], f(rg), .fnum(rg$ci_lower), .fnum(rg$ci_upper), .peq(rg$p),
           f(g("intercept", l[["x"]])), f(g("intercept", l[["y"]])), f(ci), if (ci$p < 0.05) ", which suggests overlapping samples or shared confounding" else "") |>
     paste0(.ldsc_low_intercept(g, l))
 }

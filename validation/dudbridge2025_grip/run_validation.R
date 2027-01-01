@@ -21,6 +21,8 @@ cat(sprintf("Part A (exact against TwoSampleMR): %s\n", if (okA) "PASSED" else "
 # Part C (offline, exact data): the paper's Tables 5 and 6 from its own input data, S1 Data Tables A (urate on CHD, 31 variants) and B
 # (BMI on CAD, 96 variants), saved here as s1_table_a.csv and s1_table_b.csv (PLoS Genet, CC BY 4.0, Dudbridge et al. 2025).
 # Criterion: odds ratios and limits equal to the 2 decimals printed, standard errors to the 3 significant digits printed.
+# The paper takes the limits from the normal distribution. MR Studio takes those of MR-GRIP from the t distribution, like the P value of the package
+# (Round 131, A-033), so the limits are compared as estimate +/- 1.96 SE, and the interval that MR Studio reports is printed beside them.
 paperC <- list(table_a = data.frame(method = c("IVW", "MR-GRIP", "MR-GRIP weak"), or = c(1.11, 1.04, 1.03), lo = c(1.03, 0.96, 0.95), hi = c(1.20, 1.13, 1.12), se = c(0.0401, 0.0417, 0.0421)),
                table_b = data.frame(method = c("IVW", "MR-GRIP", "MR-GRIP weak"), or = c(1.44, 1.54, 1.56), lo = c(1.26, 1.25, 1.07), hi = c(1.63, 1.89, 2.26), se = c(0.0648, 0.105, 0.190)))
 hc <- studio_new("GRIP C"); kk <- 0L; C <- list()
@@ -30,10 +32,10 @@ for (tb in names(paperC)) { x <- utils::read.csv(file.path(vdir, sprintf("s1_%s.
   ii <- list(kind = "pair_iv", data = dd, exposure_id = tb, outcome_id = "CHD", outcome_scale = "log_or", exposure_scale = "beta")
   kk <- kk + 1L; ra <- studio_run(hc, tb, "CHD", ii, c("ivw_mre", "grip"), idx = kk, params = list(ci_level = 0.95)); kk <- kk + 1L; rb <- studio_run(hc, tb, "CHD", ii, "grip", idx = kk, params = list(ci_level = 0.95, grip_variant = "weak"))
   ea <- .est_df(pair_payload(hc$dir, ra$pair_folder)); eb <- .est_df(pair_payload(hc$dir, rb$pair_folder)); pk <- function(e, m) e[e$method == m & e$estimand == "causal_effect", ]
-  got <- rbind(pk(ea, "ivw_mre"), pk(ea, "grip"), pk(eb, "grip")); pp <- paperC[[tb]]
+  got <- rbind(pk(ea, "ivw_mre"), pk(ea, "grip"), pk(eb, "grip")); pp <- paperC[[tb]]; lo <- got$estimate - stats::qnorm(0.975) * got$se; hi <- got$estimate + stats::qnorm(0.975) * got$se
   C[[tb]] <- data.frame(table = if (tb == "table_a") "5 (urate on CHD)" else "6 (BMI on CAD)", method = pp$method, paper = sprintf("%.2f (%.2f to %.2f), %s", pp$or, pp$lo, pp$hi, format(pp$se)),
-    mr_studio = sprintf("%.2f (%.2f to %.2f), %s", exp(got$estimate), exp(got$ci_lower), exp(got$ci_upper), signif(got$se, 3)),
-    match = abs(round(exp(got$estimate), 2) - pp$or) < 1e-9 & abs(round(exp(got$ci_lower), 2) - pp$lo) < 1e-9 & abs(round(exp(got$ci_upper), 2) - pp$hi) < 1e-9 & abs(signif(got$se, 3) - pp$se) < 1e-9,
+    mr_studio = sprintf("%.2f (%.2f to %.2f), %s", exp(got$estimate), exp(lo), exp(hi), signif(got$se, 3)), reported_interval = sprintf("%.2f to %.2f", exp(got$ci_lower), exp(got$ci_upper)),
+    match = abs(round(exp(got$estimate), 2) - pp$or) < 1e-9 & abs(round(exp(lo), 2) - pp$lo) < 1e-9 & abs(round(exp(hi), 2) - pp$hi) < 1e-9 & abs(signif(got$se, 3) - pp$se) < 1e-9,
     replay = c(pair_payload(hc$dir, ra$pair_folder)$replay$status, pair_payload(hc$dir, ra$pair_folder)$replay$status, pair_payload(hc$dir, rb$pair_folder)$replay$status), stringsAsFactors = FALSE) }
 C <- do.call(rbind, C); print(C, row.names = FALSE); utils::write.csv(C, file.path(vdir, "results_partC.csv"), row.names = FALSE)
 okC <- all(C$match) && all(C$replay == "identical"); cat(sprintf("Part C (paper Tables 5 and 6 from S1 Data): %s\n", if (okC) "PASSED" else "FAILED"))

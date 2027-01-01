@@ -5,10 +5,12 @@
 
 # ---- number and string formatting for generated code --------------------------
 .q <- function(x) encodeString(as.character(x), quote = "\"")      # R string literal
-.num <- function(x) {                                              # R number literal, must round-trip
-  s <- as.character(x)                                             # up to 15 digits; 17 always give the same number back
-  if (!identical(as.numeric(s), as.numeric(x))) s <- sprintf("%.17g", as.numeric(x))
-  if (!identical(as.numeric(s), as.numeric(x))) stop("A setting could not be written into the script exactly: ", x)
+.num <- function(x, read = as.numeric) {                           # R number literal, must round-trip
+  s <- as.character(x)                                             # up to 15 digits, else 17
+  if (!identical(read(s), as.numeric(x))) s <- sprintf("%.17g", as.numeric(x))
+  # Round 134 (A-125): without long doubles (Apple silicon) R does not always read 17 digits back to the same number; the hexadecimal form is exact everywhere
+  if (!identical(read(s), as.numeric(x))) s <- sprintf("%a", as.numeric(x))
+  if (!identical(read(s), as.numeric(x))) stop("A setting could not be written into the script exactly: ", x)
   s
 }
 
@@ -252,6 +254,8 @@ local({
   repo <- c(BWMR = "jiazhao97/BWMR", MRMix = "gqi/MRMix", TwoSampleMR = "MRCIEU/TwoSampleMR", MRPRESSO = "rondolab/MR-PRESSO", RadialMR = "WSpiller/RadialMR", mr.raps = "qingyuanzhao/mr.raps",
             gsmr2 = "JianYang-Lab/gsmr2", mrclust = "cnfoley/mrclust", GRAPPLE = "jingshuw/GRAPPLE", GenomicSEM = "GenomicSEM/GenomicSEM", MRcML = "xue-hr/MRcML", MRCD = "xue-hr/MRCD",
             BiDirectCausal = "xue-hr/BiDirectCausal", lhcMR = "LizaDarrous/lhcMR", MRlap = "n-mounier/MRlap", MRAPSS = "YangLabHKUST/MR-APSS", cause = "jean997/cause")
+  # readxl reads the data of every script (Round 134, A-305); any version of it will do
+  if (is.null(pins$readxl)) { pins$readxl <- "any"; cran$readxl <- "any" }
   absent <- names(pins)[!vapply(names(pins), requireNamespace, logical(1), quietly = TRUE)]
   if (length(absent)) {
     say("These R packages are not installed in your R yet: ", paste(absent, collapse = ", "))
@@ -259,7 +263,8 @@ local({
     say("  install.packages(\"remotes\")")
     cur <- tryCatch(utils::available.packages(repos = "https://cloud.r-project.org")[, "Version"], error = function(e) character())   # CRAN's current versions
     for (p in absent) if (p %in% names(cran)) {
-      if (identical(unname(cur[p]), cran[[p]])) say("  install.packages(\"", p, "\")   # ", cran[[p]], " is CRAN's current version: a ready-made build, no compiler needed")
+      if (identical(cran[[p]], "any")) say("  install.packages(\"", p, "\")")
+      else if (identical(unname(cur[p]), cran[[p]])) say("  install.packages(\"", p, "\")   # ", cran[[p]], " is CRAN's current version: a ready-made build, no compiler needed")
       else say("  remotes::install_version(\"", p, "\", version = \"", cran[[p]], "\")")
     } else {
       if (p == "GRAPPLE") say("  remotes::install_version(\"haploR\", version = \"4.0.7\")   # GRAPPLE needs haploR, which CRAN has archived")
@@ -435,6 +440,7 @@ materialise_pair <- function(pair_dir, methods, seed) {
                  diagnostics_file = sprintf("%s_diagnostics.csv", a$id))
     sheets[[a$id]] <- m$input$data
     if (!is.null(m$input$ld)) { spec$ld_file <- sprintf("ld_matrix_%s.csv", a$id); utils::write.csv(m$input$ld, file.path(pair_dir, "01_data", spec$ld_file)) }   # Round 109: GSMR's LD matrix
+    if (!is.null(m$input$ld_label)) spec$ld_label <- m$input$ld_label   # Round 134 (A-160)
     params <- resolve_params(a, m$params)
     b <- a$emit_script(spec, params, seed)
     fname <- sprintf("%02d_%s.R", i, a$id)

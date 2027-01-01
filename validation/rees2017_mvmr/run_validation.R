@@ -10,7 +10,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("reesval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R", "fullgwas_core.R")) source(file.path(args_dir, f)) })
 
 # Table 2 of the paper (log odds ratio of CHD per SD increase, 95% CI), transcribed from the open-access full text (PMC5725762).
 T2 <- utils::read.csv(text = "analysis,lipid,est,lo,hi
@@ -64,10 +64,10 @@ run_set <- function(inp, tag) {
     pl <- pair_payload(h$dir, rr$pair_folder); e <- .est_df(pl)
     dd <- inp$data[inp$data$mr_keep, ]; mi <- MendelianRandomization::mr_mvinput(bx = as.matrix(dd[, sprintf("beta_x_%d", 1:3)]), bxse = as.matrix(dd[, sprintf("se_x_%d", 1:3)]), by = dd$beta_y, byse = dd$se_y)
     ref <- if (m == "mvivw") { f <- MendelianRandomization::mr_mvivw(mi, model = "random"); c(f@Estimate) } else { f <- MendelianRandomization::mr_mvegger(mi, orientate = orient); c(f@Estimate, f@Intercept) }
-    e$lipid <- ifelse(e$estimand == "pleiotropy_intercept", "Intercept", labs[match(e$exposure_id, lips)])
+    q <- e$estimand != "pleiotropy_intercept"; stopifnot(sum(q) == 3L); e$lipid <- "Intercept"; e$lipid[q] <- labs   # in the order of the exposures, which the comparison with the package confirms
     out[[k]] <- data.frame(data = tag, analysis = an, lipid = e$lipid, est = e$estimate, lo = e$ci_lower, hi = e$ci_upper, n = e$n_ivs, vs_package = max(abs(e$estimate - ref)), replay = pl$replay$status, stringsAsFactors = FALSE)
   }
-  x <- do.call(rbind, out); y <- merge(x, T2, by = c("analysis", "lipid"), suffixes = c("", "_paper")); y$diff <- y$est - y$est_paper; y[order(y$analysis, y$lipid), ]
+  x <- do.call(rbind, out); y <- merge(x, T2, by = c("analysis", "lipid"), suffixes = c("", "_paper")); stopifnot(nrow(y) == nrow(T2)); y$diff <- y$est - y$est_paper; y[order(y$analysis, y$lipid), ]
 }
 A <- run_set(mv$input, "dodata CARDIoGRAM")
 okA <- all(A$replay == "identical") && all(A$vs_package < 1e-12)

@@ -78,7 +78,7 @@ cause_pair_prepare <- function(h, pair, root = studies_root(), accept = NULL) {
       manifest_register(h$dir, c(f, jf), role = "cause_input") } }
   rd <- file.path("04_across_pairs", "cause"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(rd, paste0(pair$folder, ".R"))
   writeLines(cause_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(lr$bfile, winslash = "/", mustWork = FALSE),
-                          plink_bin(), .seed_of(paste("cause", pair$folder))), file.path(h$dir, sf))
+                          plink_bin(), .across_seed("cause", pair$folder, file.path(h$dir, sf))), file.path(h$dir, sf))
   ldref_save(h, pair, lr)   # Round 81: the LD reference (and any acceptance) beside the result
   sf
 }
@@ -116,10 +116,10 @@ cause_ties_text <- function(res) {
           who, t$variants, t$groups, if (t$groups == 1) "" else "s", why, if (t$groups == 1) "that region" else "those regions")
 }
 
-CAUSE_METHODS_TEXT <- "The causal effect was also assessed with CAUSE [Morrison 2020], which distinguishes a causal effect from correlated pleiotropy (a shared heritable factor) using variants with exposure P < 1e-3 (clumped at r2 < 0.01 against the 1000 Genomes European panel), with nuisance parameters, including the correlation that sample overlap brings, estimated from a random sample of up to one million variants. The causal model was compared with the sharing model by the expected log predictive density. The random sample, and therefore the estimates, depend on a seed recorded in the script: the analysis replays exactly with that seed, and another seed changes the estimates slightly."   # Round 100: seed stated
+CAUSE_METHODS_TEXT <- "The causal effect was also assessed with CAUSE [Morrison 2020], which distinguishes a causal effect from correlated pleiotropy (a shared heritable factor) assuming that only a small share of the variants acts through that factor (when most do, it can take sharing for a causal effect), using variants with exposure P < 1e-3 (clumped at r2 < 0.01 against the 1000 Genomes European panel), with nuisance parameters, including the correlation that sample overlap brings, estimated from a random sample of up to one million variants. The causal model was compared with the sharing model by the expected log predictive density. The random sample, and therefore the estimates, depend on a seed recorded in the script: the analysis replays exactly with that seed, and another seed changes the estimates slightly."   # Round 100: seed stated
 cause_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); r <- res[1, ]
-  sprintf("CAUSE (%d variants): the causal model %s the sharing model (P %s); %s on %s gamma %.2f (95%% credible interval %.2f to %.2f).",
-          r$instruments, if (r$p < 0.05) "fitted better than" else "did not fit better than", .peq(r$p), l[["x"]], l[["y"]], r$gamma, r$gamma_lower, r$gamma_upper)
+  sprintf("CAUSE (%d variants): the causal model %s the sharing model (P %s); %s on %s gamma %s (95%% credible interval %s to %s).",
+          r$instruments, if (r$p < 0.05) "fitted better than" else "did not fit better than", .peq(r$p), l[["x"]], l[["y"]], .fnum(r$gamma, 2), .fnum(r$gamma_lower, 2), .fnum(r$gamma_upper, 2))
 }

@@ -17,6 +17,17 @@
 
 BG_ACTIONS <- list()          # name -> function(h, a, ev); filled in app.R next to the screen messages they answer
 BG_POLL_S <- 0.5
+#' Round 134 (A-056): run f once after some seconds, on Shiny's own timer. A waiting later::later() timer kept the engine busy (11 to 17% of
+#' a processor core while nobody used it): shiny 1.14.0 reads later::next_op_secs(), which is in seconds, as milliseconds, so its event loop
+#' turned every 1 to 2 ms. For timers that always wait; a single short delay can stay with later::later().
+engine_after <- function(f, secs) {
+  waiting <- TRUE
+  o <- shiny::observe({
+    if (waiting) { waiting <<- FALSE; shiny::invalidateLater(secs * 1000, NULL); return(invisible()) }
+    o$destroy(); tryCatch(shiny::isolate(f()), error = function(e) message("A timed task of the engine failed: ", conditionMessage(e))); invisible()
+  }, domain = NULL)
+  invisible(o)
+}
 # Round 119 (I-272): the smallest job, for Run diagnostics: it proves that a job starts through the same launcher, loads the engine and reports
 BG_ACTIONS$diag_ping <- function(h, a, ev) ev("pong", pid = Sys.getpid())
 #' Run diagnostics (I-272): start diag_ping exactly as every background job starts (bg_start, rscript_background, the bundle's R) and wait for
@@ -154,6 +165,9 @@ bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine
 
 #' The job itself, in the background process: loads the engine as main.R does, runs the action, writes its messages.
 .bg_token_take <- function() { tk <- Sys.getenv("MRGUI_OGW_JWT", ""); Sys.unsetenv("MRGUI_OGW_JWT"); tk }
+#' Round 134 (A-360): the set of pairs a preparation was asked for, so a late failure of an earlier one is told apart from the newest.
+.bg_sid <- function(x) { s <- if (is.list(x) && is.list(x$a)) x$a$sid else NULL; if (is.character(s) && length(s) == 1L && !is.na(s)) s else NULL }
+.bg_job_sid <- function(job) .bg_sid(tryCatch(suppressWarnings(readRDS(file.path(job, "args.rds"))), error = function(e) NULL)) %||% NA
 bg_job_run <- function(engine, job) {
   # Round 119 (I-236): a job already marked failed (it took too long to start) does not run after all: the screen offered Retry instead
   # Round 119 (I-321): the session's OpenGWAS token arrives in the environment of this process only; it is taken into memory and removed
@@ -180,7 +194,7 @@ bg_job_run <- function(engine, job) {
     check_opts_use(check_opts_for(h, x$a))   # Round 121 (I-428, I-430): the study's instrument settings, or those the saved pair was run with
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE
-  }, error = function(e) { ev("error", msg = conditionMessage(e), job_t = x$t %||% ""); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
+  }, error = function(e) { ev("error", msg = conditionMessage(e), job_t = x$t %||% "", sid = .bg_sid(x)); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
   if (nzchar(x$act %||% "")) ev("live_end", act = x$act)
   .bg_write_status(job, state = if (isTRUE(ok)) "done" else "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   invisible(ok)
@@ -199,7 +213,7 @@ bg_poll <- function(job, from = 0) {
     if (file.exists(f) && file.size(f) > at) { con2 <- file(f, "rb"); raw <- readBin(con2, "raw", file.size(f)); close(con2); raw <- raw[-seq_len(at)]   # lines written before it ended
       cut <- max(c(0L, which(raw == as.raw(10L)))); if (cut > 0) { more <- strsplit(rawToChar(raw[seq_len(cut)]), "\n", fixed = TRUE)[[1]]; Encoding(more) <- "UTF-8"; lines <- c(lines, more); at <- at + cut } }
     lines <- c(lines, as.character(jsonlite::toJSON(list(t = "error", msg = msg, job = normalizePath(job, winslash = "/", mustWork = FALSE), job_t = s$t %||% "", log = .bg_log_tail(job),
-                                                          retry = .bg_can_retry(job, s)), auto_unbox = TRUE)),
+                                                          retry = .bg_can_retry(job, s), sid = .bg_job_sid(job)), auto_unbox = TRUE)),
                if (nzchar(s$t %||% "")) as.character(jsonlite::toJSON(list(t = "live_end", act = s$t), auto_unbox = TRUE))) }
   list(lines = lines[nzchar(lines)], at = at, done = s$state %in% c("done", "error") || gone, ok = identical(s$state, "done"))
 }

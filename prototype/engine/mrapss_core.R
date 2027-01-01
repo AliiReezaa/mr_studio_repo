@@ -62,7 +62,7 @@ mrapss_pair_prepare <- function(h, pair, root = studies_root(), ldsc = ldsc_ref_
       manifest_register(h$dir, c(f, jf), role = "mrapss_input") } }
   rd <- file.path("04_across_pairs", "mrapss"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(rd, paste0(pair$folder, ".R"))
   writeLines(mrapss_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(lr$scores, winslash = "/"),
-                           normalizePath(lr$bfile, winslash = "/", mustWork = FALSE), plink_bin(), .seed_of(paste("mrapss", pair$folder))), file.path(h$dir, sf))
+                           normalizePath(lr$bfile, winslash = "/", mustWork = FALSE), plink_bin(), .across_seed("mrapss", pair$folder, file.path(h$dir, sf))), file.path(h$dir, sf))
   ldref_save(h, pair, lr)   # Round 81: the LD reference (and any acceptance) beside the result
   sf
 }
@@ -83,10 +83,10 @@ mrapss_pair_start <- function(h, pair, root = studies_root(), accept = NULL) {
 mrapss_pair_read <- function(h, pair) { f <- file.path(h$dir, "04_across_pairs", "mrapss", paste0(pair$folder, "_results.csv"))
   if (!file.exists(f)) return(NULL); r <- utils::read.csv(f, stringsAsFactors = FALSE); attr(r, "labels") <- c(x = pair$exName, y = pair$outName); r }
 
-MRAPSS_METHODS_TEXT <- "The causal effect was also estimated with MR-APSS [Hu 2022], which accounts for pleiotropy and sample structure (population stratification, cryptic relatedness and sample overlap) estimated from the full summary statistics, selects instruments at P < 5e-5 (clumped at r2 < 0.001 within 1,000 kb against the 1000 Genomes European panel) and corrects for the resulting selection bias. Like MRlap, it works on the standardised scale (each effect is the Z statistic divided by the square root of the sample size), so its estimate is in standard deviations and cannot be compared in size with the IVW and other two-sample estimates."   # Round 101: scale stated
+MRAPSS_METHODS_TEXT <- "The causal effect was also estimated with MR-APSS [Hu 2022], which accounts for pleiotropy and sample structure (population stratification, cryptic relatedness and sample overlap) estimated from the full summary statistics, selects instruments at P < 5e-5 (clumped at r2 < 0.001 within 1,000 kb against the 1000 Genomes European panel) and corrects for the resulting selection bias. It rests on the assumptions of LD score regression and on pleiotropic effects that are independent of the effects on the exposure (InSIDE). Like MRlap, it works on the standardised scale (each effect is the Z statistic divided by the square root of the sample size), so its estimate is in standard deviations and cannot be compared in size with the IVW and other two-sample estimates."   # Round 101: scale stated
 mrapss_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); r <- res[1, ]
-  sprintf("MR-APSS (%d instruments at P < 5e-5, corrected for selection bias, pleiotropy and sample structure), on the standardised scale: %s on %s %.3f (95%% CI %.3f to %.3f; P %s).",
-          r$instruments, l[["x"]], l[["y"]], r$estimate, r$ci_lower, r$ci_upper, .peq(r$p))
+  sprintf("MR-APSS (%d instruments at P < 5e-5, corrected for selection bias, pleiotropy and sample structure), on the standardised scale: %s on %s %s (95%% CI %s to %s; P %s).",
+          r$instruments, l[["x"]], l[["y"]], .fnum(r$estimate), .fnum(r$ci_lower), .fnum(r$ci_upper), .peq(r$p))
 }

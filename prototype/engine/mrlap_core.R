@@ -74,7 +74,7 @@ mrlap_pair_prepare <- function(h, pair, root = studies_root(), ldsc = ldsc_ref_d
       manifest_register(h$dir, c(f, jf), role = "mrlap_input") } }
   rd <- file.path("04_across_pairs", "mrlap"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(rd, paste0(pair$folder, ".R"))
   writeLines(mrlap_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(lr$scores, winslash = "/"),
-                          normalizePath(file.path(ldsc, "w_hm3.snplist"), winslash = "/"), .seed_of(paste("mrlap", pair$folder)), pair$pthr %||% 5e-8), file.path(h$dir, sf))
+                          normalizePath(file.path(ldsc, "w_hm3.snplist"), winslash = "/"), .across_seed("mrlap", pair$folder, file.path(h$dir, sf)), pair$pthr %||% 5e-8), file.path(h$dir, sf))
   ldref_save(h, pair, lr)   # Round 81: the LD reference (and any acceptance) beside the result
   sf
 }
@@ -108,10 +108,10 @@ MRLAP_METHODS_TEXT <- "IVW estimates were also corrected for weak-instrument bia
 mrlap_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(q) res[res$quantity == q, ][1, ]; o <- g("observed_effect"); k <- g("corrected_effect"); d <- g("difference")
-  f <- function(r) sprintf("%.3f (95%% CI %.3f to %.3f)", r$estimate, r$ci_lower, r$ci_upper)
+  f <- function(r) sprintf("%s (95%% CI %s to %s)", .fnum(r$estimate), .fnum(r$ci_lower), .fnum(r$ci_upper))
   ch <- if (is.finite(o$estimate) && o$estimate != 0) 100 * (k$estimate - o$estimate) / abs(o$estimate) else NA_real_   # Round 100: the size of the correction, not a preference
-  sprintf("MRlap (%d instruments selected by MRlap; cross-trait intercept %.3f), on the standardised scale: the IVW effect of %s on %s was %s, and %s after correction for weak instruments, winner's curse and sample overlap%s (difference P %s%s).",
-          o$instruments, o$int_crosstrait, l[["x"]], l[["y"]], f(o), f(k), if (is.finite(ch)) sprintf(", a change of %s%.0f%%", if (ch > 0) "+" else "", ch) else "", .peq(d$p),
+  sprintf("MRlap (%d instruments selected by MRlap; cross-trait intercept %s), on the standardised scale: the IVW effect of %s on %s was %s, and %s after correction for weak instruments, winner's curse and sample overlap%s (difference P %s%s).",
+          o$instruments, .fnum(o$int_crosstrait), l[["x"]], l[["y"]], f(o), f(k), if (is.finite(ch)) sprintf(", a change of %s%.0f%%", if (ch > 0) "+" else "", ch) else "", .peq(d$p),
           if (is.finite(d$p) && d$p < 0.05) "; the difference is statistically detectable, and its size shows how much these biases matter" else "; no detectable bias from these sources")
 }
 

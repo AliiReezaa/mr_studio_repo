@@ -4,7 +4,7 @@ R02,selection,no,all,,BLOCK,,No public implementation of this method exists; sho
 R03,selection,no,all,,HIDE,,Shown as guidance only.,,design decision
 R04,selection,no,all,,BLOCK,,Needs an AI service key; excluded by project rule.,,user requirement
 R05,selection,no,joint,,BLOCK,,Method needs {min}-{max} exposures in one model; you selected {n}. (No multivariable method is built in v1.),,inventory
-R05b,selection,yes,causal,several_pairs,INFO,,"Runs separately for each of the {n} exposure-outcome pairs. MR Studio applies no multiple-testing correction: report your approach (for example Bonferroni, P < {bonf}).",,design decision; STROBE-MR item 6e (PMID 34698778)
+R05b,selection,yes,causal,several_pairs,INFO,,"Runs separately for each of the {n} exposure-outcome pairs. The P values on the screens are not corrected. For the package you can choose a correction of the primary IVW estimates below, under multiple testing (Bonferroni, P < {bonf}, with or without Benjamini-Hochberg).",,design decision; STROBE-MR item 6e (PMID 34698778)
 R06,selection,no,joint,,BLOCK,,Method needs {min}-{max} outcomes. (No multi-outcome method is built in v1.),,inventory
 R07,selection,no,joint,,BLOCK,,Method needs at least {min} traits. (No such method is built in v1.),,inventory
 R08,selection,no,cis,,BLOCK,,cis-MR needs a molecular (QTL) exposure with a gene region. (Not built in v1.),,method definition

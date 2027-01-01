@@ -17,3 +17,6 @@ prototype/engine/tools/plink/*
 
 # written by the release workflow only
 prototype/engine/BUILD_INFO.json
+
+# working notes stay on the computer of the author
+private_notes/

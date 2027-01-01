@@ -347,7 +347,7 @@ All are R packages with GitHub/CRAN presence verified; function names verified e
 | Core estimators | IVW (multiplicative random effects) | TwoSampleMR; MendelianRandomization · `mr_ivw` (default since Round 30: residual SE not below 1); `mr_ivw_mre` and `mr_ivw_fe` as options | 2 | fast |
 | Core estimators | Maximum likelihood (two-sample) | TwoSampleMR; MendelianRandomization · `mr_two_sample_ml; mr_maxlik` | 2 | fast |
 | Core estimators | MR-Egger regression | TwoSampleMR; MendelianRandomization · `mr_egger_regression; mr_egger` | 3 | fast |
-| Core estimators | MR-Egger (bootstrap) | TwoSampleMR · `mr_egger_regression_bootstrap` | 3 | fast |
+| Core estimators | MR-Egger (bootstrap) | own weighted regression on the draws of TwoSampleMR `mr_egger_regression_bootstrap` | 3 | fast |
 | Core estimators | Simple median | TwoSampleMR; MendelianRandomization · `mr_simple_median; mr_median(weighting="simple")` | 3 | fast |
 | Core estimators | Weighted median | TwoSampleMR; MendelianRandomization · `mr_weighted_median; mr_median(weighting="weighted")` | 3 | fast |
 | Core estimators | Penalised weighted median | TwoSampleMR; MendelianRandomization · `mr_penalised_weighted_median; mr_median(weighting="penalized")` | 3 | fast |

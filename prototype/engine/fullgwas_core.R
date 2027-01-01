@@ -61,7 +61,9 @@ ogw_vcf_link <- function(id, jwt, backend = ogw_backend()) {
 }
 
 .fg_lib <- function(root) library_dir(root)
-.fg_dl_dir <- function(key, root) file.path(.fg_lib(root), ".downloads", gsub("[^A-Za-z0-9._-]", "_", key))
+.fg_dl_dir <- function(key, root) { k <- gsub("[^A-Za-z0-9._-]", "_", as.character(key %||% "")); if (length(k) != 1L || !nzchar(gsub("[._]", "", k))) stop("This download is not known.", call. = FALSE)   # Round 134 (A-281): never the folder of all downloads or the one above it
+  file.path(.fg_lib(root), ".downloads", k) }
+.fg_gone <- function(dir) if (!dir.exists(dir)) stop("This download is no longer on this computer, so there is nothing to stop or to resume. Start it again from the Data screen.", call. = FALSE)
 .fg_status_file <- function(dir) file.path(dir, "status.json")
 .lib_recipe <- function(name, root = studies_root()) { f <- file.path(library_dir(root), basename(name), "recipe.json")
   if (file.exists(f)) tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL) else NULL }
@@ -116,7 +118,7 @@ fullgwas_job_start <- function(spec, root = studies_root(), engine = getOption("
   dir <- .fg_dl_dir(spec$key, root); dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   j <- fullgwas_job_read(spec$key, root); if (!is.null(j) && identical(j$state %||% "", "running") && isTRUE(j$alive)) stop("This download is already running.", call. = FALSE)
   nm <- clean_study_name(spec$name %||% ""); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
-  if (dir.exists(file.path(.fg_lib(root), nm))) stop("A dataset named \"", nm, "\" already exists in the Data library. Choose another name.", call. = FALSE)
+  if (lib_taken(file.path(.fg_lib(root), nm))) stop("A dataset named \"", nm, "\" already exists in the Data library. Choose another name.", call. = FALSE)
   spec$name <- nm; spec$library <- normalizePath(.fg_lib(root), winslash = "/", mustWork = FALSE)
   writeLines(jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null", digits = NA), file.path(dir, "spec.json"))
   unlink(file.path(dir, "cancel"))
@@ -196,7 +198,7 @@ fullgwas_jobs <- function(root = studies_root()) {
   Filter(Negate(is.null), lapply(basename(list.dirs(d, recursive = FALSE)), function(k) fullgwas_job_read(k, root)))
 }
 fullgwas_cancel <- function(key, root = studies_root()) {
-  dir <- .fg_dl_dir(key, root); writeLines("cancel", file.path(dir, "cancel")); s <- fullgwas_job_read(key, root)
+  dir <- .fg_dl_dir(key, root); .fg_gone(dir); writeLines("cancel", file.path(dir, "cancel")); s <- fullgwas_job_read(key, root)
   if (!is.null(s$pid) && isTRUE(s$alive)) tools::pskill(as.integer(s$pid))
   .fg_write_status(dir, state = "cancelled", msg = "Stopped. What was downloaded is kept, so Resume continues where it stopped."); invisible(TRUE)
 }
@@ -207,7 +209,7 @@ fullgwas_discard <- function(key, root = studies_root()) {
 }
 #' Resume a stopped OpenGWAS download: a new link is asked for (the old one may have expired), the rest of the file is downloaded.
 fullgwas_resume <- function(key, jwt, offline = FALSE, root = studies_root(), backend = ogw_backend()) {
-  dir <- .fg_dl_dir(key, root); spec <- jsonlite::fromJSON(file.path(dir, "spec.json"), simplifyVector = FALSE)
+  dir <- .fg_dl_dir(key, root); .fg_gone(dir); spec <- tryCatch(jsonlite::fromJSON(file.path(dir, "spec.json"), simplifyVector = FALSE), error = function(e) stop("The notes of this download cannot be read, so it cannot continue. Remove it and start it again.", call. = FALSE))
   if (identical(spec$mode, "opengwas")) { .ogw_need(jwt, offline); spec$url <- ogw_vcf_link(spec$source$id, jwt, backend) }
   spec$library <- NULL; fullgwas_job_start(spec, root)
 }
@@ -291,8 +293,8 @@ values_check <- function(d, binary = FALSE) {
   blk <- character(); rev <- character(); fm <- function(x) format(x, big.mark = ",")
   num <- function(k) if (k %in% names(d)) suppressWarnings(as.numeric(d[[k]])) else NULL
   p <- num("p"); b <- num("beta"); se <- num("se"); f <- num("eaf")
-  if (!is.null(p)) { bad <- sum(is.finite(p) & (p < 0 | p > 1)); if (bad) blk <- c(blk, sprintf("%s of %s P values are outside 0 to 1 (largest %s), which is impossible for a P value.", fm(bad), fm(sum(is.finite(p))), format(signif(max(p, na.rm = TRUE), 3)))) }
-  if (!is.null(f)) { bad <- sum(is.finite(f) & (f < 0 | f > 1)); if (bad) blk <- c(blk, sprintf("%s allele frequencies are outside 0 to 1.", fm(bad))) }
+  if (!is.null(p)) { bad <- sum(is.finite(p) & (p < 0 | p > 1)); if (bad) blk <- c(blk, sprintf("%s of %s P values %s outside 0 to 1 (largest %s), which is impossible for a P value.", fm(bad), fm(sum(is.finite(p))), if (bad == 1L) "is" else "are", format(signif(max(p, na.rm = TRUE), 3)))) }
+  if (!is.null(f)) { bad <- sum(is.finite(f) & (f < 0 | f > 1)); if (bad) blk <- c(blk, sprintf("%s outside 0 to 1.", if (bad == 1L) "1 allele frequency is" else paste(fm(bad), "allele frequencies are"))) }
   if (!is.null(b) && isTRUE(binary)) { ok <- is.finite(b); if (sum(ok) >= 10 && all(b[ok] > 0) && stats::median(b[ok]) > 0.5 && stats::median(b[ok]) < 2) blk <- c(blk, sprintf("The effects of this binary trait are all positive and centred near 1 (median %s), which looks like odds ratios rather than log odds ratios.", format(signif(stats::median(b[ok]), 3)))) }
   if (!is.null(p) && !is.null(b) && !is.null(se)) {
     ok <- is.finite(p) & p > 0 & p <= 1 & is.finite(b) & is.finite(se) & se > 0
@@ -359,11 +361,48 @@ vcf_read_gwas <- function(path, chunk = 250000L, progress = NULL) {
        header_variants = suppressWarnings(as.numeric(pk$meta$TotalVariants %||% NA)), sample = pk$samples[1], samples = length(pk$samples)))
 }
 
+#' Round 134 (A-318, A-337, A-338): a dataset folder that cannot be used: its recipe.json cannot be read, or it has none because an import was cut
+#' off (a folder that changed in the last two minutes may still be written). Its name can be used again; the folder itself is moved to ".damaged"
+#' when the new dataset is complete, never before, so a failed, stopped or cut-off import or download changes nothing.
+#' These functions are here because the background download loads only this file.
+lib_unusable <- function(dest) {
+  if (!dir.exists(dest)) return(FALSE)
+  rf <- file.path(dest, "recipe.json"); if (file.exists(rf)) return(!is.list(tryCatch(jsonlite::fromJSON(rf, simplifyVector = FALSE), error = function(e) NULL)))
+  tm <- suppressWarnings(max(file.mtime(c(dest, list.files(dest, full.names = TRUE, recursive = TRUE))), na.rm = TRUE)); !is.finite(tm) || as.numeric(difftime(Sys.time(), tm, units = "secs")) > 120
+}
+lib_taken <- function(dest) dir.exists(dest) && !lib_unusable(dest)
+lib_damaged_aside <- function(dest) {
+  if (!lib_unusable(dest)) return(NULL)
+  k <- file.path(dirname(dest), ".damaged"); dir.create(k, showWarnings = FALSE); to <- file.path(k, paste0(basename(dest), format(Sys.time(), "_%Y%m%d-%H%M%S"))); if (file.exists(to)) to <- tempfile(paste0(basename(to), "_"), k)
+  if (!isTRUE(suppressWarnings(file.rename(dest, to)))) stop("The damaged dataset \"", basename(dest), "\" could not be moved aside. A file in it may be open in another program.", call. = FALSE)
+  to
+}
+lib_damaged_back <- function(from, dest) if (!is.null(from) && !dir.exists(dest)) file.rename(from, dest)
+#' Round 134 (A-349): the folder a dataset is written to before it is placed, one for each process, so two jobs that save the same name do not
+#' remove each other's files. A folder left by a job of this computer that was stopped is
+#' removed at the next save of that name (A-364); any other one after a week, because a library can be shared by two computers (A-373) and a computer can sleep during a save (A-380).
+# A number for this computer (its name itself is not written into the library), and whether a process of it has surely ended: no answer counts as running
+.lib_host <- function() { x <- utf8ToInt(enc2utf8(paste(c(Sys.info()[c("nodename", "user")], dirname(tempdir())), collapse = "|"))); if (!length(x) || anyNA(x)) return("0"); format(sum(x * seq_along(x) * 7919) %% 999983, scientific = FALSE) }
+.lib_job_ended <- function(pid) { if (.Platform$OS.type != "windows") return(!isTRUE(.fg_alive(pid)))
+  x <- suppressWarnings(tryCatch(system2("tasklist", c("/FI", shQuote(paste("PID eq", as.integer(pid)))), stdout = TRUE, stderr = FALSE), error = function(e) character())); length(x) > 0L && !any(grepl(paste0(" ", as.integer(pid), " "), x, fixed = TRUE)) }
+lib_partial <- function(dest) {
+  o <- list.files(dirname(dest), all.files = TRUE, full.names = TRUE, no.. = TRUE); o <- o[startsWith(basename(o), paste0(".", basename(dest), ".")) & endsWith(basename(o), ".partial")]
+  here <- paste0("^.*[.]", .lib_host(), "-([0-9]+)[.]partial$"); mine <- grepl(here, basename(o)); id <- sub(here, "\\1", basename(o))
+  old <- vapply(seq_along(o), function(i) isTRUE(difftime(Sys.time(), file.mtime(o[i]), units = "days") > 7) || (mine[i] && .lib_job_ended(id[i])), TRUE)
+  if (any(old)) unlink(o[old], recursive = TRUE)
+  p <- file.path(dirname(dest), sprintf(".%s.%s-%d.partial", basename(dest), .lib_host(), Sys.getpid())); unlink(p, recursive = TRUE); dir.create(p, recursive = TRUE); p
+}
+lib_dataset_place <- function(tmp, dest) {
+  if (lib_taken(dest)) { unlink(tmp, recursive = TRUE); stop("A dataset named \"", basename(dest), "\" appeared in the Data library meanwhile.", call. = FALSE) }
+  was <- lib_damaged_aside(dest); ok <- FALSE
+  for (i in 1:10) { ok <- isTRUE(suppressWarnings(file.rename(tmp, dest))); if (ok) break; Sys.sleep(0.2) }
+  if (!ok) { lib_damaged_back(was, dest); unlink(tmp, recursive = TRUE); stop("Could not save the dataset in ", dirname(dest), call. = FALSE) }
+  invisible(dest)
+}
 #' Save what vcf_read_gwas read as a Data library dataset (standard copy + recipe), written to a temporary folder and renamed, so an
 #' unfinished dataset never appears in the library.
 fullgwas_save <- function(res, spec, sha, vcf_bytes) {
-  lib <- spec$library; dest <- file.path(lib, spec$name); tmp <- file.path(lib, paste0(".", spec$name, ".partial"))
-  unlink(tmp, recursive = TRUE); dir.create(tmp, recursive = TRUE)
+  lib <- spec$library; dest <- file.path(lib, spec$name); tmp <- lib_partial(dest); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   nanoparquet::write_parquet(res$data, file.path(tmp, "standardised.parquet"), compression = "zstd")
   # written here, not with lib_table_write(): this runs in a background process that loads only this file
   if (NROW(res$repeated)) { rp <- res$repeated[, names(res$data), drop = FALSE]; rownames(rp) <- NULL; nanoparquet::write_parquet(rp, file.path(tmp, "repeated_rows.parquet"), compression = "zstd") }
@@ -382,8 +421,7 @@ fullgwas_save <- function(res, spec, sha, vcf_bytes) {
               rows_in_file = res$stats$rows_read, rows_kept = res$stats$rows_kept, dropped = res$stats$dropped, warnings = as.list(warn), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               usable_as_exposure = res$stats$rsids >= 0.5 * res$stats$rows_kept, usable_as_outcome = TRUE, usable_in_runs = TRUE, complete_gwas = TRUE)
   writeLines(jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA), file.path(tmp, "recipe.json"))
-  if (dir.exists(dest)) { unlink(tmp, recursive = TRUE); stop("A dataset named \"", spec$name, "\" appeared in the Data library meanwhile.") }
-  if (!file.rename(tmp, dest)) stop("Could not save the dataset in ", lib)
+  lib_dataset_place(tmp, dest)
   rec
 }
 

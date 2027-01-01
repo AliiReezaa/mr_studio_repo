@@ -416,7 +416,9 @@ eaf_panel_check <- function(d, eaf, ds_dir, ancestry, trait, dir = ld_panel_dir(
   maf <- pmin(pan, 1 - pan); judged <- kept & is.finite(e) & !pal & is.finite(pan) & maf < EAF_FLIP_MAF_LIMIT
   rows <- data.frame(variant_id = d$variant_id, side = trait, ea = d$ea, oa = d$oa, eaf = e, panel_eaf = pan, difference = e - pan,
                      judged = judged, flagged = judged & abs(e - pan) > EAF_FLIP_THRESHOLD, stringsAsFactors = FALSE)[kept & is.finite(e), , drop = FALSE]
-  c(base, list(run = TRUE, pop = pop, panel = LD_PANEL$name, with_eaf = sum(kept & is.finite(e)), judged = sum(judged), flagged = sum(rows$flagged),
+  # Round 134 (A-172): all frequencies fit the other allele: the alleles of the whole file are exchanged, or its frequency is for the other allele
+  sw <- sum(judged) >= 5L && mean(abs(1 - e - pan)[judged]) < mean(abs(e - pan)[judged]) / 2
+  c(base, list(run = TRUE, exchanged = sw, pop = pop, panel = LD_PANEL$name, with_eaf = sum(kept & is.finite(e)), judged = sum(judged), flagged = sum(rows$flagged),
                flagged_ids = rows$variant_id[rows$flagged], palindromic = sum(kept & is.finite(e) & pal), not_in_panel = sum(kept & is.finite(e) & !pal & !is.finite(pan)),
                near_half = sum(kept & is.finite(e) & !pal & is.finite(pan) & maf >= EAF_FLIP_MAF_LIMIT),
                max_difference = if (any(judged)) max(abs(e - pan)[judged]) else NA_real_), list(rows = rows))
@@ -427,6 +429,7 @@ eaf_panel_check <- function(d, eaf, ds_dir, ancestry, trait, dir = ld_panel_dir(
 proxy_why <- function(missing, rsq = 0.8, maf = 0.42, label = "", dir = ld_panel_dir(), bin = plink_bin()) {
   pc <- ogw_pop_code(label); own <- !is.na(pc) && !is.na(ld_pop_for(pc)); pop <- if (own) pc else "EUR"; lb <- as.character(label %||% "")[1]
   note <- if (own) "" else sprintf(" The ancestry of this GWAS (%s) has no 1000 Genomes panel of its own, so the European panel was used.", if (is.na(lb) || !nzchar(lb)) "not reported" else lb)
+  if (own && !identical(pop, "EUR")) note <- sprintf(" These reasons refer to the 1000 Genomes %s panel; OpenGWAS itself searched for proxies with European LD.", pop)   # Round 134 (A-171)
   why <- tryCatch(proxy_reasons(missing, rsq, maf, pop, dir, bin), error = function(e) NULL)
   if (!is.null(why)) return(list(why = why, text = paste0("Why no proxy: ", paste(sprintf("%s: %s", why$variant_id, why$why), collapse = "; "), ".", note)))
   text <- if (!any(grepl("^rs[0-9]+$", missing))) "The lost variants have no rsID, so no proxy could be searched." else

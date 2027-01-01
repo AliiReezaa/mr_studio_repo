@@ -59,6 +59,9 @@
 .est_cols <- function(spec) c(
   sprintf("exposure_id = %s, outcome_id = %s, scale = %s,", .q(spec$exposure_id), .q(spec$outcome_id), .q(spec$outcome_scale)))
 
+# Round 134 (A-316): when the variants agree to the last digit the residual error is exactly 0, and mr_ivw and mr_egger_regression divide 0 by 0.
+# The rule of both ("not below the fixed-effect standard error") then gives the fixed-effect standard error, which is what is used here.
+.ivw_floor_line <- "ivw_floor <- function(r, bx, sy) { if (identical(ivw_model, \"mre_floor\") && is.finite(r$b) && !is.finite(r$se)) { r$se <- 1 / sqrt(sum(bx^2 / sy^2)); r$pval <- 2 * stats::pnorm(-abs(r$b / r$se)) }; r }   # variants that agree exactly: the fixed-effect standard error"
 .emit_ivw_mre <- function(spec, params, seed) {
   a <- ADAPTER_IVW_MRE_V11
   txt <- c(
@@ -77,6 +80,8 @@
     "  b_exp = dat$beta_x, b_out = dat$beta_y,",
     "  se_exp = dat$se_x, se_out = dat$se_y,",
     "  parameters = TwoSampleMR::default_parameters())",
+    .ivw_floor_line,
+    "fit <- ivw_floor(fit, dat$beta_x, dat$se_y)",
     "z <- stats::qnorm(1 - (1 - ci_level) / 2)   # normal quantile for the interval",
     "estimates <- data.frame(",
     "  estimand = \"causal_effect\",",
@@ -109,6 +114,9 @@
     "  b_exp = dat$beta_x, b_out = dat$beta_y,",
     "  se_exp = dat$se_x, se_out = dat$se_y,",
     "  parameters = TwoSampleMR::default_parameters())",
+    "if (is.finite(fit$b) && !is.finite(fit$se)) {   # variants that agree exactly: the standard errors without heterogeneity",
+    "  v <- sqrt(diag(solve(crossprod(cbind(1, abs(dat$beta_x)) / dat$se_y)))); fit$se_i <- v[1]; fit$se <- v[2]",
+    "  fit$pval_i <- 2 * stats::pt(-abs(fit$b_i / v[1]), fit$Q_df); fit$pval <- 2 * stats::pt(-abs(fit$b / v[2]), fit$Q_df) }",
     "tq <- stats::qt(1 - (1 - ci_level) / 2, fit$Q_df)   # t quantile, df = number of variants - 2",
     "estimates <- rbind(",
     "  data.frame(estimand = \"causal_effect\",",
@@ -136,7 +144,7 @@
 .nboot_param_v11 <- list(nboot = list(
   type = "integer", default = 1000L, min = 100L, max = 10000L,
   label = "Bootstrap replications",
-  hint = "How many times the data are resampled to get the standard error. More replications give a steadier standard error but take longer. The seed is fixed, so the same number always gives the same answer.",
+  hint = "How many times the data are resampled to get the standard error. With 1,000 the standard error differs by about 5 to 10 % from seed to seed; 10,000 is steadier but takes longer. The seed is fixed, so the same number always gives the same answer.",
   package_arg = "parameters$nboot", kind = "int", conventional = TRUE, advanced = FALSE,
   evidence = "1000 replications is the TwoSampleMR default and the usual choice in published analyses.",
   affects = c("se", "ci", "p")))
@@ -146,7 +154,7 @@
   label = "Kernel bandwidth multiplier (phi)",
   hint = "Scales the smoothing of the density whose peak is the mode estimate. Smaller values follow the data more closely but are noisier. 1 is the default; 0.5 and 0.25 are common sensitivity checks.",
   package_arg = "parameters$phi", kind = "float", conventional = TRUE, advanced = FALSE,
-  evidence = "phi = 1 is the default of Hartwig, Davey Smith and Bowden (2017); 0.5 and 0.25 are the sensitivity values they suggest.",
+  evidence = "phi = 1 is the default bandwidth. Hartwig, Davey Smith and Bowden (2017) used 1 and 0.5 in their simulations and 0.5 and 0.25 in their examples, and recommend no single value.",
   affects = c("estimate", "se", "ci", "p")))
 
 .emit_robust <- function(a, fun, title, spec, params, seed, pars) {
@@ -212,6 +220,15 @@ ADAPTER_MODE_V11 <- .robust_adapter("mode", "Weighted mode", "mr_weighted_mode",
 ADAPTER_SMODE_V11 <- .robust_adapter("smode", "Simple mode", "mr_simple_mode", "simple mode estimator (unweighted MBE)", c(.nboot_param_v11, .phi_param_v11), "nboot = nboot, phi = phi")
 
 ADAPTER_IVW_MRE_V11 <- .upgrade_adapter(ADAPTER_IVW_MRE, function(spec, params, seed) .emit_ivw_mre(spec, params, seed), .ivw_model_param_v11)
+# Round 134 (A-158): the in-memory run follows the chosen model as the script does (the app runs the script only; the function of the first round knew one model)
+ADAPTER_IVW_MRE_V11$run <- function(input, params, ctx) {
+  r <- ADAPTER_IVW_MRE$run(input, params, ctx); d <- .usable_f(input$data, params); md <- params$ivw_model %||% "mre_floor"
+  if (!identical(md, "mre")) {
+    phi <- sqrt(r$diagnostics$value[1] / (nrow(d) - 1)); e <- r$estimates; se <- e$se / (if (identical(md, "fixed")) phi else min(1, phi)); if (!is.finite(se) && !identical(md, "mre")) se <- 1 / sqrt(sum(d$beta_x^2 / d$se_y^2)); z <- stats::qnorm(1 - (1 - params$ci_level) / 2)
+    r$estimates$se <- se; r$estimates$ci_lower <- e$estimate - z * se; r$estimates$ci_upper <- e$estimate + z * se; r$estimates$p <- 2 * stats::pnorm(abs(e$estimate / se), lower.tail = FALSE)
+  }
+  r
+}
 ADAPTER_EGGER_V11 <- .upgrade_adapter(ADAPTER_EGGER, function(spec, params, seed) .emit_egger(spec, params, seed))
 
 #' C13 conformance 1: parameter schema is complete and every default is valid.
@@ -239,7 +256,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
   label = "Simulated datasets (NbDistribution)",
   hint = "How many random datasets MR-PRESSO simulates for its null distribution. Must exceed the number of variants; the smallest possible P is 1 divided by it. More gives finer P values but takes longer.",
   package_arg = "NbDistribution", kind = "int", conventional = TRUE, advanced = FALSE,
-  evidence = "1000 is the default of MR-PRESSO; Verbanck et al. (2018) used 10000 for finer P values.",
+  evidence = "1000 is the default of MR-PRESSO; Verbanck et al. (2018) recommend at least 1000; the finest P value is 1 divided by this number.",
   affects = c("p", "outliers")))
 
 .signif_param_v11 <- list(signif = list(
@@ -258,7 +275,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
   label = "Outlier significance level (alpha)",
   hint = "A variant is flagged when its contribution to the Q statistic is significant at this level. The package applies it per variant with no multiplicity correction; the setting below divides it by the number of variants (Bonferroni) by default.",
   package_arg = "alpha", kind = "float", conventional = TRUE, advanced = FALSE,
-  evidence = "0.05 is the example value in the RadialMR documentation; Bowden et al. (2018) discuss a Bonferroni-corrected level.",
+  evidence = "0.05 is the example value in the RadialMR documentation; Bowden et al. (2018) leave the level to the analyst and use 0.01 in one example.",
   affects = c("outliers")))
 
 .radial_correction_param_v11 <- list(alpha_correction = list(
@@ -269,7 +286,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
   label = "Correction for the number of variants",
   hint = "The level at which each variant is tested. MR Studio passes alpha divided by the number of variants to the package unless you choose None.",
   package_arg = "alpha", kind = "enum", conventional = FALSE, advanced = FALSE,
-  evidence = "Bowden et al. (2018) discuss a Bonferroni-corrected level. MR Studio calibration (Round 32, 48,000 simulated data sets): at 0.05 radial detectors flagged about 5% of valid variants and lowered IVW coverage after removal to 0.90 to 0.92; at 0.05 divided by the number of variants under 0.5%, with coverage 0.94 to 0.95.",
+  evidence = "Bowden et al. (2018) leave the level to the analyst and name a Bonferroni correction only for studentized residuals; dividing it by the number of variants is the choice of MR Studio. MR Studio calibration (Round 32, 48,000 simulated data sets): at 0.05 radial detectors flagged about 5% of valid variants and lowered IVW coverage after removal to 0.90 to 0.92; at 0.05 divided by the number of variants under 0.5%, with coverage 0.94 to 0.95.",
   affects = c("outliers")))
 
 .radial_weights_param_v11 <- list(weights = list(
@@ -277,11 +294,11 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
   value_labels = c("1" = "First order", "2" = "Second order", "3" = "Modified second order"),
   value_hints = c("1" = "Weights each variant by the inverse variance of its ratio estimate using first-order terms. Same estimate as IVW.",
                   "2" = "Adds the second-order term that accounts for uncertainty in the variant-exposure effect.",
-                  "3" = "Modified second-order weights (Bowden et al. 2018), which behave better when instruments are weak."),
+                  "3" = "Modified second-order weights (Bowden et al. 2019), which behave better when instruments are weak."),
   label = "Weights",
   hint = "How the variants are weighted in the radial regression and in the outlier Q statistics.",
   package_arg = "weights", kind = "enum", conventional = TRUE, advanced = FALSE,
-  evidence = "Options of RadialMR; first order is the package default.",
+  evidence = "Options of RadialMR, whose default is modified second order; first order is the choice of Bowden et al. (2018).",
   affects = c("estimate", "se", "ci", "p", "outliers")))
 
 .radial_tol_param_v11 <- list(tol = list(
@@ -328,7 +345,7 @@ PIN_RADIALMR <- "7ca35c052489001890347871e38998ca53a02b03"
 # MR-PRESSO ----------------------------------------------------------------------------------------
 ADAPTER_PRESSO_V11 <- NULL
 ADAPTER_PRESSO_V11 <- mrgui_adapter(
-  id = "presso", adapter_version = "1.1.2", label = "MR-PRESSO", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "presso", adapter_version = "1.1.3", label = "MR-PRESSO", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 4, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MRPRESSO = PIN_MRPRESSO), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "slow",
@@ -362,7 +379,8 @@ ADAPTER_PRESSO_V11 <- mrgui_adapter(
     "gt <- fit[[\"MR-PRESSO results\"]][[\"Global Test\"]]",
     "dt <- fit[[\"MR-PRESSO results\"]][[\"Distortion Test\"]]",
     "idx <- if (!is.null(dt) && is.numeric(dt[[\"Outliers Indices\"]])) dt[[\"Outliers Indices\"]] else integer(0)",
-    "n_all <- nrow(dat); n_out <- length(idx)",
+    "all_out <- !is.null(dt) && any(grepl(\"^All SNPs\", as.character(dt[[\"Outliers Indices\"]])))   # the package gives a text here when every variant is an outlier",
+    "n_all <- nrow(dat); n_out <- length(idx); flagged <- if (all_out) seq_len(n_all) else idx",
     "use_corrected <- n_out > 0 && is.finite(main[2, \"Causal Estimate\"])",
     "row <- if (use_corrected) 2 else 1   # the outlier-corrected row exists only when outliers were found",
     "df_t <- if (use_corrected) n_all - n_out - 1 else n_all - 1",
@@ -372,43 +390,70 @@ ADAPTER_PRESSO_V11 <- mrgui_adapter(
     "estimates <- data.frame(estimand = \"causal_effect\",",
     paste0("  ", .est_cols(spec)),
     "  estimate = b, se = se, ci_lower = b - tq * se, ci_upper = b + tq * se,",
-    "  ci_level = ci_level, ci_method = \"wald_t\", p = main[row, \"P-value\"], n_ivs_used = as.integer(n_all - n_out),",
+    "  ci_level = ci_level, ci_method = \"wald_t\", p = main[row, \"P-value\"], n_ivs_used = as.integer(if (use_corrected) n_all - n_out else n_all),",
     "  stringsAsFactors = FALSE)",
     "diagnostics <- rbind(",
     "  data.frame(name = \"presso_global_test\", value = gt$RSSobs, df = NA_real_, p = p_num(gt$Pvalue),",
     "             note = if (grepl(\"^<\", as.character(gt$Pvalue))) \"P is below the smallest value the simulation can give (1 / NbDistribution)\" else NA_character_, stringsAsFactors = FALSE),",
-    "  data.frame(name = \"presso_outliers\", value = n_out, df = NA_real_, p = NA_real_,",
-    "             note = if (n_out) paste(dat$variant_id[idx], collapse = \";\") else NA_character_, stringsAsFactors = FALSE),",
+    "  data.frame(name = \"presso_outliers\", value = length(flagged), df = NA_real_, p = NA_real_,",
+    "             note = if (length(flagged)) paste(dat$variant_id[flagged], collapse = \";\") else NA_character_, stringsAsFactors = FALSE),",
     "  data.frame(name = \"presso_distortion\", value = if (is.null(dt)) NA_real_ else as.double(dt[[\"Distortion Coefficient\"]]), df = NA_real_,",
     "             p = if (is.null(dt)) NA_real_ else p_num(dt$Pvalue), note = \"percent change of the estimate caused by removing the outliers\", stringsAsFactors = FALSE),",
     "  data.frame(name = \"presso_raw_estimate\", value = main[1, \"Causal Estimate\"], df = NA_real_, p = NA_real_,",
-    "             note = if (use_corrected) \"the reported estimate is the outlier-corrected one\" else \"no outliers found: the reported estimate is the raw one\", stringsAsFactors = FALSE),",
+    "             note = if (use_corrected) \"the reported estimate is the outlier-corrected one\" else if (all_out) \"every variant was called an outlier, so there is no corrected estimate: the reported estimate is the raw one, from all variants\" else if (n_out) \"outliers were found, but too few variants are left for a corrected estimate: the reported estimate is the raw one, from all variants\" else \"no outliers found: the reported estimate is the raw one\", stringsAsFactors = FALSE),",
     "  data.frame(name = \"presso_simulations\", value = as.double(nbdist), df = NA_real_, p = NA_real_, note = NA_character_, stringsAsFactors = FALSE))",
     "# MR-PRESSO multiplies each outlier P value by the number of variants, so with few simulated datasets the threshold cannot be reached",
     "if (!is.null(fit[[\"MR-PRESSO results\"]][[\"Outlier Test\"]]) && n_all / nbdist > signif) diagnostics <- rbind(diagnostics, data.frame(",
     "  name = \"presso_precision\", value = n_all / nbdist, df = NA_real_, p = NA_real_,",
     "  note = sprintf(\"the outlier test is unstable: with %d simulated datasets and %d variants its smallest P value is %s, above the threshold of %s; use at least %d simulated datasets\",",
-    "                 as.integer(nbdist), as.integer(n_all), format(signif(n_all / nbdist, 3)), format(signif), as.integer(ceiling(n_all / signif))), stringsAsFactors = FALSE))"),
+    "                 as.integer(nbdist), as.integer(n_all), format(signif(n_all / nbdist, 3)), format(signif), as.integer(ceiling(n_all / signif))), stringsAsFactors = FALSE))",
+    "# is a decision of the simulated tests too close to its threshold to be the same with another seed? (within 2 Monte Carlo errors)",
+    "near <- function(k, at) is.finite(k) & k >= 1 & abs(k - at * nbdist) < 2 * sqrt(at * nbdist)",
+    "ot <- fit[[\"MR-PRESSO results\"]][[\"Outlier Test\"]]; k_out <- if (is.data.frame(ot)) ifelse(grepl(\"^<\", as.character(ot$Pvalue)), 0, p_num(ot$Pvalue) * nbdist / n_all) else numeric(0)",
+    "k_glob <- if (grepl(\"^<\", as.character(gt$Pvalue))) 0 else p_num(gt$Pvalue) * nbdist",
+    "near_g <- near(k_glob, signif); near_o <- which(near(k_out, signif / n_all))",
+    "# no simulated dataset as extreme: the true P can still be up to 3 / nbdist (95% limit), above a threshold of fewer than 3 datasets",
+    "few_o <- if (signif / n_all * nbdist < 3) which(is.finite(k_out) & k_out == 0) else integer(0)",
+    "if (near_g || length(near_o) || length(few_o)) diagnostics <- rbind(diagnostics, data.frame(",
+    "  name = \"presso_borderline\", value = as.double(near_g + length(near_o) + length(few_o)), df = NA_real_, p = NA_real_,",
+    "  note = paste0(\"another seed can change which variants are removed, and with them the corrected estimate, because \", paste(c(",
+    "    if (near_g) \"the global test is close to its threshold\", if (length(near_o)) paste0(\"the outlier test is close to its threshold for \", paste(dat$variant_id[near_o], collapse = \", \")),",
+    "    if (length(few_o)) sprintf(\"%d simulated datasets are too few to place the P value of %s below the threshold of the outlier test with certainty\", as.integer(nbdist), paste(dat$variant_id[few_o], collapse = \", \"))), collapse = \" and \"),",
+    "    \"; use more simulated datasets, for example \", format(max(10000, 10 * nbdist), scientific = FALSE), \", and compare with the estimate of all variants\"), stringsAsFactors = FALSE))"),
     "fixed seed: the null distribution is simulated, so the same seed gives the same numbers"),
   column_requirements = .colreq_basic)
 
+#' Round 134 (A-175): decisions of the simulated tests within 2 Monte Carlo errors of their threshold; another seed can turn them
+.presso_near <- function(fit, ids, n_all, nbdist, signif) {
+  pn <- function(x) suppressWarnings(as.numeric(sub("^<", "", as.character(x)))); near <- function(k, at) is.finite(k) & k >= 1 & abs(k - at * nbdist) < 2 * sqrt(at * nbdist)
+  gt <- fit[["MR-PRESSO results"]][["Global Test"]]; ot <- fit[["MR-PRESSO results"]][["Outlier Test"]]
+  k <- if (is.data.frame(ot)) ifelse(grepl("^<", as.character(ot$Pvalue)), 0, pn(ot$Pvalue) * nbdist / n_all) else numeric(0)
+  g <- near(if (grepl("^<", as.character(gt$Pvalue))) 0 else pn(gt$Pvalue) * nbdist, signif); o <- which(near(k, signif / n_all))
+  few <- if (signif / n_all * nbdist < 3) which(is.finite(k) & k == 0) else integer(0); if (!g && !length(o) && !length(few)) return(NULL)   # Round 134 (A-401): as in the script
+  diagnostic_row("presso_borderline", as.double(g + length(o) + length(few)), NA_real_, NA_real_, paste0("another seed can change which variants are removed, and with them the corrected estimate, because ", paste(c(
+    if (g) "the global test is close to its threshold", if (length(o)) paste0("the outlier test is close to its threshold for ", paste(ids[o], collapse = ", ")),
+    if (length(few)) sprintf("%d simulated datasets are too few to place the P value of %s below the threshold of the outlier test with certainty", as.integer(nbdist), paste(ids[few], collapse = ", "))), collapse = " and "),
+    "; use more simulated datasets, for example ", format(max(10000, 10 * nbdist), scientific = FALSE), ", and compare with the estimate of all variants"))
+}
 .presso_pick <- function(fit, ids, n_all, ci_level, nbdist, thr = 0.05) {
   main <- fit[["Main MR results"]]; gt <- fit[["MR-PRESSO results"]][["Global Test"]]; dt <- fit[["MR-PRESSO results"]][["Distortion Test"]]
   idx <- if (!is.null(dt) && is.numeric(dt[["Outliers Indices"]])) dt[["Outliers Indices"]] else integer(0)
+  all_out <- !is.null(dt) && any(grepl("^All SNPs", as.character(dt[["Outliers Indices"]])))   # Round 134 (A-196): the package gives a text here when every variant is an outlier; it was read as none
   n_out <- length(idx); corr <- n_out > 0 && is.finite(main[2, "Causal Estimate"]); row <- if (corr) 2 else 1
   df_t <- if (corr) n_all - n_out - 1 else n_all - 1; tq <- stats::qt(1 - (1 - ci_level) / 2, df_t)
   b <- main[row, "Causal Estimate"]; se <- main[row, "Sd"]
   pn <- function(x) suppressWarnings(as.numeric(sub("^<", "", as.character(x))))
-  list(b = b, se = se, lo = b - tq * se, hi = b + tq * se, p = main[row, "P-value"], n = n_all - n_out,
+  list(b = b, se = se, lo = b - tq * se, hi = b + tq * se, p = main[row, "P-value"], n = if (corr) n_all - n_out else n_all,
        diag = rbind(diagnostic_row("presso_global_test", gt$RSSobs, NA_real_, pn(gt$Pvalue), if (grepl("^<", as.character(gt$Pvalue))) "P is below the smallest value the simulation can give (1 / NbDistribution)" else NA_character_),
-                    diagnostic_row("presso_outliers", n_out, NA_real_, NA_real_, .ids_note(ids[idx])),
+                    diagnostic_row("presso_outliers", if (all_out) n_all else n_out, NA_real_, NA_real_, .ids_note(if (all_out) ids else ids[idx])),
                     diagnostic_row("presso_distortion", if (is.null(dt)) NA_real_ else as.double(dt[["Distortion Coefficient"]]), NA_real_, if (is.null(dt)) NA_real_ else pn(dt$Pvalue), "percent change of the estimate caused by removing the outliers"),
-                    diagnostic_row("presso_raw_estimate", main[1, "Causal Estimate"], NA_real_, NA_real_, if (corr) "the reported estimate is the outlier-corrected one" else "no outliers found: the reported estimate is the raw one"),
+                    diagnostic_row("presso_raw_estimate", main[1, "Causal Estimate"], NA_real_, NA_real_, if (corr) "the reported estimate is the outlier-corrected one" else if (all_out) "every variant was called an outlier, so there is no corrected estimate: the reported estimate is the raw one, from all variants" else if (n_out) "outliers were found, but too few variants are left for a corrected estimate: the reported estimate is the raw one, from all variants" else "no outliers found: the reported estimate is the raw one"),
                     diagnostic_row("presso_simulations", as.double(nbdist)),
                     # Round 131 (A-040): the package's warning that its outlier test cannot reach the threshold with so few simulated datasets
                     if (!is.null(fit[["MR-PRESSO results"]][["Outlier Test"]]) && n_all / nbdist > thr) diagnostic_row("presso_precision", n_all / nbdist, NA_real_, NA_real_,
                       sprintf("the outlier test is unstable: with %d simulated datasets and %d variants its smallest P value is %s, above the threshold of %s; use at least %d simulated datasets",
-                              as.integer(nbdist), as.integer(n_all), format(signif(n_all / nbdist, 3)), format(thr), as.integer(ceiling(n_all / thr))))))
+                              as.integer(nbdist), as.integer(n_all), format(signif(n_all / nbdist, 3)), format(thr), as.integer(ceiling(n_all / thr)))),
+                    .presso_near(fit, ids, n_all, nbdist, thr)))
 }
 
 # Radial IVW and radial Egger (RadialMR) --------------------------------------------------------------
@@ -727,8 +772,11 @@ ADAPTER_DIVW_V11 <- mrgui_adapter(
 
 # ---- Round 38: MR-RAPS (Zhao, Wang, Hemani, Bowden and Small 2020, Ann Stat 48:1742-1769, doi:10.1214/19-AOS1866) -----
 # mr.raps 0.4.3 from GitHub (qingyuanzhao/mr.raps, GPL-3), pinned by commit like MR-PRESSO; its imports come from conda-forge.
-# shrinkage = FALSE gives the published robust adjusted profile score estimator, as TwoSampleMR::mr_raps does by default.
+# shrinkage = FALSE, as TwoSampleMR::mr_raps does by default. Round 134 (A-157): function mr.raps solves the estimating equations with another
+# weight for the overdispersion than function mr.raps.mle, with which the tables of the 2020 paper were made, and has another standard error;
+# on the data of the paper (bmi.sbp) the two differ by up to 0.03 in the estimate. The report names the function.
 PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
+RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the estimate, its error and the overdispersion come from function mr.raps.mle of the same package, the method of the 2020 paper"
 .raps_disp_param_v11 <- list(raps_dispersion = list(
   type = "enum", default = "balanced", values = c("balanced", "none"),
   value_labels = c(balanced = "Allow for balanced pleiotropy (standard)", none = "No pleiotropy"),
@@ -753,7 +801,7 @@ PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
 
 ADAPTER_RAPS_V11 <- NULL
 ADAPTER_RAPS_V11 <- mrgui_adapter(
-  id = "raps", adapter_version = "1.1.3", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "raps", adapter_version = "1.1.4", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(mr.raps = PIN_MRRAPS), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -773,6 +821,8 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     rw <- character(); keep_w <- function(w) { rw <<- c(rw, conditionMessage(w)); invokeRestart("muffleWarning") }
     so <- utils::capture.output(fit <- withCallingHandlers(mr.raps::mr.raps(data.frame(beta.exposure = d$beta_x, beta.outcome = d$beta_y, se.exposure = d$se_x, se.outcome = d$se_y),
              diagnostics = FALSE, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = params$loss, shrinkage = FALSE), warning = keep_w), type = "output")
+    # Round 134 (A-193): function mr.raps can miss the solution with overdispersion and go on with a variance of 0, which makes the interval too narrow; mr.raps.mle, the function of the 2020 paper, is used then
+    tau <- any(grepl("finite over.dispersion", rw, fixed = TRUE)); if (tau) { so2 <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(d$beta_x, d$beta_y, d$se_x, d$se_y, over.dispersion = TRUE, loss.function = params$loss, pruning = FALSE)), error = function(e) NULL)); if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau <- FALSE }
     rw <- unique(trimws(rw[grepl("overdispersion", rw, fixed = TRUE)]))
     z <- stats::qnorm(1 - (1 - params$ci_level) / 2)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
@@ -781,6 +831,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
          diagnostics = rbind(diagnostic_row("raps_overdispersion", fit$tau2.hat, NA_real_, NA_real_, sprintf("estimated variance of the pleiotropic effects (SE %s)", format(signif(fit$tau2.se, 4)))),
            # Round 119 (I-203): the solver's printed note is kept as a diagnostic, so the app run records it as the script does
            if (any(grepl("diagonal element is zero", so, fixed = TRUE))) diagnostic_row("raps_solver_start_skipped", 1, NA_real_, NA_real_, "one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points"),
+           if (tau) diagnostic_row("raps_function", 1, NA_real_, NA_real_, RAPS_MLE_NOTE),
            if (length(rw)) diagnostic_row("raps_warning", length(rw), NA_real_, NA_real_, paste(rw, collapse = " "))))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_RAPS_V11, spec, params, seed, "mr.raps", c(
@@ -795,6 +846,10 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     "  over.dispersion = identical(raps_dispersion, \"balanced\"),   # TRUE allows for balanced pleiotropy (package default)",
     "  loss.function = loss,                                   # robust loss: huber (default), tukey or l2",
     "  shrinkage = FALSE), warning = keep_warning), type = \"output\")   # the published RAPS estimator, as TwoSampleMR::mr_raps",
+    "# function mr.raps can miss the solution with overdispersion and go on with a variance of 0, which makes the interval too narrow; mr.raps.mle, the function of the 2020 paper, is used then",
+    "tau_missed <- any(grepl(\"finite over.dispersion\", pkg_warnings, fixed = TRUE))",
+    "if (tau_missed) { more_text <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, over.dispersion = TRUE, loss.function = loss, pruning = FALSE)), error = function(e) NULL))",
+    "  if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau_missed <- FALSE }",
     "pkg_warnings <- unique(trimws(pkg_warnings[grepl(\"overdispersion\", pkg_warnings, fixed = TRUE)]))",
     "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) message(\"Note: one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points.\")",
     "z <- stats::qnorm(1 - (1 - ci_level) / 2)   # normal interval, as in the paper",
@@ -807,6 +862,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     "  note = sprintf(\"estimated variance of the pleiotropic effects (SE %s)\", format(signif(fit$tau2.se, 4))), stringsAsFactors = FALSE)",
     "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_solver_start_skipped\", value = 1, df = NA_real_, p = NA_real_,",
     "  note = \"one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points\", stringsAsFactors = FALSE))",
+    sprintf("if (tau_missed) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_function\", value = 1, df = NA_real_, p = NA_real_, note = %s, stringsAsFactors = FALSE))", .q(RAPS_MLE_NOTE)),
     "if (length(pkg_warnings)) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_warning\", value = length(pkg_warnings), df = NA_real_, p = NA_real_, note = paste(pkg_warnings, collapse = \" \"), stringsAsFactors = FALSE))"),
     "fixed seed: mr.raps draws random starting values, so the same seed gives the same numbers"),
   column_requirements = .colreq_basic)
@@ -825,7 +881,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
   label = "Leave-subset-out: share left out each time",
   hint = "Share of the variants left out at random in each repeat of the leave-subset-out check (runs with 10 or more variants).",
   package_arg = NA_character_, kind = "float", conventional = FALSE, advanced = TRUE,
-  evidence = "Burgess et al. guidelines (PMID 32760811) suggest leaving out subsets when there are many variants; 30% is an MR Studio design default.",
+  evidence = "Burgess et al. guidelines (PMID 32760811) suggest leaving out subsets when there are many variants and name 30% as an example; MR Studio uses it as the default.",
   affects = c("diagnostics")))
 .lso_rep_param_v11 <- list(lso_repeats = list(
   type = "integer", default = 200L, min = 50L, max = 5000L,
@@ -837,10 +893,10 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
 
 .loo_core <- function(d, ivw_model, lso_fraction = 0.3, lso_repeats = 200L) {
   fit_fun <- switch(ivw_model %||% "mre_floor", mre_floor = TwoSampleMR::mr_ivw, mre = TwoSampleMR::mr_ivw_mre, fixed = TwoSampleMR::mr_ivw_fe)
-  k <- nrow(d); row <- function(n, v, p, id) data.frame(name = n, value = as.double(v), df = NA_real_, p = as.double(p), note = id, stringsAsFactors = FALSE)
+  ivw_model <- ivw_model %||% "mre_floor"; eval(parse(text = .ivw_floor_line)); k <- nrow(d); row <- function(n, v, p, id) data.frame(name = n, value = as.double(v), df = NA_real_, p = as.double(p), note = id, stringsAsFactors = FALSE)
   out <- list(row("loo_variants", k, NA_real_, NA_character_))
   for (i in seq_len(k)) {
-    r <- fit_fun(d$beta_x[-i], d$beta_y[-i], d$se_x[-i], d$se_y[-i])
+    r <- ivw_floor(fit_fun(d$beta_x[-i], d$beta_y[-i], d$se_x[-i], d$se_y[-i]), d$beta_x[-i], d$se_y[-i])
     w <- TwoSampleMR::mr_wald_ratio(d$beta_x[i], d$beta_y[i], d$se_x[i], d$se_y[i])
     out[[length(out) + 1L]] <- rbind(row("loo_estimate", r$b, r$pval, d$variant_id[i]), row("loo_se", r$se, NA_real_, d$variant_id[i]),
                                      row("wald_ratio", w$b, w$pval, d$variant_id[i]), row("wald_ratio_se", w$se, NA_real_, d$variant_id[i]))
@@ -859,7 +915,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
 
 ADAPTER_LOO_V11 <- NULL
 ADAPTER_LOO_V11 <- mrgui_adapter(
-  id = "loo", adapter_version = "1.1.1", label = "Leave-one-out and single-variant analyses", input_kind = "pair_iv", estimands = character(0),
+  id = "loo", adapter_version = "1.1.2", label = "Leave-one-out and single-variant analyses", input_kind = "pair_iv", estimands = character(0),
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(TwoSampleMR = "5e93ee7d8e1f67581acb8134299759389d73efba"), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -877,10 +933,11 @@ ADAPTER_LOO_V11 <- mrgui_adapter(
     "# ---- 5. Analysis: leave-one-out IVW and single-variant Wald ratios (TwoSampleMR) ----",
     "fit_fun <- switch(ivw_model,                # the same IVW model as the primary analysis",
     "  mre_floor = TwoSampleMR::mr_ivw, mre = TwoSampleMR::mr_ivw_mre, fixed = TwoSampleMR::mr_ivw_fe)",
+    .ivw_floor_line,
     "row <- function(n, v, p, id) data.frame(name = n, value = as.double(v), df = NA_real_, p = as.double(p), note = id, stringsAsFactors = FALSE)",
     "out <- list(row(\"loo_variants\", nrow(dat), NA_real_, NA_character_))",
     "for (i in seq_len(nrow(dat))) {",
-    "  r <- fit_fun(dat$beta_x[-i], dat$beta_y[-i], dat$se_x[-i], dat$se_y[-i])                     # IVW without variant i",
+    "  r <- ivw_floor(fit_fun(dat$beta_x[-i], dat$beta_y[-i], dat$se_x[-i], dat$se_y[-i]), dat$beta_x[-i], dat$se_y[-i])   # IVW without variant i",
     "  w <- TwoSampleMR::mr_wald_ratio(dat$beta_x[i], dat$beta_y[i], dat$se_x[i], dat$se_y[i])        # variant i on its own",
     "  out[[length(out) + 1L]] <- rbind(row(\"loo_estimate\", r$b, r$pval, dat$variant_id[i]), row(\"loo_se\", r$se, NA_real_, dat$variant_id[i]),",
     "                                   row(\"wald_ratio\", w$b, w$pval, dat$variant_id[i]), row(\"wald_ratio_se\", w$se, NA_real_, dat$variant_id[i]))",
@@ -1026,28 +1083,47 @@ ADAPTER_CONMIX_V11 <- mrgui_adapter(
     "fixed seed (this method is deterministic; kept for the record)"),
   column_requirements = .colreq_basic)
 
+# Round 134 (A-311): mr_lasso and mr_mvlasso fit a regression at every penalty value of the path, also where no variant is left, and then stop
+# ("0 (non-NA) cases"; 16 of 150 simulated data sets with 40 valid variants). Their next lines leave such values out, so that is what is done
+# here: when the function stops, the penalty is chosen by the same rule without those values and handed to the function.
+.lasso_lambda_lines <- c(
+  "# The penalty chosen by the rule of the package (heterogeneity stopping rule), without the values that leave too few variants, at which the function stops",
+  "lasso_lambda <- function(bx, by, byse) {",
+  "  bx <- as.matrix(bx); g <- sign(bx[, 1]); s <- 1 / byse; b <- s * g * bx; y <- s * g * by; K <- ncol(b); H <- diag(length(y)) - b %*% solve(crossprod(b), t(b))",
+  "  path <- glmnet::glmnet(H %*% diag(s), H %*% y, intercept = FALSE); o <- order(path$lambda); keep <- lapply(o, function(j) which(as.numeric(path$beta[, j]) == 0)); n <- lengths(keep)",
+  "  if (!any(n > K)) stop(\"no penalty value leaves enough variants for the estimate after the lasso\")",
+  "  rse <- vapply(keep, function(i) if (length(i) > K) sqrt(sum(stats::lm.fit(b[i, , drop = FALSE], y[i])$residuals^2) / (length(i) - K)) else NA_real_, 0)",
+  "  het <- which(rse[-1] > 1 & diff(rse) > stats::qchisq(0.95, 1) / n[-1]); path$lambda[o][max(if (length(het)) min(het) else length(o), min(which(n > K)))]",
+  "}")
+.lasso_note <- "tuning parameter chosen by the package (heterogeneity stopping rule)"
+.lasso_note_own <- "tuning parameter chosen in the script by the rule of the package, which had stopped at a penalty value that leaves no variant"
+eval(parse(text = .lasso_lambda_lines[-1]))
 ADAPTER_LASSO_V11 <- NULL
 ADAPTER_LASSO_V11 <- mrgui_adapter(
-  id = "lasso", adapter_version = "1.1.1", label = "MR-Lasso", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "lasso", adapter_version = "1.1.2", label = "MR-Lasso", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .lasso_dist_param_v11, .minf_param_v11),
   check = .mr_pkg_check("MR-Lasso", 3L),
   run = function(input, params, ctx) {
     d <- .usable_f(input$data, params)
-    fit <- MendelianRandomization::mr_lasso(.mrin(d), distribution = params$lasso_dist, alpha = 1 - params$ci_level)
+    fit <- tryCatch(MendelianRandomization::mr_lasso(.mrin(d), distribution = params$lasso_dist, alpha = 1 - params$ci_level), error = function(e) NULL); own <- is.null(fit)
+    if (own) fit <- MendelianRandomization::mr_lasso(.mrin(d), distribution = params$lasso_dist, alpha = 1 - params$ci_level, lambda = lasso_lambda(d$beta_x, d$beta_y, d$se_y))
     inv <- setdiff(d$variant_id, fit@ValidSNPs)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
            fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, if (identical(params$lasso_dist, "t-dist")) "wald_t" else "wald", fit@Pvalue, as.integer(fit@Valid), params$ci_level),
          diagnostics = rbind(diagnostic_row("lasso_excluded", length(inv), NA_real_, NA_real_, if (length(inv)) paste(inv, collapse = ";") else NA_character_),
-                             diagnostic_row("lasso_lambda", fit@Lambda, NA_real_, NA_real_, "tuning parameter chosen by the package (heterogeneity stopping rule)"),
+                             diagnostic_row("lasso_lambda", fit@Lambda, NA_real_, NA_real_, if (own) .lasso_note_own else .lasso_note),
                              diagnostic_row("lasso_regression_estimate", fit@RegEstimate, NA_real_, NA_real_, "penalised regression estimate before the post-lasso IVW step")))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_LASSO_V11, spec, params, seed, "MendelianRandomization", c(
     "# ---- 5. Analysis: MR-Lasso (MendelianRandomization) ---------------------------",
-    sprintf("fit <- MendelianRandomization::mr_lasso(%s,", .mr_input_line),
-    "  distribution = lasso_dist,   # interval and P value: normal (default) or t-dist",
-    "  alpha = 1 - ci_level)",
+    .lasso_lambda_lines,
+    sprintf("mri <- %s", .mr_input_line),
+    "# interval and P value: normal (default) or t-dist",
+    "fit <- tryCatch(MendelianRandomization::mr_lasso(mri, distribution = lasso_dist, alpha = 1 - ci_level), error = function(e) NULL)",
+    "own <- is.null(fit)",
+    "if (own) fit <- MendelianRandomization::mr_lasso(mri, distribution = lasso_dist, alpha = 1 - ci_level, lambda = lasso_lambda(dat$beta_x, dat$beta_y, dat$se_y))",
     "# The reported estimate is the post-lasso IVW estimate on the variants the lasso kept as valid.",
     "inv <- setdiff(dat$variant_id, fit@ValidSNPs)",
     "estimates <- data.frame(estimand = \"causal_effect\",",
@@ -1057,7 +1133,7 @@ ADAPTER_LASSO_V11 <- mrgui_adapter(
     "  stringsAsFactors = FALSE)",
     "diagnostics <- data.frame(name = c(\"lasso_excluded\", \"lasso_lambda\", \"lasso_regression_estimate\"),",
     "  value = c(length(inv), fit@Lambda, fit@RegEstimate), df = NA_real_, p = NA_real_,",
-    "  note = c(if (length(inv)) paste(inv, collapse = \";\") else NA_character_, \"tuning parameter chosen by the package (heterogeneity stopping rule)\",",
+    paste0("  note = c(if (length(inv)) paste(inv, collapse = \";\") else NA_character_, if (own) \"" , .lasso_note_own, "\" else \"", .lasso_note, "\","),
     "           \"penalised regression estimate before the post-lasso IVW step\"), stringsAsFactors = FALSE)"),
     "fixed seed (this method is deterministic; kept for the record)"),
   column_requirements = .colreq_basic)
@@ -1194,19 +1270,31 @@ ADAPTER_EGGER_SIMEX_V11 <- mrgui_adapter(
     "  drow(\"mv_pheno_cor\", as.numeric(COV_SOURCE == \"individual-level data\" || any(R[upper.tri(R)] != 0)), note = cov_note))"),
   mvcml = c("# MVMR-cML (Lin, Xue and Pan 2023): constrained maximum likelihood with BIC selection of invalid variants, optionally data perturbation",
     "n_cml <- min(c(vapply(seq_len(K), function(k) stats::median(dat[[sprintf(\"n_x_%d\", k)]]), 0), stats::median(dat$n_y)))   # smallest GWAS sample size",
-    "fit <- MendelianRandomization::mr_mvcML(inp, n = n_cml, DP = identical(mv_cml_dp, \"dp\"), num_pert = mv_cml_pert, seed = seed, alpha = 1 - ci_level)",
-    "estimates <- est_rows(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
+    "# The package draws its random starting points between -0.5 and 0.5 for every exposure. Each exposure is put on a unit in which its effect lies well inside that",
+    "# range (from the multivariable IVW estimate), and the estimates are given back per unit of the data; without this the result could depend on the unit.",
+    "iv0 <- summary(stats::lm(inp@betaY ~ inp@betaX - 1, weights = inp@betaYse^-2))$coefficients; unit <- unname(abs(iv0[, 1]) + 2 * iv0[, 2]) / 0.25",
+    "us <- inp; us@betaX <- sweep(inp@betaX, 2, unit, \"*\"); us@betaXse <- sweep(inp@betaXse, 2, unit, \"*\")",
+    "one <- function(points, s) MendelianRandomization::mr_mvcML(us, n = n_cml, DP = FALSE, random_start = points, seed = s, alpha = 1 - ci_level)",
+    "many <- one(max(60L, mv_cml_starts), seed + 1L)   # the observed data with many points: the result without perturbation, and a check of the number of points with it",
+    "fit <- if (identical(mv_cml_dp, \"dp\")) MendelianRandomization::mr_mvcML(us, n = n_cml, DP = TRUE, num_pert = mv_cml_pert, random_start = mv_cml_starts, seed = seed, alpha = 1 - ci_level) else many",
+    "few <- one(mv_cml_starts, seed); gap <- max(abs(few@Estimate - many@Estimate) / many@StdError)",
+    "estimates <- est_rows(fit@Estimate * unit, fit@StdError * unit, fit@CILower * unit, fit@CIUpper * unit, fit@Pvalue, fit@SNPs)",
     "inv <- if (length(fit@BIC_invalid)) dat$variant_id[fit@BIC_invalid] else character()",
-    "diagnostics <- rbind(drow(\"mv_cml_invalid\", length(inv), note = if (length(inv)) paste(inv, collapse = \";\") else NA_character_), drow(\"mv_cml_n\", n_cml, note = \"sample size used\"))"),
+    "diagnostics <- rbind(drow(\"mv_cml_invalid\", length(inv), note = if (length(inv)) paste(inv, collapse = \";\") else NA_character_), drow(\"mv_cml_edge\", as.numeric(length(inv) >= ceiling(nrow(dat) / 2)), note = if (length(inv) >= ceiling(nrow(dat) / 2)) \"the number of invalid variants is the largest the package considers (half of the variants), so more may be invalid\" else \"below the largest number considered\"), drow(\"mv_cml_n\", n_cml, note = \"sample size used\"),",
+    "  drow(\"mv_cml_starts_gap\", gap, note = if (identical(mv_cml_dp, \"dp\") && gap > 0.1) sprintf(\"with %d random starting points the estimate from the observed data lies %.1f standard errors from that with %d points, so the likelihood has several maxima and some perturbations may have stopped in a wrong one; raise the random starting points and run it again\", as.integer(mv_cml_starts), gap, max(60L, as.integer(mv_cml_starts))) else \"largest difference, in standard errors, between the chosen number of starting points and at least 60\"))"),
   mvmedian = c("# MVMR median (weighted), bootstrap standard errors with the script's seed",
     "fit <- MendelianRandomization::mr_mvmedian(inp, alpha = 1 - ci_level, iterations = mv_iter, seed = seed)",
     "estimates <- est_rows(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
     "diagnostics <- drow(\"mv_bootstrap\", mv_iter, note = \"bootstrap iterations\")"),
   mvlasso = c("# MVMR-Lasso: penalised intercepts identify invalid variants; the estimate is the post-lasso MVMR-IVW on the valid ones",
-    "fit <- MendelianRandomization::mr_mvlasso(inp, orientate = mv_orient, alpha = 1 - ci_level)",
+    .lasso_lambda_lines,
+    "fit <- tryCatch(MendelianRandomization::mr_mvlasso(inp, orientate = mv_orient, alpha = 1 - ci_level), error = function(e) NULL)",
+    "own <- is.null(fit)",
+    "if (own) { K <- ncol(inp@betaX); j <- if (mv_orient %in% seq_len(K)) mv_orient else 1L",
+    "  fit <- MendelianRandomization::mr_mvlasso(inp, orientate = mv_orient, alpha = 1 - ci_level, lambda = lasso_lambda(inp@betaX[, c(j, setdiff(seq_len(K), j)), drop = FALSE], inp@betaY, inp@betaYse)) }",
     "inv <- setdiff(dat$variant_id, fit@ValidSNPs)",
     "estimates <- est_rows(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@Valid)",
-    "diagnostics <- rbind(drow(\"mv_lasso_excluded\", length(inv), note = if (length(inv)) paste(inv, collapse = \";\") else NA_character_), drow(\"mv_lasso_lambda\", fit@Lambda))"))
+    "diagnostics <- rbind(drow(\"mv_lasso_excluded\", length(inv), note = if (length(inv)) paste(inv, collapse = \";\") else NA_character_), drow(\"mv_lasso_lambda\", fit@Lambda, note = if (own) \"tuning parameter chosen in the script by the rule of the package, which had stopped at a penalty value that leaves no variant\" else NA_character_))"))
 .mv_model_param <- list(mv_model = list(type = "enum", default = "default", values = c("default", "random", "fixed"),
   value_labels = c(default = "Package default (random effects with more than 3 variants)", random = "Multiplicative random effects", fixed = "Fixed effect"),
   label = "Effects model", hint = "How heterogeneity between variants enters the standard errors. The estimates do not change.",
@@ -1217,9 +1305,9 @@ ADAPTER_EGGER_SIMEX_V11 <- mrgui_adapter(
 # Round 53: phenotypic correlation of each pair of exposures (up to 6 exposures, so 15 pairs), for the conditional F and Q_A
 .mv_cor_params <- local({ out <- list(); for (i in 1:5) for (j in (i + 1):6) out[[sprintf("mv_r_%d_%d", i, j)]] <- list(type = "double", default = 0, min = -0.99, max = 0.99,
   label = sprintf("Phenotypic correlation, exposures %d and %d", i, j),
-  hint = sprintf("Correlation between exposures %d and %d when their GWAS share participants (for example lipids from one GWAS); 0 for non-overlapping samples. Used only for the conditional F and Q_A, not the estimates.", i, j),
+  hint = sprintf("Correlation between exposures %d and %d when their GWAS share participants (for example lipids from one GWAS); 0 for non-overlapping samples. It enters the conditional F and Q_A, and the results of Q-minimisation, MVMR-IVW with measurement error, MVMR GMM and GRAPPLE.", i, j),
   package_arg = "pcor (MVMR::phenocov_mvmr)", kind = "double", conventional = TRUE, advanced = TRUE,
-  evidence = "Sanderson, Spiller and Bowden 2021; MVMR package (phenocov_mvmr). Default 0 (zero covariance), as strength_mvmr(gencov = 0).", affects = c("diagnostics"))
+  evidence = "Sanderson, Spiller and Bowden 2021; MVMR package (phenocov_mvmr). Default 0 (zero covariance), as strength_mvmr(gencov = 0).", affects = c("estimate", "se", "ci", "p", "diagnostics"))
   out })
 .mv_cor_ok <- function(params, K) { R <- diag(K); if (K > 1) for (i in seq_len(K - 1)) for (j in (i + 1):K) R[i, j] <- R[j, i] <- as.numeric(params[[sprintf("mv_r_%d_%d", i, j)]] %||% 0)
   min(eigen(R, symmetric = TRUE, only.values = TRUE)$values) > 1e-8 }
@@ -1227,7 +1315,7 @@ PIN_BOOT <- "1.3-32"   # Round 54: boot, for the bootstrap BCa interval of the Q
 .mv_qhet_params <- list(mv_qhet_ci = list(type = "enum", default = "jackknife", values = c("jackknife", "bootstrap"),
     value_labels = c(jackknife = "Jackknife standard error (leave one variant out; deterministic)", bootstrap = "Bootstrap BCa interval (slow: one fit per iteration)"),
     label = "Uncertainty", hint = "How the standard error and interval of the Q-minimisation estimate are obtained. MVMR::qhet_mvmr offers both; its default when an interval is asked for is the bootstrap, which takes many minutes, so MR Studio defaults to the jackknife.",
-    package_arg = "CI_method", kind = "enum", conventional = FALSE, advanced = FALSE, evidence = "MVMR::qhet_mvmr 0.4.9 (CI_method = bootstrap or jackknife).", affects = c("se", "ci", "p")),
+    package_arg = "CI_method", kind = "enum", conventional = FALSE, advanced = FALSE, evidence = "MVMR::qhet_mvmr 0.4.9 (CI_method = bootstrap or jackknife). Sanderson, Spiller and Bowden (2021) propose the jackknife for this estimator and prefer it to the bootstrap.", affects = c("se", "ci", "p")),
   mv_qhet_iter = list(type = "integer", default = 1000L, min = 50L, max = 10000L, label = "Bootstrap iterations", hint = "Used only with the bootstrap.",
     package_arg = "iterations", kind = "integer", conventional = TRUE, advanced = TRUE, evidence = "MVMR::qhet_mvmr default (iterations = 1000).", affects = c("se", "ci", "p")))
 .mv_iter_param <- list(mv_iter = list(type = "integer", default = 10000L, min = 500L, max = 100000L, label = "Bootstrap iterations",
@@ -1244,7 +1332,7 @@ PIN_BOOT <- "1.3-32"   # Round 54: boot, for the bootstrap BCa interval of the Q
   d[d$mr_keep & is.finite(d$beta_y) & is.finite(d$se_y) & d$se_y > 0 & stats::complete.cases(d[, c(bxn, sxn)]), , drop = FALSE] }
 .mv_adapter <- function(id, label, extra_k, params, stochastic, body_id) {
   a <- NULL
-  a <- mrgui_adapter(id = id, adapter_version = "1.1.1", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
+  a <- mrgui_adapter(id = id, adapter_version = if (id %in% c("mvcml", "mvlasso")) "1.1.2" else "1.1.1", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
     requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
     packages = c(list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), if (id == "mvqhet") list(boot = PIN_BOOT)), stochastic = stochastic, supports_checkpoint = FALSE,
     runtime_class = if (id == "mvqhet") "moderate" else "fast",
@@ -1288,7 +1376,9 @@ ADAPTER_MVQHET_V11 <- .mv_adapter("mvqhet", "MVMR Q-minimisation", 2L, c(.mv_qhe
     label = "Variant", hint = "Data perturbation allows for uncertainty in which variants are selected as invalid.", package_arg = "DP", kind = "enum", conventional = TRUE, advanced = FALSE,
     evidence = "Lin et al. 2023; MendelianRandomization::mr_mvcML default (DP = TRUE).", affects = c("estimate", "se", "ci", "p")),
   mv_cml_pert = list(type = "integer", default = 200L, min = 50L, max = 2000L, label = "Perturbations", hint = "Number of data perturbations (DP only).", package_arg = "num_pert", kind = "integer",
-    conventional = TRUE, advanced = TRUE, evidence = "MendelianRandomization::mr_mvcML default (num_pert = 200).", affects = c("se", "ci", "p")))
+    conventional = TRUE, advanced = TRUE, evidence = "MendelianRandomization::mr_mvcML default (num_pert = 200).", affects = c("se", "ci", "p")),
+  mv_cml_starts = list(type = "integer", default = 5L, min = 0L, max = 200L, label = "Random starting points", hint = "The likelihood can have more than one maximum. The fit, and that of each perturbation, is started from 0 and from this many random points, and the best is kept. More points take longer. Without data perturbation at least 60 points are used, which takes only seconds.", package_arg = "random_start", kind = "integer",
+    conventional = TRUE, advanced = TRUE, evidence = "The package default is 0; the example of its help page uses 5.", affects = c("estimate", "se", "ci", "p")))
 ADAPTER_MVCML_V11 <- .mv_adapter("mvcml", "MVMR-cML", 2L, .mv_cml_params, TRUE, "mvcml")
 ADAPTER_MVMEDIAN_V11 <- .mv_adapter("mvmedian", "MVMR median", 2L, .mv_iter_param, TRUE, "mvmedian")
 ADAPTER_MVLASSO_V11 <- .mv_adapter("mvlasso", "MVMR-Lasso", 2L, .mv_orient_param, FALSE, "mvlasso")
@@ -1345,9 +1435,17 @@ ADAPTER_MAXLIK_V11 <- .mrpkg_adapter("maxlik", "Maximum likelihood", 3L, c(
           "Effects model", "How heterogeneity enters the standard error.", "model", "MendelianRandomization::mr_maxlik default (model = \"default\").", c("se", "ci", "p")),
   .num_p("ml_psi", "double", 0, -0.99, 0.99, "Correlation between the exposure and outcome associations (psi)",
          "Set it when the exposure and outcome GWAS share participants; 0 for separate samples.", "psi", "MendelianRandomization::mr_maxlik default (psi = 0).")), FALSE, c(
-  "fit <- MendelianRandomization::mr_maxlik(mri, model = ml_model, psi = ml_psi, alpha = 1 - ci_level)",
+  "# One parameter per variant and the effect are fitted together. The optimiser the package uses by default (Nelder-Mead) stops before the",
+  "# maximum when there are many or weak variants, so a gradient optimiser (BFGS) is asked for, and its result is checked below against the",
+  "# maximum of the profile likelihood, which depends on the effect alone.",
+  "fit <- MendelianRandomization::mr_maxlik(mri, model = ml_model, psi = ml_psi, alpha = 1 - ci_level, method = \"BFGS\")",
+  "pl <- function(b) -0.5 * sum((dat$beta_y - b * dat$beta_x)^2 / (dat$se_y^2 + b^2 * dat$se_x^2 - 2 * b * ml_psi * dat$se_x * dat$se_y))",
+  "r <- abs(dat$beta_y / dat$beta_x); g <- seq(-2, 2, length.out = 4001) * max(abs(fit@Estimate), stats::quantile(r[is.finite(r)], 0.95)); top <- which.max(vapply(g, pl, 0))",
+  "best <- stats::optimize(pl, g[c(max(1, top - 1), min(length(g), top + 1))], maximum = TRUE, tol = 1e-10)$maximum",
+  "off <- if (pl(best) - pl(fit@Estimate) > 1e-6) (fit@Estimate - best) / fit@StdError else 0   # distance to the maximum, in standard errors",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
-  "diagnostics <- rbind(drow(\"ml_heterogeneity\", fit@Heter.Stat[1], fit@SNPs - 1, fit@Heter.Stat[2], \"likelihood-ratio heterogeneity test\"), drow(\"ml_model\", NA, note = fit@Model))"))
+  "diagnostics <- rbind(drow(\"ml_heterogeneity\", fit@Heter.Stat[1], fit@SNPs - 1, fit@Heter.Stat[2], \"likelihood-ratio heterogeneity test\"), drow(\"ml_model\", NA, note = fit@Model),",
+  "  drow(\"ml_maximum\", best, note = if (abs(off) > 0.1) sprintf(\"the estimate is %.2g standard errors away from the maximum of the likelihood (%.4g): the fit did not converge\", abs(off), best) else \"the fit reached the maximum of the likelihood\"))"), version = "1.1.2")
 
 # Mode-based estimate (Hartwig, Davey Smith and Bowden 2017), MendelianRandomization implementation.
 ADAPTER_MBE_V11 <- .mrpkg_adapter("mbe", "Mode-based estimate (MendelianRandomization)", 3L, c(
@@ -1357,7 +1455,7 @@ ADAPTER_MBE_V11 <- .mrpkg_adapter("mbe", "Mode-based estimate (MendelianRandomiz
           "Whether the ratio standard errors allow for uncertainty in the variant-exposure associations.", "stderror", "MendelianRandomization::mr_mbe default (stderror = \"delta\")."),
   .num_p("mbe_phi", "double", 1, 0.1, 5, "Bandwidth multiplier (phi)", "Smaller values give a narrower kernel and a less biased but more variable estimate.", "phi",
          "MendelianRandomization::mr_mbe default (phi = 1)."),
-  .num_p("mbe_iter", "integer", 10000L, 500L, 100000L, "Bootstrap iterations", "Iterations for the bootstrap standard error.", "iterations", "MendelianRandomization::mr_mbe default (iterations = 10000).", c("se", "ci", "p"))), TRUE, c(
+  .num_p("mbe_iter", "integer", 10000L, 500L, 100000L, "Bootstrap iterations", "Iterations for the bootstrap standard error. With 1,000 the standard error itself differs by about 5 to 10 % from seed to seed, so 10,000 is better for a final analysis.", "iterations", "MendelianRandomization::mr_mbe default (iterations = 10000).", c("se", "ci", "p"))), TRUE, c(
   "fit <- MendelianRandomization::mr_mbe(mri, weighting = if (identical(mbe_weighting, \"simple\")) \"unweighted\" else mbe_weighting, stderror = mbe_stderror, phi = mbe_phi, seed = seed, iterations = mbe_iter, alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
   "diagnostics <- drow(\"mbe_bootstrap\", mbe_iter, note = \"bootstrap iterations\")"))
@@ -1367,10 +1465,12 @@ ADAPTER_MBE_V11 <- .mrpkg_adapter("mbe", "Mode-based estimate (MendelianRandomiz
 ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 4L, c(
   .enum_p("cml_dp", "dp", c("dp", "ma"), c(dp = "cML-MA-BIC-DP: with data perturbation (recommended)", ma = "cML-MA-BIC: without data perturbation"), "Variant",
           "Data perturbation allows for uncertainty in which variants are selected as invalid, giving wider and better-calibrated intervals.", "DP", "Xue et al. 2021; MendelianRandomization::mr_cML default (DP = TRUE)."),
-  .num_p("cml_pert", "integer", 200L, 50L, 2000L, "Perturbations", "Number of data perturbations (cML-DP only).", "num_pert", "MendelianRandomization::mr_cML default (num_pert = 200).", c("se", "ci", "p"))), TRUE, c(
+  .num_p("cml_pert", "integer", 200L, 50L, 2000L, "Perturbations", "Number of data perturbations (cML-DP only).", "num_pert", "MendelianRandomization::mr_cML default (num_pert = 200).", c("se", "ci", "p")),
+  .num_p("cml_starts", "integer", 30L, 0L, 500L, "Random starting points", "The likelihood can have more than one maximum. The fit is started from 0 and from this many random points, and the best is kept. With too few, a wrong maximum can be reported.", "random_start", "The package default is 0 and its help page advises several starting points to find the global minimum. On the example data of the authors 0 gives 1.49 and 30 give their published 2.11."),
+  .num_p("cml_pert_starts", "integer", 3L, 0L, 100L, "Random starting points of each perturbation", "The same for each data perturbation (cML-DP only). More points take proportionally longer: 3 points take four times as long as none. With 0 the estimate moved by up to 1.5 standard errors on real data; 5 or 10 points gave the same result as 3.", "random_start_pert", "The package default is 0; see the starting points of the main fit.")), TRUE, c(
   "# the sample size is the smaller of the exposure and outcome GWAS medians, as the package recommends",
   "n_cml <- min(stats::median(dat$n_x), stats::median(dat$n_y))",
-  "fit <- MendelianRandomization::mr_cML(mri, MA = TRUE, DP = identical(cml_dp, \"dp\"), num_pert = cml_pert, random_seed = seed, n = n_cml, Alpha = 1 - ci_level)",
+  "fit <- MendelianRandomization::mr_cML(mri, MA = TRUE, DP = identical(cml_dp, \"dp\"), num_pert = cml_pert, random_start = cml_starts, random_start_pert = cml_pert_starts, random_seed = seed, n = n_cml, Alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
   "inv <- if (length(fit@BIC_invalid)) dat$variant_id[fit@BIC_invalid] else character()",
   "# Round 125 (I-518 and I-519): the model-averaged estimator (MA = TRUE, which MR Studio always uses) reports neither the set of invalid",
@@ -1379,27 +1479,48 @@ ADAPTER_CML_V11 <- .mrpkg_adapter("cml", "MR-cML", 4L, c(
   "gof <- function(x) if (length(x)) x[1] else NA_real_",
   "diagnostics <- rbind(drow(\"cml_invalid\", if (length(inv)) length(inv) else NA, note = if (length(inv)) paste(inv, collapse = \";\") else \"the model-averaged estimate does not report which variants are invalid\"),",
   "  drow(\"cml_gof1\", NA, p = gof(fit@GOF1_p), note = \"goodness of fit, test 1\"), drow(\"cml_gof2\", NA, p = gof(fit@GOF2_p), note = \"goodness of fit, test 2\"), drow(\"cml_n\", n_cml, note = \"sample size used\"))"),
-  needs_n = TRUE, check_extra = .cml_n_check)
+  needs_n = TRUE, check_extra = .cml_n_check, version = "1.1.2")
+
+# Round 134 (A-418): the robust regression of MendelianRandomization (robustbase::lmrob) stops the search for its scale and its weights after
+# 500 steps and only warns. With few variants that is sometimes not enough, and the standard error is then far too large or missing. The scripts
+# repeat such a fit with up to 20,000 steps and say with the results what happened; a fit that converged at once is not touched.
+.rob_fit_v11 <- function(call) c(
+  "# The package stops the robust regression after 500 steps. If it had not converged by then, its standard error can be far too large,",
+  "# so the fit is repeated from the same seed with up to 20,000 steps.",
+  sprintf("rob_fit <- function(...) %s, ...)", call),
+  "rob_run <- function(...) {",
+  "  open <- FALSE; set.seed(seed)",
+  "  f <- withCallingHandlers(rob_fit(...), warning = function(w) {",
+  "    if (grepl(\"converge\", conditionMessage(w), fixed = TRUE)) open <<- TRUE else if (!grepl(\"control|essentially perfect fit\", conditionMessage(w))) return()",
+  "    # muffled: remarks that the control settings replace the old ones, and a false alarm of summary.lm when a far outlier gets a penalised weight near zero",
+  "    invokeRestart(\"muffleWarning\")",
+  "  })",
+  "  list(fit = f, open = open)",
+  "}",
+  "first <- rob_run(); last <- if (first$open) rob_run(control = robustbase::lmrob.control(k.max = 20000, maxit.scale = 20000)) else first; fit <- last$fit",
+  "rob_note <- if (!first$open) \"the robust regression converged\" else if (!last$open) \"the robust regression needed more than the 500 steps that the package allows, so it was repeated with up to 20,000 steps; the package alone gives another standard error\" else",
+  "  \"the robust regression did not converge, not even in 20,000 steps, so its standard error and interval are missing or cannot be relied on\"")
 
 # MR-Robust (Burgess et al. 2016; Rees et al. 2019): IVW with robust regression (MM-estimation) and/or penalised weights.
 ADAPTER_ROBUST_V11 <- .mrpkg_adapter("robust_ivw", "MR-Robust", 3L,
   .enum_p("rob_variant", "robust", c("robust", "both", "penalized"), c(robust = "Robust regression (MM-estimation), as published (MR-Robust)", both = "Robust regression with penalised weights (penalised robust IVW)", penalized = "Penalised weights only"),
           "Variant", "Robust regression down-weights outlying variants; penalised weights shrink the weight of variants whose ratio estimate is heterogeneous.", "robust, penalized",
-          "Rees et al. 2019 (PLoS One); Slob and Burgess 2020 use robust regression only, the default here (Round 118, I-69)."), FALSE, c(
-  "fit <- MendelianRandomization::mr_ivw(mri, robust = rob_variant %in% c(\"both\", \"robust\"), penalized = rob_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level)",
+          "Rees et al. 2019 (PLoS One); Slob and Burgess 2020 use robust regression only, the default here (Round 118, I-69)."), TRUE, c(   # Round 134 (A-243): the MM-estimator starts from random subsets
+  .rob_fit_v11("MendelianRandomization::mr_ivw(mri, robust = rob_variant %in% c(\"both\", \"robust\"), penalized = rob_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level"),
   "estimates <- est1(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
-  "diagnostics <- drow(\"robust_variant\", NA, note = rob_variant)"), version = "1.2.1")
+  "diagnostics <- rbind(drow(\"robust_variant\", NA, note = rob_variant), drow(\"robust_convergence\", NA, note = rob_note))"), version = "1.2.2")
 
 # Penalised IVW (Xu, Wang, Fung and Liu 2023): penalised and debiased IVW with a bootstrap Fieller interval.
 ADAPTER_PIVW_V11 <- .mrpkg_adapter("pivw", "Penalised IVW", 3L, c(
-  .num_p("piv_lambda", "double", 1, 0, 10, "Penalty (lambda)", "Penalty on weak variants; 1 is the package default.", "lambda", "MendelianRandomization::mr_pivw default (lambda = 1)."),
+  .num_p("piv_lambda", "double", 1, 0, 10, "Penalty (lambda)", "Strength of the penalty that keeps the denominator of the estimate away from zero; 1 is the package default.", "lambda", "MendelianRandomization::mr_pivw default (lambda = 1)."),
   .enum_p("piv_disp", "balanced", c("balanced", "none"), c(balanced = "Allow for balanced pleiotropy (standard)", none = "No pleiotropy"), "Pleiotropy in the standard error",
           "Whether the standard error allows for balanced horizontal pleiotropy.", "over.dispersion", "MendelianRandomization::mr_pivw default (over.dispersion = TRUE).", c("se", "ci", "p")),
   .enum_p("piv_ci", "fieller", c("fieller", "wald"), c(fieller = "Bootstrap Fieller interval (standard)", wald = "Normal (Wald) interval"), "Interval",
           "The bootstrap Fieller interval is valid with weak instruments.", "Boot.Fieller", "MendelianRandomization::mr_pivw default (Boot.Fieller = TRUE).", c("ci"))), TRUE, c(
   "fit <- MendelianRandomization::mr_pivw(mri, lambda = piv_lambda, over.dispersion = identical(piv_disp, \"balanced\"), Boot.Fieller = identical(piv_ci, \"fieller\"), alpha = 1 - ci_level)",
   "estimates <- est1(fit@Estimate, fit@StdError, min(fit@CILower), max(fit@CIUpper), fit@Pvalue, fit@SNPs, if (identical(piv_ci, \"fieller\")) \"bootstrap\" else \"wald\")",
-  "diagnostics <- rbind(drow(\"pivw_condition\", fit@Condition, note = \"(mean F - 1) x sqrt(number of variants)\"), drow(\"pivw_tau2\", fit@Tau2, note = \"balanced pleiotropy variance\"))"))
+  "diagnostics <- rbind(drow(\"pivw_condition\", fit@Condition, note = \"(mean F - 1) x sqrt(number of variants)\"), drow(\"pivw_tau2\", fit@Tau2, note = \"balanced pleiotropy variance\"),",
+  "  if (length(fit@CILower) > 1L) drow(\"pivw_ranges\", length(fit@CILower), note = sprintf(\"the interval consists of %d separate ranges (%s); the limits shown run from the lowest to the highest\", length(fit@CILower), paste(sprintf(\"%.4g to %.4g\", fit@CILower, fit@CIUpper), collapse = \"; \"))))"), version = "1.1.2")
 
 # ---- Round 59: TwoSampleMR estimators and diagnostics ---------------------------------------------------------------------
 PIN_TWOSAMPLEMR_V11 <- "5e93ee7d8e1f67581acb8134299759389d73efba"
@@ -1408,17 +1529,30 @@ PIN_TWOSAMPLEMR_V11 <- "5e93ee7d8e1f67581acb8134299759389d73efba"
   "tsd <- data.frame(id.exposure = EXPOSURE_ID, id.outcome = OUTCOME_ID, exposure = EXPOSURE_ID, outcome = OUTCOME_ID, SNP = dat$variant_id, beta.exposure = dat$beta_x,",
   "  beta.outcome = dat$beta_y, se.exposure = dat$se_x, se.outcome = dat$se_y, mr_keep = TRUE, stringsAsFactors = FALSE)")
 .tsmr_wald <- "est_w <- function(f) est1(f$b, f$se, f$b - z * f$se, f$b + z * f$se, f$pval, f$nsnp)"
-.nboot_p <- function(name, def = 1000L) .num_p(name, "integer", def, 100L, 100000L, "Bootstrap iterations", "Iterations for the bootstrap standard error.", "nboot", "TwoSampleMR default (nboot = 1000).", c("se", "ci", "p"))
+.nboot_p <- function(name, def = 1000L) .num_p(name, "integer", def, 100L, 100000L, "Bootstrap iterations", "Iterations for the bootstrap standard error. With 1,000 the standard error itself differs by about 5 to 10 % from seed to seed, so 10,000 is better for a final analysis.", "nboot", if (def == 1000L) "TwoSampleMR default (nboot = 1000)." else sprintf("The TwoSampleMR default is 1000; MR Studio uses %s.", format(def, big.mark = ",")), c("se", "ci", "p"))
 
-# MR-Egger with bootstrap standard errors (Bowden et al. 2015), TwoSampleMR::mr_egger_regression_bootstrap
+# MR-Egger with bootstrap standard errors (Bowden et al. 2015). Round 134 (A-310): TwoSampleMR::mr_egger_regression_bootstrap multiplies both
+# associations by 1/se^2 of the outcome and then fits a line with one constant intercept. That is a weighted regression only when all
+# outcome standard errors are equal; otherwise directional pleiotropy goes into the slope (simulation with a true effect of 0.3: 0.47, and the
+# 95% interval held 0.3 in 0 to 4 % of the runs; 94 to 95 % with the regression below). The draws are the same, the regression is now weighted.
 # Round 127 (A-008): the package's P is the share of bootstrap estimates on the other side of zero, a one-sided P. Every other method
 # reports a two-sided P, so it is doubled here (at most 1), for the slope and the intercept. The estimate and its error are unchanged.
-ADAPTER_EGGER_BOOT_V11 <- .mrpkg_adapter("egger_boot", "MR-Egger (bootstrap)", 3L, .nboot_p("eb_nboot"), TRUE, c(.tsmr_params, .tsmr_wald,
-  "pars$nboot <- eb_nboot",
-  "f <- TwoSampleMR::mr_egger_regression_bootstrap(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, pars)",
-  "f$pval <- min(1, 2 * f$pval); f$pval_i <- min(1, 2 * f$pval_i)   # the package gives a one-sided P (share of bootstrap estimates beyond zero); two-sided here, as for the other methods",
+ADAPTER_EGGER_BOOT_V11 <- .mrpkg_adapter("egger_boot", "MR-Egger (bootstrap)", 3L, .nboot_p("eb_nboot", 10000L), TRUE, c("z <- stats::qnorm(1 - (1 - ci_level) / 2)", .tsmr_wald,
+  "# Each iteration draws every association again from its standard error, turns the variants so that the exposure association is positive and",
+  "# fits a regression with an intercept, weighted by 1 / se^2 of the outcome. (TwoSampleMR::mr_egger_regression_bootstrap uses the same draws",
+  "# but multiplies x and y by the weights before an unweighted fit, which is wrong when the outcome standard errors differ.)",
+  "n <- nrow(dat); w <- 1 / dat$se_y^2; w <- w / sum(w); slope <- cept <- numeric(0)",
+  "while (length(slope) < eb_nboot) {   # in blocks of at most 1,000 iterations, one row each",
+  "  m <- min(1000L, eb_nboot - length(slope))",
+  "  X <- matrix(stats::rnorm(m * n, rep(dat$beta_x, each = m), rep(dat$se_x, each = m)), m, n)",
+  "  Y <- matrix(stats::rnorm(m * n, rep(dat$beta_y, each = m), rep(dat$se_y, each = m)), m, n) * sign(X); X <- abs(X)",
+  "  mx <- drop(X %*% w); my <- drop(Y %*% w); b <- drop(((X - mx) * (Y - my)) %*% w) / drop((X - mx)^2 %*% w)",
+  "  slope <- c(slope, b); cept <- c(cept, my - mx * b)",
+  "}",
+  "p2 <- function(v) min(1, 2 * mean(sign(mean(v)) * v < 0))   # two-sided: twice the share of the iterations beyond zero",
+  "f <- list(b = mean(slope), se = stats::sd(slope), pval = p2(slope), nsnp = n, b_i = mean(cept), se_i = stats::sd(cept), pval_i = p2(cept))",
   "estimates <- rbind(est_w(f), transform(est1(f$b_i, f$se_i, f$b_i - z * f$se_i, f$b_i + z * f$se_i, f$pval_i, f$nsnp), estimand = \"pleiotropy_intercept\"))",
-  "diagnostics <- drow(\"egger_boot_nboot\", eb_nboot, note = \"bootstrap iterations; two-sided P\")"), pkg = "TwoSampleMR", estimands = c("causal_effect", "pleiotropy_intercept"), version = "1.1.2")
+  "diagnostics <- drow(\"egger_boot_nboot\", eb_nboot, note = \"bootstrap iterations; two-sided P; weighted regression\")"), pkg = "stats", estimands = c("causal_effect", "pleiotropy_intercept"), version = "1.1.3")
 
 # Penalised weighted median (Burgess et al. 2016), TwoSampleMR::mr_penalised_weighted_median
 ADAPTER_PWM_V11 <- .mrpkg_adapter("pwm", "Penalised weighted median", 3L, c(.nboot_p("pwm_nboot"),
@@ -1445,7 +1579,7 @@ ADAPTER_WMODE_NOME_V11 <- .mrpkg_adapter("wmode_nome", "Weighted mode (NOME)", 3
 ADAPTER_RUCKER_V11 <- .mrpkg_adapter("rucker", "Rucker model selection", 5L, c(
   .enum_p("rk_variant", "point", c("point", "bootstrap", "jackknife"), c(point = "Selected model (point estimate)", bootstrap = "Bootstrap of the associations", jackknife = "Jackknife (resampled variants)"),
           "Version", "The point estimate picks IVW or MR-Egger by comparing Q and Rucker's Q'. The bootstrap repeats the selection on associations redrawn from their standard errors; the jackknife of TwoSampleMR repeats it on variants redrawn with replacement.", "mr_rucker / _bootstrap / _jackknife",
-          "Bowden et al. 2018 (Int J Epidemiol); TwoSampleMR."),
+          "Bowden et al. 2017 (Stat Med); TwoSampleMR."),
   .enum_p("rk_stat", "median", c("median", "mean"), c(median = "Median of the resampled estimates", mean = "Mean of the resampled estimates"), "Summary (bootstrap or jackknife)",
           "How the resampled estimates are summarised.", "Rucker median / mean", "TwoSampleMR reports both."),
   .nboot_p("rk_nboot")), TRUE, c(.tsmr_params,
@@ -1467,7 +1601,9 @@ ADAPTER_RUCKER_V11 <- .mrpkg_adapter("rucker", "Rucker model selection", 5L, c(
   "estimates <- est1(row$Estimate, row$SE, min(row$CI_low, row$CI_upp), max(row$CI_low, row$CI_upp), row$P, row$nsnp, if (rk_variant == \"point\") \"wald\" else \"bootstrap\")",
   "q <- r1$Q",
   "diagnostics <- rbind(drow(\"q_ivw\", q$Q[1], q$df[1], q$P[1], \"Cochran's Q (IVW)\"), drow(\"q_rucker\", q$Q[2], q$df[2], q$P[2], \"Rucker's Q' (MR-Egger)\"),",
-  "  drow(\"q_diff\", q$Q[3], q$df[3], q$P[3], \"Q - Q'\"), drow(\"rucker_model\", NA, note = r1$res))"), check_extra = .rucker_check, pkg = "TwoSampleMR", version = "1.1.2")
+  "  drow(\"q_diff\", q$Q[3], q$df[3], q$P[3], \"Q - Q'\"), drow(\"rucker_model\", NA, note = r1$res),",
+  "  # Round 134 (A-265): the intercept that belongs to the estimate: 0 for models A and B (IVW), that of MR-Egger for C and D; a resampled estimate mixes the models and has none",
+  "  drow(\"rucker_intercept\", if (rk_variant != \"point\") NA else if (r1$res %in% c(\"C\", \"D\")) r1$intercept$Estimate[1] else 0, note = if (rk_variant == \"point\") \"intercept of the selected model\" else \"a resampled estimate mixes the models and has no single intercept\"))"), check_extra = .rucker_check, pkg = "TwoSampleMR", version = "1.1.3")
 
 # Sign concordance test (TwoSampleMR::mr_sign): are the variant-exposure and variant-outcome associations in the same direction more often
 # than chance? A diagnostic, not an effect estimate.
@@ -1508,11 +1644,16 @@ ADAPTER_MRMIX_V11 <- .mrpkg_adapter("mrmix", "MRMix", 3L, list(), FALSE, c(
 ADAPTER_GRIP_V11 <- .mrpkg_adapter("grip", "MR-GRIP", 3L,
   .enum_p("grip_variant", "standard", c("standard", "weak"), c(standard = "MR-GRIP", weak = "MR-GRIP adjusted for weak instruments"), "Version",
           "The adjusted version corrects for weak instruments; it is less precise.", "b / b.adj", "Dudbridge et al. 2025 report both (Table 6)."), FALSE, c(.tsmr_params,
-  "f <- TwoSampleMR::mr_grip(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, pars)",
-  "b <- if (grip_variant == \"weak\") f$b.adj else f$b; se <- if (grip_variant == \"weak\") f$se.adj else f$se; p <- if (grip_variant == \"weak\") f$pval.adj else f$pval",
+  "# The function always computes both versions; a warning about the adjusted one is of no concern to the standard one.",
+  "f <- withCallingHandlers(TwoSampleMR::mr_grip(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, pars), warning = function(w) if (grip_variant != \"weak\") invokeRestart(\"muffleWarning\"))",
+  "# The adjusted version divides its standard error by a quantity that is above zero in theory. With few weak variants it can fall below zero;",
+  "# the package then returns a negative standard error. Its size is right, but the adjustment has failed.",
+  "failed <- grip_variant == \"weak\" && isTRUE(f$se.adj < 0)",
+  "b <- if (grip_variant == \"weak\") f$b.adj else f$b; se <- if (grip_variant == \"weak\") abs(f$se.adj) else f$se; p <- if (grip_variant == \"weak\") f$pval.adj else f$pval",
   "q <- stats::qt(1 - (1 - ci_level) / 2, f$nsnp - 2)   # t interval with k - 2 degrees of freedom, the distribution the package takes its P value from",
   "estimates <- rbind(est1(b, se, b - q * se, b + q * se, p, f$nsnp, \"wald_t\"), transform(est1(f$b_i, f$se_i, f$b_i - q * f$se_i, f$b_i + q * f$se_i, f$pval_i, f$nsnp, \"wald_t\"), estimand = \"pleiotropy_intercept\"))",
-  "diagnostics <- drow(\"grip_variant\", NA, note = grip_variant)"), pkg = "TwoSampleMR", estimands = c("causal_effect", "pleiotropy_intercept"), version = "1.1.2")   # Round 131 (A-033): t interval
+  "diagnostics <- drow(\"grip_variant\", NA, note = grip_variant)",
+  "if (failed) diagnostics <- rbind(diagnostics, drow(\"grip_adjustment\", NA, note = \"the adjustment for weak instruments failed: the instruments are too few or too weak for it, and even the sign of the estimate can be wrong\"))"), pkg = "TwoSampleMR", estimands = c("causal_effect", "pleiotropy_intercept"), version = "1.1.3")   # Round 131 (A-033): t interval
 
 # ---- Round 62, rewritten in Round 70e: BWMR (Zhao et al. 2020, Bioinformatics 36:1501-1508, PMID 31593215) ------------------------
 # Bayesian weighted MR: variational EM with weights that down-weight outlying variants and a linear-response correction of the
@@ -1526,7 +1667,8 @@ BWMR_MRS_SRC <- strsplit(r"---(# BWMR (Zhao et al. 2020, Bioinformatics 36:1501-
 # Model (bx_j, by_j the observed variant-exposure and variant-outcome effects): bx_j ~ N(gamma_j, se_x_j^2); by_j ~ N(beta gamma_j, se_y_j^2 + tau^2)^w_j; gamma_j ~ N(0, sigma^2); beta ~ N(0, sigma0^2);
 # w_j ~ Bernoulli(pi1), pi1 ~ Beta(a0, 1). Variational EM (mean field) for beta, gamma, w, pi1; M-step for sigma^2 and tau^2; the posterior
 # variance of beta corrected by linear response variational Bayes, computed as -[(V H1 - I)^-1 V]_11 (supplement, reparameterised form).
-# Starting values and the stopping rule are not given in the paper; they only affect how fast the iterations reach the same solution.
+# Starting values and the stopping rule are not given in the paper. The evidence lower bound can have more than one maximum when many
+# variants are invalid, so bwmr_best starts from the values below and from nine more slopes and keeps the solution with the highest bound.
 bwmr_mrs <- function(bx, by, se_x, se_y, a0 = 100, sigma0 = 1e6, tol = 1e-12, max_iter = 100000L, init = NULL) {
   N <- length(bx); sx2 <- se_x^2; sy2 <- se_y^2; G <- by; g <- bx   # g, G: variant-exposure and variant-outcome effects
   xlx <- function(p) ifelse(p > 0, p * log(p), 0)
@@ -1581,16 +1723,27 @@ bwmr_mrs <- function(bx, by, se_x, se_y, a0 = 100, sigma0 = 1e6, tol = 1e-12, ma
   se <- sqrt(var_b)
   list(estimate = mu_b, se = se, p = 2 * stats::pnorm(-abs(mu_b / se)), weights = pw, tau2 = tau2, sigma2 = sigma2,
        se_mfvb = sqrt(s2_b), mu_gamma = mu_g, s2_gamma = s2_g, a = a, b = b, iterations = it, converged = it < max_iter, elbo = elbo)
+}
+bwmr_best <- function(bx, by, se_x, se_y) {
+  first <- tryCatch(bwmr_mrs(bx, by, se_x, se_y), error = function(e) list(converged = FALSE, estimate = NA_real_, se = NA_real_, elbo = NA_real_)); fits <- list(first)
+  for (b in unique(stats::quantile((by / bx)[is.finite(by / bx)], seq(0.1, 0.9, by = 0.1), names = FALSE))) {
+    near <- abs(by - b * bx) / sqrt(se_y^2 + b^2 * se_x^2) < 3
+    f <- tryCatch(bwmr_mrs(bx, by, se_x, se_y, init = list(estimate = b, weights = ifelse(near, 0.99, 0.01), tau2 = mean(se_y^2) / 10)), error = function(e) NULL)
+    if (!is.null(f) && f$converged && is.finite(f$se) && is.finite(f$elbo)) fits[[length(fits) + 1L]] <- f }
+  e <- vapply(fits, function(f) if (f$converged && is.finite(f$se) && is.finite(f$elbo)) f$elbo else -Inf, 0); top <- which.max(e)
+  if (!is.finite(e[top]) || (is.finite(e[1]) && e[top] <= e[1] + 1e-6 * abs(e[1]))) top <- 1L   # the same solution: keep the usual start; Round 134 (A-184): a first start that fails no longer stops the method
+  best <- fits[[top]]; best$from_first <- if (is.finite(e[1])) (best$estimate - first$estimate) / best$se else NA_real_; best
 })---", "\n")[[1]]
 ADAPTER_BWMR_V11 <- .mrpkg_adapter("bwmr", "BWMR", 3L, list(), FALSE, c(
   "z <- stats::qnorm(1 - (1 - ci_level) / 2)",
   BWMR_MRS_SRC,
-  "f <- bwmr_mrs(bx = dat$beta_x, by = dat$beta_y, se_x = dat$se_x, se_y = dat$se_y)",
+  "f <- bwmr_best(bx = dat$beta_x, by = dat$beta_y, se_x = dat$se_x, se_y = dat$se_y)",
   "if (!f$converged || !is.finite(f$se)) stop(\"BWMR did not converge on these data (the variance correction could not be computed).\")",
   "estimates <- est1(f$estimate, f$se, f$estimate - z * f$se, f$estimate + z * f$se, f$p, nrow(dat))",
-  "diagnostics <- rbind(drow(\"bwmr_downweighted\", sum(f$weights < 0.5), note = \"variants with posterior weight below 0.5 (likely outliers)\"),",
+  "diagnostics <- rbind(drow(\"bwmr_downweighted\", sum(f$weights < 0.5), note = \"variants with posterior weight below 0.5 (likely outliers); these weights, and so the estimate, depend somewhat on the unit of the outcome\"),",
   "  drow(\"bwmr_tau2\", f$tau2, note = \"variance of the polygenic (pleiotropic) effects\"),",
-  "  drow(\"bwmr_iterations\", f$iterations, note = \"variational EM iterations to convergence of the evidence lower bound\"))"), pkg = "stats")
+  "  drow(\"bwmr_iterations\", f$iterations, note = \"variational EM iterations to convergence of the evidence lower bound\"),",
+  "  drow(\"bwmr_starts\", f$from_first, note = if (!is.finite(f$from_first)) \"the usual start (the IVW estimate) did not converge; the solution with the highest evidence lower bound of the other starting points is reported\" else if (abs(f$from_first) < 0.1) \"every starting point gave the same or a worse solution\" else sprintf(\"the data allow more than one solution; the one with the highest evidence lower bound is reported, %.2g standard errors from the solution of the usual start (the IVW estimate)\", abs(f$from_first))))"), pkg = "stats", version = "1.1.2")
 
 # ---- Round 68b: IVW after Steiger filtering (Hemani, Tilling and Davey Smith 2017, PLoS Genet 13:e1007081) ------------------
 # A sensitivity analysis, never the primary result: variants that explain more variance in the outcome than in the exposure are left
@@ -1598,12 +1751,13 @@ ADAPTER_BWMR_V11 <- .mrpkg_adapter("bwmr", "BWMR", 3L, list(), FALSE, c(
 # Steiger directionality test (continuous: from effect, SE and N; binary: liability scale from the log odds ratio, allele frequency,
 # cases, controls and prevalence). Filtering uses the outcome data to choose instruments, which can itself bias the estimate when
 # pleiotropy or sample overlap is present, so it is offered off by default and labelled as filtered (Burgess et al. 2023 guidelines).
-ADAPTER_IVW_STEIGER_V11 <- .mrpkg_adapter("ivw_steiger", "IVW after Steiger filtering", 3L, list(), FALSE, c(
+ADAPTER_IVW_STEIGER_V11 <- .mrpkg_adapter("ivw_steiger", "IVW after Steiger filtering", 3L, .ivw_model_param_v11, FALSE, version = "1.1.2", body = c(
   .steiger_script_side("x", "exposure"), .steiger_script_side("y", "outcome"),
   "keep <- abs(r_x) > abs(r_y)   # Steiger filtering: keep the variants that explain more variance in the exposure than in the outcome",
   "kept <- dat[keep, , drop = FALSE]",
   "if (nrow(kept) < 3) stop(sprintf(\"Only %d variants remain after Steiger filtering; IVW needs at least 3.\", nrow(kept)))",
-  "fit <- TwoSampleMR::mr_ivw(kept$beta_x, kept$beta_y, kept$se_x, kept$se_y)   # multiplicative random effects, SE not below the fixed-effect SE",
+  "fit_fun <- switch(ivw_model, mre_floor = TwoSampleMR::mr_ivw, mre = TwoSampleMR::mr_ivw_mre, fixed = TwoSampleMR::mr_ivw_fe)   # the same IVW model as the primary analysis",
+  "fit <- fit_fun(kept$beta_x, kept$beta_y, kept$se_x, kept$se_y)",
   "z <- stats::qnorm(1 - (1 - ci_level) / 2)",
   "estimates <- est1(fit$b, fit$se, fit$b - z * fit$se, fit$b + z * fit$se, fit$pval, fit$nsnp)",
   "diagnostics <- rbind(drow(\"steiger_kept\", sum(keep), note = \"variants kept (more variance explained in the exposure)\"),",
@@ -1620,11 +1774,11 @@ ADAPTER_IVW_STEIGER_V11 <- .mrpkg_adapter("ivw_steiger", "IVW after Steiger filt
 ADAPTER_EGGER_ROB_V11 <- .mrpkg_adapter("egger_rob", "MR-Egger (robust / penalised)", 3L,
   .enum_p("egr_variant", "both", c("both", "robust", "penalized"), c(both = "Robust regression with penalised weights", robust = "Robust regression (MM-estimation) only", penalized = "Penalised weights only"),
           "Variant", "Robust regression down-weights outlying variants; penalised weights shrink the weight of variants whose ratio estimate is heterogeneous.", "robust, penalized",
-          "MendelianRandomization::mr_egger (robust, penalized); Rees et al. 2019 (PLoS One)."), FALSE, c(
-  "fit <- MendelianRandomization::mr_egger(mri, robust = egr_variant %in% c(\"both\", \"robust\"), penalized = egr_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level)",
+          "MendelianRandomization::mr_egger (robust, penalized); Rees et al. 2019 (PLoS One)."), TRUE, c(   # Round 134 (A-243)
+  .rob_fit_v11("MendelianRandomization::mr_egger(mri, robust = egr_variant %in% c(\"both\", \"robust\"), penalized = egr_variant %in% c(\"both\", \"penalized\"), alpha = 1 - ci_level"),
   "estimates <- est1(fit@Estimate, fit@StdError.Est, fit@CILower.Est, fit@CIUpper.Est, fit@Pvalue.Est, fit@SNPs)",
   "diagnostics <- rbind(drow(\"egger_rob_intercept\", fit@Intercept, p = fit@Pvalue.Int, note = sprintf(\"intercept %.4g (SE %.4g, CI %.4g to %.4g)\", fit@Intercept, fit@StdError.Int, fit@CILower.Int, fit@CIUpper.Int)),",
-  "  drow(\"egger_rob_variant\", NA, note = egr_variant))"))
+  "  drow(\"egger_rob_variant\", NA, note = egr_variant), drow(\"robust_convergence\", NA, note = rob_note))"), version = "1.1.2")
 
 # Heterogeneity-penalised model averaging (Burgess et al. 2018). The method weighs every subset of variants, so its time grows
 # exponentially with the number of variants: MR Studio allows at most HETPEN_MAX_IVS (check(), the Methods step and the script itself). Its interval can be several separate ranges.
@@ -1644,7 +1798,7 @@ GRID_FIND_SRC <- c(
 HETPEN_MAX_IVS <- 16L   # about 10 s at 16 variants on an Intel Mac; each 2 more variants take about four times as long
 .hetpen_check <- function(d, params) if (nrow(d) > HETPEN_MAX_IVS) verdict("block", "FEAS_TOO_MANY_IVS", sprintf("Heterogeneity-penalised model averaging weighs every subset of variants, so it takes hours with many variants; MR Studio allows at most %d (this pair has %d).", HETPEN_MAX_IVS, nrow(d))) else NULL
 ADAPTER_HETPEN_V11 <- .mrpkg_adapter("hetpen", "Heterogeneity-penalised", 4L, c(
-  .num_p("hp_prior", "double", 0.5, 0.01, 0.99, "Prior probability of a valid variant", "Prior probability that each variant is a valid instrument.", "prior", "MendelianRandomization::mr_hetpen default (prior = 0.5).", advanced = FALSE),
+  .num_p("hp_prior", "double", 0.5, 0.01, 0.99, "Prior probability of a valid variant", "Prior probability that each variant is a valid instrument. The prior weighs sets of different sizes against each other together with the unit of the effects, so the result can change a little when a trait is given in another unit (SD or mmol/L, for example).", "prior", "MendelianRandomization::mr_hetpen default (prior = 0.5).", advanced = FALSE),
   .num_p("hp_grid", "integer", 2000L, 200L, 20000L, "Grid points", "The estimate and its interval are searched on this many points laid over the interval, so both are only as precise as one step.", "CIStep", "MR Studio: the interval is located first, then split into this many steps (the package uses steps of 0.001 between -1 and 1).", c("estimate", "ci"))), FALSE, c(
   sprintf("if (nrow(dat) > %dL) stop(sprintf(\"HetPen: at most %d variants, and this pair has %%d. It weighs every subset of the variants, so more would take hours and exhaust the memory. Nothing was computed.\", nrow(dat)))", HETPEN_MAX_IVS, HETPEN_MAX_IVS),
   GRID_FIND_SRC,
@@ -1662,29 +1816,42 @@ ADAPTER_HETPEN_V11 <- .mrpkg_adapter("hetpen", "Heterogeneity-penalised", 4L, c(
 # (Anderson-Rubin, Kleibergen, conditional likelihood ratio). It gives intervals, not a point estimate, so its results are diagnostics.
 .clr_n_check <- function(d, params) if (!all(c("n_x", "n_y") %in% names(d)) || !all(is.finite(d$n_x) & is.finite(d$n_y))) verdict("block", "FEAS_NEEDS_N", "The conditional likelihood ratio method needs the sample sizes of the exposure and outcome GWAS (n_x, n_y).") else NULL
 ADAPTER_CLR_V11 <- .mrpkg_adapter("clr", "Conditional likelihood ratio", 2L,
-  .num_p("clr_grid", "integer", 2000L, 200L, 20000L, "Grid points for the intervals", "The three intervals are searched on this many points laid over them, so they are only as precise as one step. The K test can also accept a very narrow separate range far from the estimate, which a grid can miss.", "CIStep", "MR Studio: the intervals are located first, then split into this many steps (the package uses steps of 0.01 between -10 and 10).", c("ci")), FALSE, c(
+  .num_p("clr_grid", "integer", 2000L, 200L, 20000L, "Grid points for the intervals", "The three intervals are located on this many points, and each limit is then refined to a fiftieth of a step. The K test can also accept a very narrow separate range, which a grid can miss.", "CIStep", "MR Studio: the intervals are located first, then split into this many steps (the package uses steps of 0.01 between -10 and 10).", c("ci")), FALSE, c(
   GRID_FIND_SRC,
   "r <- dat$beta_y / dat$beta_x; se_fe <- 1 / sqrt(sum((dat$beta_x / dat$se_y)^2))",
   "nx <- stats::median(dat$n_x); ny <- stats::median(dat$n_y)   # median sample sizes of the two GWAS",
+  "# The variants of a pair are independent, so the shares of the variance that they explain add up. More than all of it is impossible, and the method has no answer then.",
+  "r2 <- function(b, s, n) sum(b^2 / (n * s^2 + b^2)); r2x <- r2(dat$beta_x, dat$se_x, nx); r2y <- r2(dat$beta_y, dat$se_y, ny)",
+  "if (max(r2x, r2y) >= 1) stop(sprintf(\"with a sample size of %s the variants together would explain %.0f%% of the variance of the %s, which is impossible. Check that sample size and the effect units of the dataset, and that the variants are independent\",",
+  "  format(if (r2x >= 1) nx else ny, big.mark = \",\", scientific = FALSE), 100 * max(r2x, if (r2x >= 1) 0 else r2y), if (r2x >= 1) \"exposure\" else \"outcome\"), call. = FALSE)",
   "run <- function(lo, hi, st) MendelianRandomization::mr_clr(mri, nx = nx, ny = ny, alpha = 1 - ci_level, CIMin = lo, CIMax = hi, CIStep = st)",
   "lims <- function(f) { x <- c(f@CLRlower, f@CLRupper, f@ARlower, f@ARupper, f@Klower, f@Kupper); x <- x[is.finite(x)]; if (length(x)) range(x) else NULL }",
   "gf <- grid_find(run, lims, min(r) - 1, max(r) + 1, se_fe, clr_grid, 2000); fit <- gf$fit",
+  "# A limit found on the grid is its last point inside the interval, so each limit is searched again within its step.",
+  "fine <- function(v, s, up) vapply(v, function(x) { if (x <= gf$lo + gf$st / 2 || x >= gf$hi - 1.5 * gf$st) return(x); z <- slot(if (up) run(x, x + gf$st, gf$st / 50) else run(x - gf$st, x, gf$st / 50), s); z <- z[is.finite(z)]; if (!length(z)) x else if (up) z[1] else z[length(z)] }, 0)",
+  "for (s in c(\"CLR\", \"AR\", \"K\")) for (e in c(\"lower\", \"upper\")) { k <- paste0(s, e); if (length(slot(fit, k)) && !anyNA(slot(fit, k))) slot(fit, k) <- fine(slot(fit, k), k, e == \"upper\") }",
+  "# The K statistic is 0 where the Anderson-Rubin statistic is smallest and also where it is largest, so the K test accepts values around both points.",
+  "jv <- function(b, s, n) { v <- 1 / (n * s^2 + b^2); (1 - sum(v * b^2)) / (v * (n - length(b) + 1)) }   # variances of the joint associations, as in the package (Theorem 2 of the paper, independent variants)",
+  "vx <- jv(dat$beta_x, dat$se_x, nx); vy <- jv(dat$beta_y, dat$se_y, ny); ar <- function(a) sum((dat$beta_y * cos(a) - dat$beta_x * sin(a))^2 / (vy * cos(a)^2 + vx * sin(a)^2))   # value = tan(a)",
+  "a <- seq(-pi / 2, pi / 2, length.out = 4001); w <- vapply(a, ar, 0); far <- tan(stats::optimize(ar, a[which.max(w)] + c(-1, 1) * pi / 4000, maximum = TRUE, tol = 1e-10)$maximum); near <- tan(stats::optimize(ar, a[which.min(w)] + c(-1, 1) * pi / 4000, tol = 1e-10)$minimum)",
+  "k_in <- function(v) length(fit@Klower) > 0 && any(fit@Klower <= v & v <= fit@Kupper); k_one <- length(fit@Klower) > 0 && any(fit@Klower <= min(near, far) & max(near, far) <= fit@Kupper)",
+  "k_far <- if (k_one) \"\" else sprintf(\"; %s around %.3g, where the data fit worst; that comes with the K test and does not support such an effect\", if (k_in(far)) \"one range lies\" else \"the test also accepts values\", far)",
   "# A limit at the end of the range searched is no limit: the interval is open on that side as far as the search went.",
   "one <- function(l, u) { a <- l <= gf$lo + gf$st / 2; b <- u >= gf$hi - 1.5 * gf$st; if (a && b) sprintf(\"no limit found on either side (every value searched, %.4g to %.4g, is compatible with the data)\", gf$lo, gf$hi) else if (a) sprintf(\"no lower limit found (searched from %.4g), up to %.4g\", gf$lo, u) else if (b) sprintf(\"%.4g and above, no upper limit found (searched up to %.4g)\", l, gf$hi) else sprintf(\"%.4g to %.4g\", l, u) }",
   "iv <- function(l, u) if (!length(l) || all(is.na(l))) \"no value is compatible with the data\" else paste(mapply(one, l, u), collapse = \"; \")",
   "estimates <- est1(NA, NA, NA, NA, NA, NA)[0, ]   # no point estimate",
   "diagnostics <- rbind(drow(\"clr_interval\", length(fit@CLRlower), note = iv(fit@CLRlower, fit@CLRupper)), drow(\"clr_ar_interval\", length(fit@ARlower), note = iv(fit@ARlower, fit@ARupper)),",
-  "  drow(\"clr_k_interval\", length(fit@Klower), note = iv(fit@Klower, fit@Kupper)), drow(\"clr_n\", nx, note = sprintf(\"exposure N %g, outcome N %g\", nx, ny)))"),
-  needs_n = TRUE, check_extra = .clr_n_check, version = "1.1.2")
+  "  drow(\"clr_k_interval\", length(fit@Klower), note = paste0(iv(fit@Klower, fit@Kupper), k_far)), drow(\"clr_n\", nx, note = sprintf(\"exposure N %g, outcome N %g\", nx, ny)))"),
+  needs_n = TRUE, check_extra = .clr_n_check, version = "1.1.4")
 
-# MVMR-IVW allowing for measurement error in the variant-exposure associations (Yao et al. 2023) and multivariable GMM, robust to
-# weak instruments and sample overlap (Patel et al. 2024). The exposure correlation matrix is the phenotypic correlations (mv_r_i_j).
+# MVMR-IVW allowing for measurement error in the variant-exposure associations (Zhu, Burgess and Grant 2022) and multivariable GMM, robust to
+# weak instruments (Patel et al. 2023). The exposure correlation matrix is the phenotypic correlations (mv_r_i_j).
 .mv_rx <- "Rx <- diag(K); if (K > 1) for (i in seq_len(K - 1)) for (j in (i + 1):K) Rx[i, j] <- Rx[j, i] <- get(sprintf(\"mv_r_%d_%d\", i, j))   # exposure correlations"
 .mv_body$mvivwme <- c("# MVMR-IVW with measurement error in the exposure associations (MendelianRandomization::mr_mvivwme)", .mv_rx,
   "fit <- MendelianRandomization::mr_mvivwme(inp, model = mv_model, correl.x = Rx, alpha = 1 - ci_level, seed = seed)",
   "estimates <- est_rows(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, fit@SNPs)",
   "diagnostics <- drow(\"mv_ivwme_heterogeneity\", fit@Heter.Stat[1], fit@SNPs - K, fit@Heter.Stat[2], \"heterogeneity statistic\")")
-.mv_body$mvgmm <- c("# Multivariable GMM (MendelianRandomization::mr_mvgmm), robust to weak instruments and overlapping samples", .mv_rx,
+.mv_body$mvgmm <- c("# Multivariable GMM (MendelianRandomization::mr_mvgmm), robust to weak instruments", .mv_rx,
   "nx <- vapply(seq_len(K), function(k) stats::median(dat[[sprintf(\"n_x_%d\", k)]]), 0); ny <- stats::median(dat$n_y)",
   "fit <- MendelianRandomization::mr_mvgmm(inp, nx = nx, ny = ny, cor.x = Rx, robust = identical(mv_gmm_robust, \"robust\"), alpha = 1 - ci_level)",
   "estimates <- est_rows(fit@Estimate, fit@StdError, fit@CILower, fit@CIUpper, fit@Pvalue, nrow(dat))",
@@ -1761,6 +1928,8 @@ PIN_GSMR2 <- "e7953cc136ad1cfae14674facde21e90caddea5f"
   .num_p("gsmr_n_ref", "integer", 503L, 50L, 1000000L, "Reference panel size", "Number of people in the LD reference. 503 is the 1000 Genomes European panel; MR Studio sets it from the panel used.", "n_ref", "1000 Genomes phase 3: EUR 503, EAS 504, AFR 661, AMR 347, SAS 489.", c("diagnostics")))
 # One body, run by the app (evaluated in an environment) and written into the script. It sees dat, ld (LD matrix with the rsIDs as
 # names, signed to the effect alleles), the settings, ci_level, est1() and drow().
+# Round 134 (A-160): the results of GSMR and PPMR name the LD panel they rest on
+.ld_panel_row <- "diagnostics <- rbind(diagnostics, drow(\"ld_panel\", nrow(ld), note = LD_PANEL_NAME))"
 .gsmr_body <- c(
   "ids <- as.character(dat$variant_id); ld <- ld[ids, ids, drop = FALSE]   # LD between the instruments, in the order of dat",
   "bzx <- dat$beta_x; bzx_se <- dat$se_x; sdx <- 1",
@@ -1793,7 +1962,7 @@ PIN_GSMR2 <- "e7953cc136ad1cfae14674facde21e90caddea5f"
 }
 ADAPTER_GSMR_V11 <- NULL
 ADAPTER_GSMR_V11 <- mrgui_adapter(
-  id = "gsmr", adapter_version = "1.1.2", label = "GSMR (with HEIDI-outlier)", input_kind = "pair_iv_ld", estimands = "causal_effect",
+  id = "gsmr", adapter_version = "1.1.3", label = "GSMR (with HEIDI-outlier)", input_kind = "pair_iv_ld", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "ld_matrix", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(gsmr2 = PIN_GSMR2), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .gsmr_params, .minf_param_v11),
@@ -1801,14 +1970,15 @@ ADAPTER_GSMR_V11 <- mrgui_adapter(
   run = function(input, params, ctx) {
     e <- new.env(parent = globalenv()); for (k in names(params)) assign(k, params[[k]], envir = e)
     d <- .usable_f(input$data, params)
-    e$dat <- d; e$ld <- input$ld; e$EXPOSURE_ID <- input$exposure_id; e$OUTCOME_ID <- input$outcome_id; e$SCALE <- input$outcome_scale
-    eval(parse(text = c(.mr_body_common, .gsmr_body)), envir = e)
+    e$dat <- d; e$ld <- input$ld; e$LD_PANEL_NAME <- input$ld_label %||% "not stated"; e$EXPOSURE_ID <- input$exposure_id; e$OUTCOME_ID <- input$outcome_id; e$SCALE <- input$outcome_scale
+    eval(parse(text = c(.mr_body_common, .gsmr_body, .ld_panel_row)), envir = e)
     list(estimates = e$estimates, diagnostics = e$diagnostics)
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_GSMR_V11, spec, params, seed, "gsmr2", c(
     sprintf("EXPOSURE_ID <- %s; OUTCOME_ID <- %s; SCALE <- %s", .q(spec$exposure_id), .q(spec$outcome_id), .q(spec$outcome_scale)),
     sprintf("ld <- as.matrix(utils::read.csv(file.path(\"01_data\", %s), row.names = 1, check.names = FALSE))   # LD matrix (1000 Genomes, PLINK), signed to the effect alleles", .q(spec$ld_file %||% "ld_matrix.csv")),
-    "# ---- 5. Analysis: GSMR (gsmr2, original HEIDI-outlier method) ----", .mr_body_common, .gsmr_body),
+    sprintf("LD_PANEL_NAME <- %s   # the population of the LD matrix", .q(spec$ld_label %||% "not stated")),
+    "# ---- 5. Analysis: GSMR (gsmr2, original HEIDI-outlier method) ----", .mr_body_common, .gsmr_body, .ld_panel_row),
     "fixed seed (this method is deterministic; kept for the record)"),
   column_requirements = c(.colreq_basic[1:4], list(
     list(column = "eaf_x", level = "recommended", why = "Needed only to standardise the exposure effects (per SD).", if_missing = list(action = "warn", code = "FEAS_NEEDS_EAF_N")),
@@ -1930,7 +2100,7 @@ PIN_PPMR <- "1.0.1"
   "lrt <- function(l1, l0) stats::pchisq(max(0, 2 * (l1 - l0)), 1, lower.tail = FALSE)",
   "p_alpha <- lrt(f$loglik, fa$loglik); p_gamma <- lrt(f$loglik, fg$loglik)",
   "k <- stats::median((dat$se_y * sqrt(dat$n_y)) / (dat$se_x * sqrt(dat$n_x)))   # back to the pair's scale (beta or log OR per unit)",
-  "estimates <- est1(f$alpha * k, NA, NA, NA, p_alpha, nrow(dat), \"profile\")",
+  "estimates <- est1(f$alpha * k, NA, NA, NA, p_alpha, nrow(dat), \"as_reported\")",
   "diagnostics <- rbind(drow(\"ppmr_gamma\", f$gamma, df = 1, p = p_gamma, note = \"horizontal pleiotropic effect (likelihood ratio test of gamma = 0)\"),",
   "  drow(\"ppmr_iterations\", f$iteration, note = sprintf(\"EM iterations of the full model (maximum %d)\", ppmr_max_iter)),",
   "  drow(\"ppmr_loglik\", f$loglik, note = sprintf(\"log-likelihood; alpha = 0: %.6g; gamma = 0: %.6g\", fa$loglik, fg$loglik)),",
@@ -1946,7 +2116,7 @@ PIN_PPMR <- "1.0.1"
 }
 ADAPTER_PPMR_V11 <- NULL
 ADAPTER_PPMR_V11 <- mrgui_adapter(
-  id = "ppmr", adapter_version = "1.1.2", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
+  id = "ppmr", adapter_version = "1.1.3", label = "PPMR (correlated instruments, pleiotropy)", input_kind = "pair_iv_ld", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "ld_matrix", needs_eaf = FALSE, needs_n = TRUE, needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(PPMR = PIN_PPMR), stochastic = FALSE, supports_checkpoint = FALSE, runtime_class = "fast",
   params = c(.ci_param_v11, .ppmr_params, .minf_param_v11),
@@ -1954,14 +2124,15 @@ ADAPTER_PPMR_V11 <- mrgui_adapter(
   run = function(input, params, ctx) {
     e <- new.env(parent = globalenv()); for (k in names(params)) assign(k, params[[k]], envir = e)
     d <- .usable_f(input$data, params)
-    e$dat <- d; e$ld <- input$ld; e$EXPOSURE_ID <- input$exposure_id; e$OUTCOME_ID <- input$outcome_id; e$SCALE <- input$outcome_scale
-    eval(parse(text = c(.mr_body_common, .ppmr_body)), envir = e)
+    e$dat <- d; e$ld <- input$ld; e$LD_PANEL_NAME <- input$ld_label %||% "not stated"; e$EXPOSURE_ID <- input$exposure_id; e$OUTCOME_ID <- input$outcome_id; e$SCALE <- input$outcome_scale
+    eval(parse(text = c(.mr_body_common, .ppmr_body, .ld_panel_row)), envir = e)
     list(estimates = e$estimates, diagnostics = e$diagnostics)
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_PPMR_V11, spec, params, seed, "PPMR", c(
     sprintf("EXPOSURE_ID <- %s; OUTCOME_ID <- %s; SCALE <- %s", .q(spec$exposure_id), .q(spec$outcome_id), .q(spec$outcome_scale)),
     sprintf("ld <- as.matrix(utils::read.csv(file.path(\"01_data\", %s), row.names = 1, check.names = FALSE))   # LD matrix (1000 Genomes, PLINK), signed to the effect alleles", .q(spec$ld_file %||% "ld_matrix.csv")),
-    "# ---- 5. Analysis: PPMR (PMR_summary, likelihood ratio tests) ----", .mr_body_common, .ppmr_body),
+    sprintf("LD_PANEL_NAME <- %s   # the population of the LD matrix", .q(spec$ld_label %||% "not stated")),
+    "# ---- 5. Analysis: PPMR (PMR_summary, likelihood ratio tests) ----", .mr_body_common, .ppmr_body, .ld_panel_row),
     "fixed seed (this method is deterministic; kept for the record)"),
   column_requirements = c(.colreq_basic[1:4], list(
     list(column = "n_x", level = "required", why = "Sample size of the exposure GWAS (standardised scale).", if_missing = list(action = "block", code = "FEAS_NEEDS_N")),

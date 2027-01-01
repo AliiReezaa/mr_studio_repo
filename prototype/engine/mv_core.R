@@ -98,7 +98,7 @@ mv_pair_facts <- function(exp_ids, out_id, pthr = 5e-8, p = NULL) {
   npal <- if (all(c("ea", "oa") %in% names(d))) sum(paste0(toupper(d$ea), toupper(d$oa)) %in% c("AT", "TA", "CG", "GC")) else NA_integer_
   list(ex_id = paste(unlist(exp_ids), collapse = "|"), out_id = out_id, exposure = p$exposure_label, outcome = p$outcome_label, instruments = nrow(d), mean_f = round(min(fk), 1), min_f = round(min(fk), 1),
        n_weak = weak_all, palindromic = npal, scale = p$input$outcome_scale, has_n = has_n, simulated = isTRUE(p$simulated), anc_x = p$anc_x, anc_y = p$anc_y, gpop_x = p$gpop_x, gpop_y = p$gpop_y, ledger = p$ledger,
-       ukb_both = FALSE, og_x = isTRUE(p$from_opengwas), og_y = isTRUE(p$from_opengwas), scale_x = "beta", steiger = list(ok = FALSE), i2gx = NA_real_, mv = TRUE, exposures = p$exposure_labels, mean_f_each = round(fk, 1),
+       ukb_both = FALSE, og_x = isTRUE(p$from_opengwas), og_y = isTRUE(p$from_opengwas), scale_x = "beta", bin_names = as.list(unlist(p$exposure_labels)[vapply(unlist(exp_ids), function(e) isTRUE(tryCatch(identical(.eff_scale(library_recipe(sub("^lib:", "", e))), "log_or"), error = function(z) FALSE)), TRUE)]), steiger = list(ok = FALSE), i2gx = NA_real_, mv = TRUE, exposures = p$exposure_labels, mean_f_each = round(fk, 1),
        anc_each = lapply(unlist(exp_ids), function(e) tryCatch({ r <- library_recipe(sub("^lib:", "", e)); list(anc = r$facts$ancestry %||% "?", gpop = .gwas_pop(r) %||% r$facts$ancestry %||% "?") }, error = function(z) NULL)),   # Round 123 (I-505)
        flow = tryCatch(snp_flow(p$ledger), error = function(e) NULL), flow_svg = tryCatch(fig_svg(flow_fig(snp_flow(p$ledger))), error = function(e) NULL), popm_each = lapply(unlist(exp_ids), function(e) tryCatch(pop_match(ds_identity(e), ds_identity(out_id)), error = function(err) NULL)))
 }
@@ -166,7 +166,7 @@ mv_context <- function(h, p) {
   L <- cx$ledger$mv %||% list(); thr <- paste(format(unique(unlist(cx$pthr)), scientific = TRUE), collapse = " or ")
   where <- if (!is.null(L$clumped_where)) sprintf(", on %s", L$clumped_where) else ""
   mnm <- .mv_main_lab(cx)   # Round 123 (I-483): the trait, as in the rest of the text
-  cnt <- ""   # the counts are given once, in the results text
+  ld_say <- character(); cnt <- ""   # the counts are given once, in the results text
   if (og) {
     mk <- if (is.null(L$main_id)) 1L else max(1L, mv_main_k(ids, L$main_id))   # Round 122 (I-439)
     # Round 123 (I-485): exposures whose instruments are a list given by the analyst
@@ -176,12 +176,15 @@ mv_context <- function(h, p) {
     pr <- recs[[mk]]$source$params %||% list(); pop <- pr$pop %||% "EUR"
     cl1 <- if (identical(pr$where, "local")) "on this computer with PLINK" else "on the OpenGWAS server"
     prx <- if (isTRUE(L$exposure_proxies)) sprintf("; a missing variant was replaced by a proxy (r2 of at least %s), for the exposures as for the outcome", format(L$proxy_rsq %||% 0.8)) else ""
+    for (nm_ in names(L$proxy_strand)) { t_ <- proxy_ld_text(L$proxy_strand[[nm_]]); if (nzchar(t_)) ld_say <- c(ld_say, sprintf(" For %s:%s", nm_, t_)) }   # Round 134 (A-171)
     pu <- Filter(function(o) isTRUE(o$unchecked > 0), L$proxy_strand); L$proxy_strand <- Filter(function(o) isTRUE(o$n > 0), L$proxy_strand)
     if (length(pu)) prx <- sprintf("%s; it was not checked whether the proxies of %s are themselves palindromic, because %s", prx, paste(sprintf("%s in %s", vapply(pu, function(o) paste(unlist(o$unchecked_ids), collapse = ", "), ""), names(pu)), collapse = "; "), if (isTRUE(pu[[1]]$checked)) "they are not in the LD reference panel" else "the LD reference panel was not installed")
     if (length(L$proxy_strand)) prx <- sprintf("%s; %s left out because the proxy is itself palindromic and allele frequencies did not confirm which allele its effect belongs to", prx, paste(sprintf("%s in %s", vapply(L$proxy_strand, function(o) paste(unlist(o$ids), collapse = ", "), ""), names(L$proxy_strand)), collapse = "; "))   # Round 128 (A-014)
     if (!is.null(L$main) && lst[mk]) return(sprintf("The instruments of the multivariable model were those of %s only. %s The instruments of the other exposures were not added. Every exposure and the outcome were then looked up on OpenGWAS at these instruments%s and aligned to the same effect allele with TwoSampleMR::harmonise_data. ", mnm, lsay(mk), prx))
     if (is.null(L$main) && all(lst)) return(sprintf("%s The instruments of all exposures were pooled, keeping each variant once with its smallest P over the exposures, and clumped jointly (%s, 1000 Genomes %s panel%s). Every exposure and the outcome were then looked up on OpenGWAS at the joint instruments%s and aligned to the same effect allele with TwoSampleMR::harmonise_data. ", paste(vapply(seq_along(ids), lsay, ""), collapse = " "), mv_clump_words(L), pop, where, prx))
     if (is.null(L$main) && any(lst)) cnt <- paste0(" ", paste(vapply(which(lst), lsay, ""), collapse = " "))
+    if (length(ld_say)) cnt <- paste0(cnt, paste(ld_say, collapse = ""))
+    if (isTRUE(L$clump_fallback)) cnt <- paste0(cnt, " The ancestry of the first exposure has no 1000 Genomes panel of its own, so the joint clumping used the European panel, which may not fit it.")   # Round 134 (A-168)
     if (!is.null(L$main)) sprintf("The instruments of the multivariable model were those of %s only, selected at P < %s and clumped when it was downloaded from OpenGWAS (r2 < %s within %s kb, 1000 Genomes %s panel, %s). The instruments of the other exposures were not added. Every exposure and the outcome were then looked up on OpenGWAS at these instruments%s and aligned to the same effect allele with TwoSampleMR::harmonise_data.%s ",
       mnm, format(as.numeric(pr$pval %||% 5e-8), scientific = TRUE), format(pr$r2 %||% 0.001), format(as.numeric(pr$kb %||% 10000), big.mark = ","), pop, cl1, prx, cnt)
     else sprintf("%s instruments were selected at P < %s and clumped on their own when the exposure was downloaded from OpenGWAS (r2 < %s within %s kb, 1000 Genomes %s panel, %s). The instruments of all exposures were pooled, keeping each variant once with its smallest P over the exposures, and clumped again jointly (%s, 1000 Genomes %s panel%s). Every exposure and the outcome were then looked up on OpenGWAS at the joint instruments%s, as in TwoSampleMR::mv_extract_exposures [Hemani 2018], and aligned to the same effect allele with TwoSampleMR::harmonise_data.%s ",
@@ -198,12 +201,12 @@ mv_add_text <- function(txt, mvx) {
     txt$methods <- c(txt$methods, paste(c(vapply(seq_along(ex), function(i) ds_spec_sentence(sprintf("Exposure %d dataset", i), ex[i]), ""), ds_spec_sentence("Outcome dataset", cx$p$out %||% "")), collapse = " ")) }
   txt$methods <- c(txt$methods, paste0("Multivariable MR (MVMR) estimated the direct effect of each exposure on the outcome, conditional on the other exposures in the model [Sanderson 2019]. ",
     if (lib) .mv_inst_text(mvx[[1]]) else "",
-    "Methods: ", paste(c(if ("mvivw" %in% used) sprintf("MVMR-IVW (%s)", .mv_model_text(st$mv_model)), if ("mvegger" %in% used) sprintf("MVMR-Egger, oriented to %s [Rees 2017]", { o <- as.integer(st$mv_orient %||% 1); lb <- mvx[[1]]$labels; if (!is.na(o) && o >= 1L && o <= length(lb)) sprintf("%s (exposure %d)", lb[o], o) else sprintf("exposure %s", format(st$mv_orient %||% 1)) }),
-      if ("mvmedian" %in% used) sprintf("the MVMR median with %s bootstrap iterations [Grant 2021]", format(st$mv_iter %||% 10000)), if ("mvlasso" %in% used) "MVMR-Lasso [Grant 2021]",
-      if ("mvcml" %in% used) sprintf("MVMR-cML, constrained maximum likelihood with BIC selection of invalid variants%s [Lin 2023]", .cml_dp_txt(st$mv_cml_dp, st$mv_cml_pert)),
-      if ("mvivwme" %in% used) "MVMR-IVW allowing for measurement error in the variant-exposure associations [Patel 2023]",
-      if ("mvgrapple" %in% used) sprintf("multivariable GRAPPLE, robust to weak instruments and sample overlap, with %s loss [Wang 2021]", st$gr_loss %||% "tukey"),
-      if ("mvgmm" %in% used) sprintf("the multivariable generalised method of moments (GMM) estimator, robust to weak instruments and overlapping samples%s [Patel 2023]", if (identical(st$mv_gmm_robust, "plain")) ", assuming no pleiotropy" else ", allowing for balanced pleiotropy"),
+    "Methods: ", paste(c(if ("mvivw" %in% used) sprintf("MVMR-IVW (%s)", .mv_model_text(st$mv_model)), if ("mvegger" %in% used) sprintf("MVMR-Egger, oriented to %s, which assumes that the pleiotropic effects are independent of the exposure effects (InSIDE) [Rees 2017]", { o <- as.integer(st$mv_orient %||% 1); lb <- mvx[[1]]$labels; if (!is.na(o) && o >= 1L && o <= length(lb)) sprintf("%s (exposure %d)", lb[o], o) else sprintf("exposure %s", format(st$mv_orient %||% 1)) }),
+      if ("mvmedian" %in% used) sprintf("the MVMR median with %s bootstrap iterations, meant for data in which the valid instruments carry more than half of the weight [Grant 2021]", format(st$mv_iter %||% 10000)), if ("mvlasso" %in% used) "MVMR-Lasso, valid when more than half of the variants are valid or the valid ones form the largest consistent group [Grant 2021]",
+      if ("mvcml" %in% used) sprintf("MVMR-cML, constrained maximum likelihood with BIC selection of invalid variants%s, valid when the valid variants form the largest group, %s and assuming no overlap between the samples of the GWAS [Lin 2023]", .cml_dp_txt(st$mv_cml_dp, st$mv_cml_pert), .cml_starts_txt(st$mv_cml_starts)),
+      if ("mvivwme" %in% used) sprintf("MVMR-IVW allowing for measurement error in the variant-exposure associations (%s) [Zhu 2022]", .mv_model_text(st$mv_model)),
+      if ("mvgrapple" %in% used) sprintf("multivariable GRAPPLE, robust to weak instruments, with %s loss%s [Wang 2021]", st$gr_loss %||% "tukey", if (isTRUE((st$gr_rho_xy %||% 0) != 0)) sprintf(" and an exposure-outcome error correlation of %s for every exposure, which allows for sample overlap", format(st$gr_rho_xy)) else ", assuming no overlap between the exposure and outcome samples (error correlation 0)"),
+      if ("mvgmm" %in% used) sprintf("the multivariable generalised method of moments (GMM) estimator, robust to weak instruments; it allows for overlap between the exposure samples through their correlation and assumes that the outcome sample is separate%s [Patel 2023]", if (identical(st$mv_gmm_robust, "plain")) ", assuming no pleiotropy" else ", allowing for balanced pleiotropy"),
       if ("mvqhet" %in% used) sprintf("Q-statistic minimisation (MR Studio's implementation of MVMR::qhet_mvmr 0.4.9), which estimates the direct effects by minimising Q_A and so is robust to weak instruments, with an additive heterogeneity variance when the minimum exceeds its degrees of freedom and %s [Sanderson 2021]",
         if (identical(st$mv_qhet_ci, "bootstrap")) sprintf("bias-corrected and accelerated bootstrap intervals (%s iterations, boot %s)", format(st$mv_qhet_iter %||% 1000), PIN_BOOT) else "jackknife standard errors (leaving out one variant at a time)")), collapse = "; "),
     ". Instrument strength was assessed with the conditional F statistic of each exposure (values below 10 indicate weak instruments), and heterogeneity with Cochran's Q of the MVMR-IVW fit and with Q_A, which also allows for the uncertainty of the variant-exposure associations [Sanderson 2021]; ", .mv_cov_text(st, mvx[[1]]$labels, mvx[[1]]$cov_source), "."))
@@ -211,8 +214,8 @@ mv_add_text <- function(txt, mvx) {
   # Round 104: the packages, R version and replay check of the multivariable pairs (an MVMR-only report named none of them)
   hasuni <- any(grepl("the replay check was", txt$methods, fixed = TRUE)); sw <- software_sentence(used)
   rp <- paste(unique(vapply(mvx, function(x) x$pay$replay$status %||% "not run", "")), collapse = " / ")
-  txt$methods <- c(txt$methods, if (hasuni) sprintf("%s; the replay check of the multivariable pairs was %s.", sub("^The estimates", "The multivariable estimates", sw), rp) else
-    sprintf("Confidence intervals are %s intervals. %s in %s. Bootstrap-based methods use a fixed seed recorded in each script, and every pair was re-run from its saved scripts in a fresh R session; the replay check was %s.", .pct(mvx[[1]]$ce$ci_level[1] %||% 0.95), sw, R.version.string, rp))
+  txt$methods <- c(txt$methods, if (hasuni) sprintf("%s; the replay check of the multivariable pairs was %s.%s", sub("^The estimates", "The multivariable estimates", sw), rp, if (!any(grepl("use a fixed seed recorded in their scripts", txt$methods, fixed = TRUE)) && !identical(.seed_txt(mvx), "Every")) " Methods that draw random numbers use a fixed seed recorded in their scripts." else "") else
+    sprintf("Confidence intervals are %s intervals. %s in %s. Options of the package functions that are not named here were left at the defaults of the packages or are given in the scripts. %s pair was re-run from its saved scripts in a fresh R session; the replay check was %s.", .pct(mvx[[1]]$ce$ci_level[1] %||% 0.95), sw, R.version.string, .seed_txt(mvx), rp))
   mvk <- sum(grepl("^Figure [0-9]+\\.", txt$legends))   # Round 98: numbering continues after the univariable figures
   for (cx in mvx) {
     mvk <- mvk + 1L; ce <- cx$ce; ex <- unique(ce$exposure_label); iv <- ce[ce$method == "mvivw", , drop = FALSE]
@@ -225,7 +228,7 @@ mv_add_text <- function(txt, mvx) {
     led <- cx$ledger$mv
     txt$results <- c(txt$results, paste0(sprintf("MVMR of %s on %s (%s instruments). Direct effects: %s.", paste(ex, collapse = ", "), cx$p$outName, if (nrow(iv)) as.integer(iv$n_ivs[1]) else as.integer(led$final %||% NA), paste(line, collapse = ". ")),
       if (nzchar(cf)) sprintf(" Conditional F statistics: %s%s.", cf, if (any(cx$cond_f < 10, na.rm = TRUE)) "; at least one is below 10, so the estimates may be biased by weak instruments" else "") else "",
-      .method_notes_txt(cx$pay), q, if (nrow(ic)) sprintf(" The MVMR-Egger intercept was %s (P = %s).", .fnum(ic$estimate[1], 4), .fp(ic$p[1])) else "",
+      { ag <- mv_agree(ce); if (length(ag$text)) paste0(" ", paste(ag$text, collapse = " ")) else "" }, .method_notes_txt(cx$pay), q, if (nrow(ic)) sprintf(" The MVMR-Egger intercept was %s (P = %s).", .fnum(ic$estimate[1], 4), .fp(ic$p[1])) else "",
       if (!is.null(led$main) && !isTRUE(cx$simulated)) sprintf(" Of the %d instruments of %s, %d had every exposure and the outcome.", as.integer(led$union), .mv_main_lab(cx), as.integer(led$final)) else if (!is.null(led$union) && !isTRUE(cx$simulated)) sprintf(" Of %d candidate instruments (%s), %d remained after joint clumping and %d had every exposure and the outcome.", as.integer(led$union), paste(sprintf("%s %d", if (length(cx$labels) == length(led$exposures)) cx$labels else led$exposures, as.integer(led$own)), collapse = ", "), as.integer(led$clumped), as.integer(led$final)) else ""))
     txt$legends <- c(txt$legends, sprintf("Figure %d. Direct effects of %s on %s from multivariable MR: for each exposure, the estimate and %s confidence interval of each method, conditional on the other exposures. The usual exposure-outcome scatter plot does not apply, because each variant has an effect on every exposure; the multivariable scatter plot of outcome associations against their fitted values is in the supplementary figures.%s", mvk, paste(ex, collapse = ", "), cx$p$outName, .pct((cx$ce$ci_level %||% 0.95)[1]), .no_ci_txt(cx$ce)), "")
   }
@@ -241,9 +244,21 @@ mv_add_text <- function(txt, mvx) {
   if (!length(src) && !any(startsWith(txt$availability, "No external data"))) txt$availability <- c(AVAIL_SIM, txt$availability)   # Round 104: was empty in an MVMR-only report
   txt$availability <- unique(c(txt$availability, AVAIL_SCRIPTS))
   txt$limitations <- c(txt$limitations, "Multivariable MR estimates are direct effects conditional on the exposures included in the model; they change if exposures are added or removed, and they assume that each variant affects the outcome only through the exposures in the model.", vapply(unique(unlist(lapply(mvx, .mv_main_lab))), function(z) sprintf(MV_MAIN_LIMIT, z), "", USE.NAMES = FALSE), .mv_cov_limit(mvx),
-    unlist(lapply(mvx, function(cx) { q <- cx$q; if (length(q) && is.numeric(q[[1]]$p) && isTRUE(q[[1]]$p < 0.05)) sprintf("In the multivariable model of %s on %s, Cochran's Q showed more heterogeneity than chance allows (P = %s), which usually reflects pleiotropy not explained by the exposures in the model; the pleiotropy-robust multivariable methods estimate the direct effects under weaker assumptions.", paste(cx$labels, collapse = ", "), cx$p$outName, .fp(q[[1]]$p)) })))   # Round 116 (I-8): follows what was used
+    unlist(lapply(mvx, function(cx) { q <- cx$q; if (length(q) && is.numeric(q[[1]]$p) && isTRUE(q[[1]]$p < 0.05)) sprintf("In the multivariable model of %s on %s, Cochran's Q showed more heterogeneity than chance allows (P = %s), which usually reflects pleiotropy not explained by the exposures in the model; %s.", paste(cx$labels, collapse = ", "), cx$p$outName, .fp(q[[1]]$p), if (length(setdiff(cx$methods, "mvivw"))) "the other multivariable methods that were run estimate the direct effects under different assumptions and should be compared" else "no pleiotropy-robust multivariable method (such as MVMR-Egger or the multivariable median) was run") })))   # Round 116 (I-8): follows what was used
   txt
 }
+#' Round 134 (A-240): for each exposure, the multivariable methods that lead to another conclusion than MVMR-IVW (one interval includes no effect and the other
+#' does not, or both exclude it in opposite directions). NULL when there is nothing to compare.
+mv_agree <- function(ce) { if (is.null(ce) || !nrow(ce)) return(NULL); lb <- if (is.null(ce$exposure_label)) ce$exposure_id else ce$exposure_label; if (!is.null(ce$estimand)) { k <- ce$estimand %in% c("direct_effect", "causal_effect"); ce <- ce[k, , drop = FALSE]; lb <- lb[k] }
+  sg <- ifelse(is.finite(ce$ci_lower) & is.finite(ce$ci_upper), ifelse(ce$ci_lower > 0, 1, ifelse(ce$ci_upper < 0, -1, 0)), NA); tx <- nm <- character()
+  for (x in unique(lb)) { i <- which(lb == x & ce$method == "mvivw" & !is.na(sg))[1]; o <- which(lb == x & ce$method != "mvivw" & !is.na(sg)); if (is.na(i) || !length(o)) next
+    d <- o[sg[o] != sg[i]]; f <- function(j) .and_join(.short_mv(ce$method[j])); s <- function(j) if (length(j) == 1L) "" else "s"
+    nm <- c(nm, sprintf("%s: %d of %d other method%s agree%s with MVMR-IVW", x, length(o) - length(d), length(o), if (length(o) == 1L) "" else "s", if (length(o) == 1L || length(o) - length(d) == 1L) "s" else "")); if (!length(d)) next
+    z <- d[sg[d] == 0]; w <- d[sg[d] != 0]
+    tx <- c(tx, if (sg[i] == 0) sprintf("The methods do not agree for %s: the confidence interval of MVMR-IVW includes no effect, but %s of %s %s not.", x, if (length(w) == 1L) "that" else "those", f(w), if (length(w) == 1L) "does" else "do") else
+      sprintf("The methods do not agree for %s: MVMR-IVW gave a clear direct effect, but %s.", x, paste(c(if (length(z)) sprintf("the confidence interval%s of %s include%s no effect", s(z), f(z), if (length(z) == 1L) "s" else ""), if (length(w)) sprintf("%s gave a clear effect in the other direction", f(w))), collapse = ", and "))) }
+  if (!length(nm)) return(NULL)
+  list(nums = paste(nm, collapse = "; "), text = if (length(tx)) c(tx, "This conclusion depends on the method and should be interpreted with caution.") else character()) }
 .short_mv <- function(m) unname(c(mvivw = "MVMR-IVW", mvegger = "MVMR-Egger", mvmedian = "MVMR median", mvlasso = "MVMR-Lasso", mvqhet = "MVMR Q-min", mvcml = "MVMR-cML", mvivwme = "MVMR-IVW (ME)", mvgmm = "MVMR GMM", mvgrapple = "MVMR GRAPPLE")[m])
 
 # ---- Round 55: covariances of the variant-exposure associations from individual-level data (as MVMR::snpcov_mvmr, corrected) ----
@@ -345,11 +360,13 @@ ogw_mv_find <- function(exp_ids, out_id, root = studies_root(), r2 = check_opt("
   if (any(want == "?")) return(NULL)
   wp <- .mv_prx(tryCatch(library_recipe(ou, root)$source$params, error = function(z) NULL))   # Round 123 (I-496)
   mk <- if (main) want[main] else ""   # Round 122 (I-439): a set made from one exposure's instruments is another set, whatever the joint clumping
-  for (nm in list.dirs(library_dir(root), recursive = FALSE, full.names = FALSE)) {
+  for (nm in grep("^[.]", list.dirs(library_dir(root), recursive = FALSE, full.names = FALSE), value = TRUE, invert = TRUE)) {
     r <- tryCatch(jsonlite::fromJSON(file.path(library_dir(root), nm, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
     if (is.null(r) || !identical(r$source$type, "opengwas_mv") || is.null(r$source$exposure_proxies)) next   # Round 116 (I-18): a set built before exposures were looked up through proxies is built again
     # Round 128 (A-014): a set that used proxies before they were checked is built again, also once the panel that was missing is installed
+    if (prx_used(r) && is.null(r$source$proxy_ld) && !all(vapply(c(ex, ou), function(n_) identical(ld_pop_for(tryCatch(library_recipe(n_, root)$facts$ancestry, error = function(e) NA)), "EUR"), TRUE))) next   # Round 134 (A-171): proxies of a non-European dataset were not checked in its own panel
     if (prx_used(r) && (is.null(r$source$proxy_strand) || (length(r$source$proxy_no_panel) && all(vapply(unlist(r$source$proxy_no_panel), .panel_ready, TRUE))))) next
+    if (!isTRUE(r$source$exposure_scale_key) && any(vapply(ex, function(n_) { q <- tryCatch(library_recipe(n_, root), error = function(e) NULL); length(q$scale_history) > 0L || !is.null(q$scale_conversion) }, TRUE))) next   # Round 134 (A-194): a set of an earlier build does not say on which scale a converted exposure was
     if (!identical(r$source$main_key %||% "", mk)) next
     if (!identical(.mv_prx(r$source$params), wp)) next
     jc <- r$source$joint_clump; if (!main && !isTRUE(all.equal(as.numeric(c(jc$r2 %||% 0.001, jc$kb %||% 10000)), as.numeric(c(r2, kb))))) next
@@ -374,9 +391,9 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
   U <- do.call(rbind, lapply(if (main) main else seq_len(K), function(k) { x <- ds[[k]]$data; data.frame(key = x$snp, ea = x$ea, oa = x$oa, eaf = if ("eaf" %in% names(x)) x$eaf else NA_real_, p = x$p, from = k, stringsAsFactors = FALSE) }))
   U <- U[order(U$p), , drop = FALSE]; U <- U[!duplicated(U$key) & grepl("^rs[0-9]+$", U$key), , drop = FALSE]; led <- list(exposures = ex, own = vapply(ds, function(x) nrow(x$data), 1L), union = nrow(U), clump_r2 = r2, clump_kb = kb)
   if (main) { led$clump_r2 <- led$clump_kb <- NULL; led$main <- ex[main]; led$main_id <- paste0("lib:", ex[main]) } else {
-  pop <- ld_pop_for(ds[[1]]$recipe$facts$ancestry); if (is.na(pop)) pop <- "EUR"
+  pop <- ld_pop_for(ds[[1]]$recipe$facts$ancestry); led$clump_fallback <- is.na(pop); if (is.na(pop)) pop <- "EUR"   # Round 134 (A-168): said in the log
   local <- if (is.null(panel)) !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), paste0(pop, ".bed"))) else isTRUE(panel)
-  .say(sprintf("Clumping %s candidate variants jointly (r\u00b2 < %s within %s kb, %s panel) on %s", format(nrow(U), big.mark = ","), format(r2, scientific = FALSE), format(kb, big.mark = ",", scientific = FALSE), pop, if (local) "this computer with PLINK" else "the OpenGWAS server"), "Variants close together on a chromosome are inherited together; keeping one per region makes the instruments independent.")
+  .say(sprintf("Clumping %s candidate variants jointly (r\u00b2 < %s within %s kb, %s panel) on %s", format(nrow(U), big.mark = ","), format(r2, scientific = FALSE), format(kb, big.mark = ",", scientific = FALSE), pop, if (local) "this computer with PLINK" else "the OpenGWAS server"), paste0("Variants close together on a chromosome are inherited together; keeping one per region makes the instruments independent.", if (isTRUE(led$clump_fallback)) " The ancestry of the first exposure has no 1000 Genomes panel of its own, so the European panel is used, which may not fit it." else ""))
   keep <- if (local) { cl <- ld_clump_here(U$key, U$p, r2, kb, pop); cl$variant_id[cl$status == "index"] } else .ogw_do(backend$clump(U$key, U$p, r2, kb, pop, jwt))
   U <- U[U$key %in% keep, , drop = FALSE]; led$clumped <- nrow(U); led$clumped_where <- if (local) "this computer" else "OpenGWAS server"
   }
@@ -392,7 +409,7 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
     # download (before, exposures were looked up without proxies, which lost e.g. 117 of 227 joint instruments for a HapMap-imputed BMI GWAS)
     raw <- .ogw_do(backend$outcome(U$key, ids[k], prx_on, prx_rsq, prx_maf, jwt))
     np[k] <- if (is.data.frame(raw) && all(c("target_snp.outcome", "SNP") %in% names(raw))) sum(!is.na(raw$target_snp.outcome) & nzchar(raw$target_snp.outcome) & raw$target_snp.outcome != raw$SNP) else 0L
-    tx <- .ogw_std(raw); pc <- pal_proxy_check(tx, ds[[k]]$dir, ds[[k]]$recipe$facts$ancestry); tx <- pc$d; if (!is.null(pc$out)) { ps[[k]] <- pc$out; np[k] <- np[k] - pc$out$n }
+    tx <- .ogw_std(raw); pc <- pal_proxy_check(tx, ds[[k]]$dir, ds[[k]]$recipe$facts$ancestry, rsq = prx_rsq); tx <- pc$d; if (!is.null(pc$out)) { ps[[k]] <- pc$out; np[k] <- np[k] - pc$out$n - as.integer(pc$out$ld$n %||% 0L) }
     absent[k] <- sum(!(d$variant_id %in% tx$key))   # Round 122 (I-437): not found is told apart from left out at alignment
     H <- al(tx); m <- if (is.null(H)) rep(NA_integer_, nrow(d)) else match(d$variant_id, H$SNP); found[k] <- sum(!is.na(m))
     d[[sprintf("beta_x_%d", k)]] <- if (is.null(H)) NA_real_ else H$beta.outcome[m]; d[[sprintf("se_x_%d", k)]] <- if (is.null(H)) NA_real_ else H$se.outcome[m]
@@ -406,31 +423,34 @@ ogw_mv_build <- function(exp_ids, out_id, jwt, offline = FALSE, root = studies_r
   if (identical(od$recipe$facts$eaf_fill, "panel") && nrow(ty) && !any(is.finite(ty$eaf))) {   # Round 122 (I-436)
     fq <- ld_panel_freq_cached(od$dir, ty$key, ld_pop_for(od$recipe$facts$ancestry)); i <- match(ty$key, fq$SNP); ea <- toupper(ty$ea); oa <- toupper(ty$oa)
     ty$eaf <- ifelse(!is.na(i) & ea == fq$A1[i] & oa == fq$A2[i], fq$MAF[i], ifelse(!is.na(i) & ea == fq$A2[i] & oa == fq$A1[i], 1 - fq$MAF[i], NA_real_)) }
-  pc <- pal_proxy_check(ty, od$dir, od$recipe$facts$ancestry, identical(od$recipe$facts$eaf_fill, "panel")); ty <- pc$d; if (!is.null(pc$out)) ps[[K + 1L]] <- pc$out
+  pc <- pal_proxy_check(ty, od$dir, od$recipe$facts$ancestry, identical(od$recipe$facts$eaf_fill, "panel"), rsq = prx_rsq); ty <- pc$d; if (!is.null(pc$out)) ps[[K + 1L]] <- pc$out
   H <- al(ty); m <- if (is.null(H)) rep(NA_integer_, nrow(d)) else match(d$variant_id, H$SNP)
   d$beta_y <- if (is.null(H)) NA_real_ else H$beta.outcome[m]; d$se_y <- if (is.null(H)) NA_real_ else H$se.outcome[m]
   cvy <- od$recipe$scale_conversion; if (!is.null(cvy)) { cv <- scale_to_logodds(d$beta_y, d$se_y, as.numeric(cvy$k)); d$beta_y <- cv$beta; d$se_y <- cv$se }   # Round 119 (I-291)
-  d$n_y <- if (!is.null(H) && "samplesize.outcome" %in% names(H)) H$samplesize.outcome[m] else NA_real_
+  ny <- if (!is.null(H) && "samplesize.outcome" %in% names(H)) H$samplesize.outcome[m] else rep(NA_real_, nrow(d))
+  d$n_y <- ifelse(is.finite(ny), ny, suppressWarnings(as.numeric(od$recipe$facts$n %||% NA)))   # Round 134 (A-199): as for the exposures
   d$mr_keep <- stats::complete.cases(d[, c(sprintf("beta_x_%d", seq_len(K)), sprintf("se_x_%d", seq_len(K)), "beta_y", "se_y")])
   led$found <- found; led$found_outcome <- sum(!is.na(m)); led$final <- sum(d$mr_keep); led$exposure_proxies <- prx_on; led$proxy_rsq <- prx_rsq; led$found_by_proxy <- np
-  names(ps) <- c(ex, ou); led$proxy_strand <- Filter(function(o) isTRUE(o$n > 0) || isTRUE(o$unchecked > 0), ps)
+  names(ps) <- c(ex, ou); led$proxy_strand <- Filter(function(o) isTRUE(o$n > 0) || isTRUE(o$unchecked > 0) || !is.null(o$ld), ps)
   led$left_out_by_exposure <- as.list(stats::setNames(nrow(d) - absent - found, ex)); led$missing_outcome <- sum(!(d$variant_id %in% ty$key)); led$left_out_outcome <- nrow(d) - led$missing_outcome - led$found_outcome   # Round 122 (I-437)
   led$missing_by_exposure <- as.list(stats::setNames(absent, ex))   # Round 116 (I-18/I-20): what each exposure lacked, for the Check screen
   # 4. keep it in the Data library
   .say(sprintf("Aligned the alleles of every exposure and the outcome: %d of %d joint instruments have all of them; saved in the Data library", sum(d$mr_keep), nrow(d)), "Effects are aligned to the same allele before they are compared; ambiguous palindromic variants are aligned by allele frequency or dropped.")
   suf <- if (main) substr(sprintf(" with instruments of %s", ex[main]), 1, 45) else if (isTRUE(all.equal(c(r2, kb), c(CHECK_OPTS$mv_r2, CHECK_OPTS$mv_kb)))) "" else sprintf(" r2 %s %s kb", format(r2, scientific = FALSE), format(kb, scientific = FALSE))
+  have <- ogw_mv_find(exp_ids, out_id, root, r2, kb, main); if (!is.null(have)) return(list(name = as.character(have), reused = TRUE))   # Round 134 (A-349): another job saved it meanwhile
   nm <- clean_study_name(paste0(substr(sprintf("MV %s on %s", paste(ex, collapse = " + "), ou), 1, 90 - nchar(suf)), suf)); base <- nm; i <- 2L
   while (dir.exists(file.path(library_dir(root), nm))) { nm <- sprintf("%s %d", base, i); i <- i + 1L }
   vc <- values_check(data.frame(beta = d$beta_y, se = d$se_y), identical(od$recipe$facts$kind, "binary"))   # Round 116 (I-21)
   if (length(vc$block)) stop("OpenGWAS returned outcome values at the joint instruments that cannot be right, so the multivariable set was not saved. ", paste(vc$block, collapse = " "), " Choose another copy of the outcome GWAS.", call. = FALSE)
-  dest <- file.path(library_dir(root), nm); dir.create(dest, recursive = TRUE)
+  dest <- lib_partial(file.path(library_dir(root), nm)); on.exit(unlink(dest, recursive = TRUE), add = TRUE)   # Round 134 (A-354): saved in one step
   lib_table_write(d, dest, "standardised")
   rec <- list(trait = nm, role = "multivariable", usable_as_exposure = FALSE, usable_as_outcome = FALSE, usable_in_runs = FALSE,
               facts = list(name = nm, kind = od$recipe$facts$kind %||% "continuous", ancestry = ds[[1]]$recipe$facts$ancestry, n = od$recipe$facts$n),
               original = list(sha256 = digest::digest(d, algo = "sha256")), rows_kept = nrow(d), ledger = led,
-              source = list(type = "opengwas_mv", exposure_proxies = prx_on, proxy_strand = TRUE, proxy_no_panel = as.list(unique(unlist(lapply(ps, function(o) if (identical(o$checked, FALSE)) o$pop)))), exposures = as.list(ids), exposure_names = as.list(ex), exposure_sha = as.list(vapply(ds, function(x) x$recipe$original$sha256 %||% "", "")),
-                            outcome = oid, outcome_name = ou, outcome_sha = .mv_key(ou, root), params = op, clumping = led$clumped_where, joint_clump = if (main) NULL else list(r2 = r2, kb = kb), main_key = if (main) .mv_key(ex[main], root) else "", downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), packages = .ogw_versions()))
+              source = list(type = "opengwas_mv", exposure_proxies = prx_on, proxy_strand = TRUE, proxy_ld = TRUE, proxy_no_panel = as.list(unique(unlist(lapply(ps, function(o) c(if (identical(o$checked, FALSE)) o$pop, if (identical(o$ld$checked, FALSE)) o$ld$pop))))), exposures = as.list(ids), exposure_names = as.list(ex), exposure_sha = as.list(unname(vapply(ex, .mv_key, "", root = root))), exposure_scale_key = TRUE,
+                            outcome = oid, outcome_name = ou, outcome_sha = .mv_key(ou, root), params = op, clumping = led$clumped_where, joint_clump = if (main) NULL else list(r2 = r2, kb = kb, pop = pop, fallback = isTRUE(led$clump_fallback)), main_key = if (main) .mv_key(ex[main], root) else "", downloaded_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), packages = .ogw_versions()))
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  lib_dataset_place(dest, file.path(library_dir(root), nm))
   list(name = nm, reused = FALSE, ledger = led)
 }
 #' The multivariable input from a prepared OpenGWAS set (the same structure as library_mv_input()).
@@ -497,6 +517,7 @@ mv_overlap_set <- function(h, a, b, answer, r = NULL, r_note = NULL, note = NULL
   pr <- mv_overlap_prior(h, a, b); if (.ovl_conflict(pr, answer)) { nt <- trimws(substr(gsub("[[:cntrl:]]+", " ", as.character(note %||% "")), 1, 500))   # Round 118 (I-106)
     if (!nzchar(nt)) stop(sprintf("This differs from your answer on the Check step (%s). Say why in the note, or keep the same answer.", .ovl_say(pr)))
     e$note <- nt; e$differs_from <- pr }
+  if (answer == "known") { dr <- suppressWarnings(as.numeric(if (identical(old$answer, "some")) old$r else old$r_data)); if (length(dr) == 1L && is.finite(dr)) { e$r_data <- dr; if (abs(dr) >= 0.05 && abs(r) >= 0.05 && sign(dr) != sign(r)) e$r_warn <- sprintf("The sign differs from the correlation calculated from the two datasets (%.2f). The sign must follow the coding of both traits as in the datasets.", dr) } }   # Round 134 (A-246)
   if (answer == "known") { e$r <- r; e$r_source <- sprintf("known value entered by the analyst%s", if (nzchar(trimws(r_note %||% ""))) paste0(" (", trimws(substr(r_note, 1, 300)), ")") else "") }
   ov[[k]] <- e; .mvo_write(h, ov)
 }

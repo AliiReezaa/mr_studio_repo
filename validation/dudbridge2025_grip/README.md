@@ -30,6 +30,9 @@ ratios and limits to the 2 decimals printed, standard errors to the 3 significan
 
 Result: PASSED.
 
+The limits above are estimate +/- 1.96 SE, as in the paper. In a study, MR Studio takes the interval of MR-GRIP from the t distribution with
+k - 2 degrees of freedom, like the P value of the package, so it is slightly wider (0.95 to 1.13 and 1.07 to 2.27 for the adjusted version).
+
 ## Part B (diagnostic): the same analysis with instruments from OpenGWAS
 
 | Method | Paper OR (95% CI), SE | MR Studio OR, SE | Within paper CI |

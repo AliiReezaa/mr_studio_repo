@@ -47,7 +47,7 @@ watch_parent <- function() {
     shiny::stopApp()
     return(invisible())
   }
-  later::later(watch_parent, if (.Platform$OS.type == "unix") 2 else 10)
+  engine_after(watch_parent, if (.Platform$OS.type == "unix") 2 else 10)
 }
 
 # The screen (see studio_core.R and app.R). Contracts v1.1 code is loaded once at start-up.
@@ -85,7 +85,7 @@ ui <- mr_ui_for(args_dir)
 server <- mr_server(args_dir)
 
 app <- shiny::shinyApp(ui, server, onStart = function() {
-  later::later(watch_parent, 2)
+  engine_after(watch_parent, 2)
   later::later(function() {
     cat(jsonlite::toJSON(list(ready = TRUE, port = port, pid = Sys.getpid()), auto_unbox = TRUE), "\n", sep = "")
     flush(stdout())

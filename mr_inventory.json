@@ -884,7 +884,7 @@
    "min_traits_total": 2,
    "min_ivs_hard": "3",
    "min_ivs_recommended": "≤25 for speed",
-   "max_ivs": "30",
+   "max_ivs": "30 in the package; MR Studio runs it with 4 to 16",
    "iv_rule_source": "package code (verified 2026-10-25)",
    "instrument_source": "clumped_independent",
    "needs_full_sumstats": "N",

@@ -633,6 +633,12 @@ jobs:
           cp -R "$CTDIR"/run11-*/P01_pair/. "$GITHUB_WORKSPACE/results-${{ matrix.id }}/script-pair/" || true
           exit $RC
 
+      - name: One fixed study with every method (its numbers are compared across the systems below)
+        # Round 134: information for the comparison; a method that stops is listed in fixed_study_info.txt
+        continue-on-error: true
+        timeout-minutes: 20
+        run: OMP_NUM_THREADS=1 "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/fixed_study.R --args . "results-${{ matrix.id }}"
+
       - name: Screen logic and server tests (study, pair, run, results)
         # Round 119 (I-176): started in the background after the build number is recorded (see "Start the screen logic and server
         # tests"); this step waits for the result, prints the whole log and fails the build on any failure or a run that did not finish
@@ -709,3 +715,6 @@ jobs:
         run: python3 prototype/ci/compare_results.py reports
       - name: Compare generated scripts and their results across operating systems
         run: python3 prototype/ci/compare_scripts.py reports
+      - name: Compare the fixed study of all methods across operating systems (report only)
+        continue-on-error: true
+        run: python3 prototype/ci/compare_fixed_study.py reports

@@ -33,7 +33,7 @@ now lists the exposure with its number of instruments.
 2. Choose **Use as outcome**, and pick `LDL cholesterol` as the exposure whose instruments are looked up.
 3. Keep **If an instrument is missing, use a proxy** on (minimum r² 0.8), name it, for example `CHD for LDL`, and download.
 
-Only the LDL instruments are looked up in the CHD GWAS, so this outcome can be paired only with `LDL cholesterol`.
+Only the LDL instruments are looked up in the CHD GWAS now. If you pair this outcome with another OpenGWAS exposure later, MR Studio looks it up again for that exposure.
 
 ## 4. Create the study
 
@@ -102,7 +102,7 @@ method in a fresh R session and confirms that the numbers are the same.
 
 ## Next steps
 
-- Add more outcomes or exposures (download each outcome for its exposure, as in step 3).
+- Add more outcomes or exposures (one download of each outcome is enough: MR Studio looks it up again for every other OpenGWAS exposure).
 - For multivariable MR, for example LDL cholesterol and triglycerides together, download each exposure from OpenGWAS and choose
   **Which of several factors really matters?**; MR Studio looks up every instrument in every exposure and the outcome itself.
 - For LD score regression, CAUSE, MRlap, MR-APSS and LHC-MR, choose **Complete GWAS** for `ieu-a-300` and `ieu-a-7` (or use the buttons

@@ -11,6 +11,8 @@ result). BiDirCDcML works on standardised effects (per SD), BiDirMRcML on the pe
 
     Rscript --vanilla validation/xue2022_bidir_cml/run_validation.R
 
-Result: PASSED. (1) The script equals the package called directly on the same union, for all 16 numbers (largest difference 1e-16).
-(2) On the simulated traits B (0.25 forward, 0.10 back; 80 variants) BiDirMRcML gives 0.274 and 0.118, whose intervals cover both.
+Result: PASSED. (1) The script equals the package called directly on the same union: the 8 numbers without data
+perturbation to 3e-9, and the 8 with it to 0.22 standard errors, the Monte Carlo error of 100 perturbations (since Round 134 MR Studio
+also starts every fit from random points, so the random numbers differ).
+(2) On the simulated traits B (0.25 forward, 0.10 back; 80 variants) BiDirMRcML gives 0.275 and 0.117, whose intervals cover both.
 The paper's applications use genome-wide data for 16 traits that are not bundled, so they are not reproduced here.

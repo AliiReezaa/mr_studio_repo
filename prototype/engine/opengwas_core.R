@@ -546,16 +546,22 @@ ogw_meta <- function(id, jwt, backend = ogw_backend()) {
   if (any(dup & !bad_allele & !bad_num)) w <- c(w, sprintf("%d repeated %s dropped.", sum(dup & !bad_allele & !bad_num), if (sum(dup & !bad_allele & !bad_num) == 1) "variant was" else "variants were"))
   list(d = d[keep, , drop = FALSE], warnings = w, dropped = n0 - sum(keep))
 }
-.ogw_write <- function(name, d, rec, root) {
+#' Round 134 (A-349, A-354): `extra` holds the other tables of the dataset, saved with it in one step. A dataset of the same source and settings that another job
+#' saved in the meantime is used, as at the start of a download.
+.ogw_write <- function(name, d, rec, root, extra = list()) {
   dest <- file.path(library_dir(root), name)
   p <- study_path_problem(library_dir(root)); if (!is.null(p)) stop(p, call. = FALSE)
   vc <- values_check(d, identical(rec$facts$kind, "binary"))   # Round 116 (I-21): never save a table whose values cannot be right
   if (length(vc$block)) stop("OpenGWAS returned values for ", rec$source$id %||% name, " that cannot be right, so nothing was saved. ", paste(vc$block, collapse = " "), " On the Data step, choose another copy of this GWAS (the same study under another dataset ID) and prepare again; the other pairs of the study are not affected.", call. = FALSE)
   if (length(vc$review)) rec$warnings <- c(rec$warnings, as.list(vc$review))
-  dir.create(dest, recursive = TRUE)
+  final <- dest; dest <- lib_partial(final); on.exit(unlink(dest, recursive = TRUE), add = TRUE)   # Round 134 (A-338)
   out <- lib_table_write(d, dest, "standardised")
   rec$original$bytes <- file.size(out); rec$original$sha256 <- sha256_file(out)
   atomic_write_text(file.path(dest, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  for (k in names(extra)) lib_table_write(extra[[k]], dest, k)
+  if (lib_taken(final)) { old <- tryCatch(jsonlite::fromJSON(file.path(final, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
+    if (!is.null(old) && identical(old$source$id, rec$source$id) && identical(old$source$role, rec$source$role) && .ogw_same(old$source$params, rec$source$params)) { old$reused <- TRUE; return(old) } }
+  lib_dataset_place(dest, final)
   rec
 }
 .ogw_same <- function(a, b) isTRUE(all.equal(unclass(a), unclass(b)))
@@ -692,15 +698,19 @@ ogw_listed <- function(params) if (identical(params$where, "list")) strsplit(as.
 ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NULL, name = NULL, offline = FALSE, root = studies_root(), backend = ogw_backend(), where = "server", replace = "", search = NULL, snps = NULL, list_source = "") {
   a <- .ogw_exposure_args(id, jwt, p, r2, kb, pop, offline, backend, where, snps, list_source); where <- a$where; meta <- a$meta; pop <- a$pop; params <- a$params
   nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (where == "server") 60L else 48L), switch(where, local = " clumped here", server_live = " live clump", list = " listed SNPs", "")) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
-  dest <- file.path(library_dir(root), nm)
-  if (dir.exists(dest)) {
+  dest <- file.path(library_dir(root), nm); swap <- FALSE
+  if (lib_taken(dest)) {
     old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
     # Round 109: the same window searched again with another cut point replaces the download it just made (same dataset, same name)
-    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && identical(replace, nm)) unlink(dest, recursive = TRUE) else
+    if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "exposure") && identical(replace, nm)) swap <- TRUE else
     stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)
   }
   b <- .ogw_prev_take("exposure", id, params) %||% .ogw_exposure_build(id, jwt, a, p, r2, kb, backend)
+  if (swap) {   # Round 134 (A-121): the replaced download is set aside until the new one is saved, and put back when that fails
+    aside <- file.path(library_dir(root), paste0(".", nm, ".", Sys.getpid(), ".old")); saved <- FALSE; unlink(aside, recursive = TRUE)
+    if (!file.rename(dest, aside)) stop("The earlier download \"", nm, "\" could not be replaced. A file in it may be open in another program.", call. = FALSE)
+    on.exit(if (saved) unlink(aside, recursive = TRUE) else { unlink(dest, recursive = TRUE); file.rename(aside, dest) }, add = TRUE) }
   d <- b$d; std <- b$std; cand <- b$cand; sel <- b$sel; alt <- b$alt; crec <- b$crec; w <- b$w
   if (!is.finite(meta$sample_size)) w <- c(w, "The catalogue does not give a sample size for this dataset.")
   rec <- list(trait = nm, role = "exposure",
@@ -714,12 +724,8 @@ ogw_get_exposure <- function(id, jwt, p = 5e-8, r2 = 0.001, kb = 10000, pop = NU
                             packages = .ogw_versions(), search = search, note = if (where == "list") "The instruments are the variants listed by the analyst (params: snps); their associations with the exposure were read from this dataset (ieugwasr::associations without proxies). No P-value threshold and no clumping was applied by MR Studio." else if (where == "local") "Every variant below the threshold was downloaded without clumping (ieugwasr::tophits, clump = 0) and clumped on this computer with PLINK against the 1000 Genomes reference panel of the chosen population. The Data library table candidates (candidates.parquet) holds the downloaded variants and instrument_selection (instrument_selection.parquet) the status of each." else if (where == "server_live") "Instruments clumped live on the OpenGWAS server (ieugwasr::tophits with force_server = TRUE) against the 1000 Genomes reference panel of the chosen population." else if (ogw_stored_clumps(params)) "Instruments taken from the stored, pre-computed clumps of OpenGWAS (ieugwasr::tophits with the default settings uses preclumped = 1), made against the 1000 Genomes reference panel of the chosen population." else "Instruments clumped on the OpenGWAS server (ieugwasr::tophits) against the 1000 Genomes reference panel of the chosen population."))
   if (!is.null(crec)) rec$clump <- crec
   if (!is.null(b$lrec)) rec$listed <- b$lrec
-  rec <- .ogw_write(nm, std, rec, root)
-  if (!is.null(sel)) {
-    dest <- file.path(library_dir(root), nm)
-    lib_table_write(cand, dest, "candidates"); lib_table_write(sel, dest, "instrument_selection")
-    if (!is.null(alt)) lib_table_write(alt, dest, "instrument_selection_ties")
-  }
+  rec <- .ogw_write(nm, std, rec, root, extra = if (!is.null(sel)) Filter(Negate(is.null), list(candidates = cand, instrument_selection = sel, instrument_selection_ties = alt)) else list())
+  if (swap) saved <- TRUE
   rec
 }
 
@@ -795,8 +801,8 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   dest <- file.path(library_dir(root), nm)
   # Round 116 (I-27): with no name given, an earlier lookup with the same content is reused whatever it is called: the same outcome
   # dataset, the same exposure instruments (by checksum) and the same proxy settings (it saves minutes of proxy searches on OpenGWAS)
-  if ((is.null(name) || !nzchar(name)) && !dir.exists(dest)) { same <- .ogw_find_lookup(id, params, root); if (!is.null(same)) { same$reused <- TRUE; same$reused_from <- same$trait; return(same) } }
-  if (dir.exists(dest)) {
+  if ((is.null(name) || !nzchar(name)) && !lib_taken(dest)) { same <- .ogw_find_lookup(id, params, root); if (!is.null(same)) { same$reused <- TRUE; same$reused_from <- same$trait; return(same) } }
+  if (lib_taken(dest)) {
     old <- tryCatch(jsonlite::fromJSON(file.path(dest, "recipe.json"), simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(old) && identical(old$source$id, id) && identical(old$source$role, "outcome") && .ogw_same(old$source$params, params)) { old$reused <- TRUE; return(old) }
     stop("A dataset named \"", nm, "\" is already in the Data library, with other settings or another source. Choose another name.", call. = FALSE)

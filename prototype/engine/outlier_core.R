@@ -186,6 +186,11 @@ OUTLIER_METHODS_TEXT <- paste(
   "A set was eligible if it removed at most 20% of the instruments and left at least 5. Each eligible set was analysed again with IVW, MR-Egger and the weighted median (and MR-PRESSO when its global test had started the analysis).",
   "A rule fixed before the results were seen chose among them without using the causal estimates: the eligible set that removed the fewest variants after which every starting signal had P of 0.05 or above (ties broken by agreement between detectors, then by the fall in Q beyond the number of variants removed); otherwise the set with the largest such fall; otherwise all instruments were kept.",
   "The analyst reviewed the choice before it was adopted. The primary analysis used all instruments [Burgess 2023].")
+#' Round 134 (A-108): the text said "reviewed" also while the choice was still awaiting review, against the Results. ols: the outlier analyses of the pairs.
+outlier_methods_text <- function(ols) {
+  w <- vapply(ols, function(o) identical(o$review, "awaiting review"), TRUE); if (!any(w)) return(OUTLIER_METHODS_TEXT)
+  sub("The analyst reviewed the choice before it was adopted.", if (all(w)) "The choice of the rule was not yet reviewed by the analyst." else sprintf("The analyst reviewed the choice in %d of %d pairs; in the others the choice of the rule was not yet reviewed.", sum(!w), length(w)), OUTLIER_METHODS_TEXT, fixed = TRUE)
+}
 
 outlier_results_text <- function(ol, ce, sc) {
   lab <- function(set) { r <- Filter(function(x) identical(x$set, set), ol$scenarios); if (length(r)) r[[1]]$label else "All instruments" }
@@ -211,24 +216,34 @@ outlier_results_text <- function(ol, ce, sc) {
 
 #' Rows: all instruments and every analysed set. Panels: IVW estimate with CI; I squared; MR-Egger intercept with CI and null line;
 #' MR-PRESSO global P when any set has it. The adopted set is drawn in the accent colour, the rule's choice with an open marker.
-draw_outlier_comparison <- function(ol, unit) {
+#' Round 134 (A-090): two rows of panels below 170 mm (one row cut the titles at 140 mm); the height follows.
+.outl_two_rows <- function(w_mm) isTRUE(w_mm < 170)
+outlier_comparison_h <- function(ol, w_mm) { h <- max(50, 25 + 7 * length(.outl_rows(ol))); if (w_mm < 110) h <- max(60, 34 + 11 * length(.outl_rows(ol))); if (.outl_two_rows(w_mm)) 2 * h else h }
+draw_outlier_comparison <- function(ol, unit, ratio = FALSE) {   # Round 134 (A-089): ratio = TRUE draws odds ratios on a log axis (the axis said odds ratio but showed log odds ratios)
   r <- .outl_rows(ol); k <- length(r); lab <- vapply(r, function(x) sprintf("%s (%d out)", if (identical(x$set, "consensus")) "Consensus" else x$label, as.integer(x$n_removed)), "")
-  g <- function(f) vapply(r, function(x) .outl_num(x[[f]]), 0); pr <- g("presso_p"); np <- if (any(is.finite(pr))) 4L else 3L
+  g <- function(f) vapply(r, function(x) .outl_num(x[[f]]), 0); pr <- g("presso_p"); np <- if (any(is.finite(pr))) 4L else 3L; tr <- if (ratio) exp else identity
   col <- ifelse(vapply(r, function(x) identical(x$set, ol$chosen), TRUE), "#2b3fc7", "grey25"); rule <- vapply(r, function(x) identical(x$set, ol$selected), TRUE)
-  op <- graphics::par(no.readonly = TRUE); on.exit(graphics::par(op)); graphics::layout(matrix(seq_len(np), 1), widths = c(1.9, rep(1, np - 1L)))
-  panel <- function(b, lo, hi, xlab, ref = NA, ylabs = FALSE, xlim = NULL) {
-    graphics::par(mar = c(3.4, if (ylabs) 12.5 else 0.6, 1.6, 0.6), mgp = c(1.9, 0.6, 0), cex = 0.7, las = 1)
-    xl <- xlim %||% { v <- c(b, lo, hi, ref); v <- v[is.finite(v)]; if (length(v)) range(v) + c(-1, 1) * max(diff(range(v)) * 0.08, 1e-6) else c(0, 1) }
-    graphics::plot(NA, xlim = xl, ylim = c(k + 0.5, 0.5), yaxt = "n", xlab = xlab, ylab = "", bty = "n")
-    if (ylabs) graphics::axis(2, at = seq_len(k), labels = lab, tick = FALSE, cex.axis = 0.9)
+  op <- graphics::par(no.readonly = TRUE); on.exit(graphics::par(op)); W <- graphics::par("din")[1]; two <- .outl_two_rows(W * 25.4); cl <- if (two) 2L else np
+  graphics::par(cex = 0.7); nar <- W * 25.4 < 110; if (nar) lab <- paste0(.wrap_in(sub(" [(][0-9]+ out[)]$", "", lab), W * 0.25, 2L, cex = 0.9), sub("^.* ([(][0-9]+ out[)])$", "\n\\1", lab)); lw <- max(graphics::strwidth(lab, units = "inches", cex = 0.9)) + 0.2; pw <- (W - lw) / cl
+  graphics::layout(if (two) matrix(c(1, 2, 3, if (np == 4L) 4 else 0), 2, byrow = TRUE) else matrix(seq_len(np), 1), widths = c(lw + pw, rep(pw, cl - 1L)))
+  # the same margins in every panel, so that the rows of neighbouring panels stay level
+  mains <- .wrap_in(c("Causal estimate (not used for the choice)", "Heterogeneity", "Directional pleiotropy", "MR-PRESSO global test")[seq_len(np)], pw - 0.08, 3L, cex = 0.85)
+  xlabs <- .wrap_in(c(if (ratio) "IVW odds ratio (log scale)" else if (nchar(unit) <= 20L) paste("IVW,", unit) else "IVW estimate", "I squared (%)", "MR-Egger intercept", "-log10 P")[seq_len(np)], pw - 0.08, 3L)
+  nl <- function(z) max(lengths(strsplit(z, "\n", fixed = TRUE))); nt <- nl(mains); nx <- nl(xlabs); i <- 0L
+  panel <- function(b, lo, hi, ref = NA, ylabs = FALSE, xlim = NULL, log = FALSE) {
+    graphics::par(cex = 0.7, las = 1, mar = rep(1, 4)); ln <- graphics::par("mai")[1]; i <<- i + 1L; n1 <- nl(xlabs[i])
+    graphics::par(mai = c((2.4 + nx) * ln, if (ylabs) lw else 0.08, (0.6 + 0.95 * nt) * ln, 0.12), mgp = c(0.9 + n1, 0.6, 0))
+    xl <- xlim %||% { v <- c(b, lo, hi, ref); v <- v[is.finite(v)]; if (log) v <- log(v); z <- if (length(v)) range(v) + c(-1, 1) * max(diff(range(v)) * 0.08, 1e-6) else c(0, 1); if (log) exp(z) else z }
+    graphics::plot(NA, xlim = xl, ylim = c(k + 0.5, 0.5), yaxt = "n", xaxt = if (log) "n" else "s", xlab = xlabs[i], ylab = "", bty = "n", log = if (log) "x" else ""); if (log) .ratio_axis(); .axis_full(); graphics::title(mains[i], cex.main = 0.85, font.main = 1, line = 0.3)
+    if (ylabs) for (z in seq_len(k)) graphics::axis(2, at = z, labels = lab[z], tick = FALSE, cex.axis = 0.9)   # one by one: axis() leaves out labels it finds too close
     if (is.finite(ref)) graphics::abline(v = ref, lty = 2, col = "grey55")
     ok <- is.finite(lo) & is.finite(hi); graphics::segments(lo[ok], which(ok), hi[ok], which(ok), col = col[ok], lwd = 1.3)
-    graphics::points(b, seq_len(k), pch = ifelse(rule, 1, 16), cex = 1.1, col = col)
+    graphics::points(b, seq_len(k), pch = ifelse(rule, 1, 16), cex = 1.1, col = col, xpd = NA)
   }
-  panel(g("ivw"), g("ivw_lo"), g("ivw_hi"), paste("IVW,", unit), ref = 0, ylabs = TRUE); graphics::title("Causal estimate (shown, not used)", cex.main = 0.85, font.main = 1)
-  panel(100 * g("i2"), NA, NA, "I squared (%)", xlim = c(0, 100)); graphics::title("Heterogeneity", cex.main = 0.85, font.main = 1)
-  panel(g("int"), g("int_lo"), g("int_hi"), "MR-Egger intercept", ref = 0); graphics::title("Directional pleiotropy", cex.main = 0.85, font.main = 1)
-  if (np == 4L) { panel(-log10(pr), NA, NA, "-log10 P", ref = -log10(0.05)); graphics::title("MR-PRESSO global test", cex.main = 0.85, font.main = 1) }
+  panel(tr(g("ivw")), tr(g("ivw_lo")), tr(g("ivw_hi")), ref = if (ratio) 1 else 0, ylabs = TRUE, log = ratio)
+  panel(100 * g("i2"), NA, NA, xlim = c(0, 100))
+  panel(g("int"), g("int_lo"), g("int_hi"), ref = 0, ylabs = two)
+  if (np == 4L) panel(-log10(pr), NA, NA, ref = -log10(0.05))
 }
 
 #' Which detector flagged which variant (variants flagged by at least one detector; at most 40, most agreed first), with the variants
@@ -245,6 +260,7 @@ outlier_agreement <- function(ol) {
 draw_outlier_agreement <- function(ag) {
   m <- ag$m; k <- nrow(m); d <- ncol(m)
   op <- graphics::par(mar = c(1, 8.6, 9, 1), cex = 0.72, las = 1); on.exit(graphics::par(op))
+  rw <- 1.05 * max(graphics::strwidth(rownames(m), units = "inches", cex = 0.85)) / .mar_line() + 1.5; if (rw > 8.6) graphics::par(mar = c(1, min(rw, 0.6 * graphics::par("din")[1] / .mar_line()), 9, 1))   # Round 134 (A-178): long variant names (position and alleles)
   graphics::plot(NA, xlim = c(0.5, d + 1.5), ylim = c(k + 0.5, 0.5), xaxt = "n", yaxt = "n", xlab = "", ylab = "", bty = "n")
   graphics::axis(2, at = seq_len(k), labels = rownames(m), tick = FALSE, cex.axis = 0.85); graphics::axis(3, at = c(seq_len(d), d + 1), labels = c(colnames(m), "Removed"), tick = FALSE, las = 2, cex.axis = 0.85)
   for (j in seq_len(d)) graphics::points(rep(j, k), seq_len(k), pch = ifelse(m[, j], 15, 0), cex = 1.3, col = ifelse(m[, j], "grey20", "grey75"))
@@ -254,6 +270,7 @@ draw_outlier_agreement <- function(ag) {
 #' Round 47: radial plot (Bowden et al. 2018): x = |beta_x| / se_y, y = the variant's ratio estimate times x, so the IVW estimate (first-order
 #' weights) is the slope of a line through the origin. Variants flagged by any detector are filled orange; those removed in the adopted set
 #' are ringed. This is a drawing of the saved data, not a new estimate.
+outlier_radial_mm <- function(w_mm) round(w_mm * 0.75) + (if (w_mm < 120) 20 else 0)   # Round 134 (A-128): room for a title on more lines in a narrow figure
 draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (radial MR without an outlier analysis)
   v <- Filter(function(x) isTRUE(x$keep), pay$variants); bx <- vapply(v, function(x) .outl_num(x$bx), 0); by <- vapply(v, function(x) .outl_num(x$by), 0); sy <- vapply(v, function(x) .outl_num(x$sy), 0)
   id <- vapply(v, function(x) as.character(x$id), ""); xr <- abs(bx) / sy; yr <- (by / bx) * xr
@@ -262,26 +279,32 @@ draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (r
   ch <- if (is.null(ol)) list() else Filter(function(x) identical(x$set, ol$chosen), ol$scenarios); rm <- if (length(ch)) unlist(ch[[1]]$ids) else character()
   iv <- Filter(function(e) identical(e$method, "ivw_mre") && identical(e$estimand, "causal_effect"), pay$estimates); b <- if (length(iv)) .outl_num(iv[[1]]$estimate) else sum(bx * by / sy^2) / sum(bx^2 / sy^2)
   op <- graphics::par(mar = c(3.7, 4.9, 0.8, 0.8), mgp = c(2.3, 0.6, 0), cex = 0.78, las = 1); on.exit(graphics::par(op))
+  # Round 134 (A-128): both axis titles ran past the edges of the image at 85 mm
+  .tick_room(c(0, max(xr) * 1.05)); xy <- .xy_fit("Square root of weight (absolute exposure effect / SE of the outcome effect)", "Ratio estimate x square root of weight"); xt <- xy$x; yt <- xy$y; eg <- is.null(ol) && !is.null(rk$egger)
+  lg <- .leg_fit(if (is.null(ol)) c(sprintf("IVW slope (%s)", .fnum(b)), if (eg) sprintf("Radial MR-Egger (slope %s)", .fnum(rk$egger[["b"]])), if (any(id %in% fl)) "flagged by radial IVW") else c(sprintf("IVW slope (%s)", .fnum(b)), if (any(id %in% fl)) "flagged by a detector", if (any(id %in% rm)) "removed in the adopted set"), graphics::par("pin")[1])   # Round 134 (A-253): only the symbols that are drawn
   # Round 122 (I-455): room below the points for the legend, so it covers none of them
-  nl <- if (is.null(ol)) 1L + (!is.null(rk$egger)) + any(id %in% fl) else 3L; yr0 <- range(c(yr, 0, b * max(xr)), na.rm = TRUE); hl <- min(0.45, nl * graphics::par("cin")[2] * 0.78 * 0.85 * 1.15 / graphics::par("pin")[2] + 0.03)
-  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), ylim = c(yr0[1] - diff(yr0) * hl / (1 - hl), yr0[2]), xlab = "Square root of weight (absolute exposure effect / SE of the outcome effect)", ylab = "", bty = "l"); graphics::title(ylab = "Ratio estimate x square root of weight", line = 3.6)
-  graphics::abline(h = 0, col = "grey75"); graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2)
-  eg <- is.null(ol) && !is.null(rk$egger); if (eg) graphics::abline(a = rk$egger[["a"]], b = rk$egger[["b"]], col = "#c2703a", lwd = 2, lty = 2)
-  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1, col = "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = 1.3, col = "#d4874f")   # Round 113: larger points
+  nl <- if (is.null(ol)) 1L + (!is.null(rk$egger)) + any(id %in% fl) else 1L + any(id %in% fl) + any(id %in% rm); yr0 <- range(c(yr, 0, b * max(xr)), na.rm = TRUE); hl <- min(0.45, nl * lg$rows * graphics::par("cin")[2] * 0.78 * lg$cex * 1.15 / graphics::par("pin")[2] + 0.03)
+  graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), ylim = c(yr0[1] - diff(yr0) * hl / (1 - hl), yr0[2]), xlab = xt, ylab = "", bty = "l"); graphics::title(ylab = yt$text, line = 3.6)
+  # Round 134 (A-347): smaller and lighter points above 100 variants, and the lines over them; 1,000 points covered the line
+  dz <- .dense_scale(length(xr)); graphics::abline(h = 0, col = "grey75")
+  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1 * dz, col = if (dz < 1) "grey55" else "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = max(0.8, 1.3 * dz), col = "#d4874f")
+  graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2); if (eg) graphics::abline(a = rk$egger[["a"]], b = rk$egger[["b"]], col = "#c2703a", lwd = 2, lty = 2)
+    # Round 113: larger points
   r <- id %in% rm; if (any(r)) graphics::points(xr[r], yr[r], pch = 1, cex = 1.7, lwd = 1.3, col = "#2b3fc7")
   if (is.null(ol)) { k <- c(TRUE, eg, any(f))
-    graphics::legend("bottomright", legend = c(sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), if (eg) sprintf("Radial MR-Egger (slope %s)", format(round(rk$egger[["b"]], 3), nsmall = 3)) else "", "flagged by radial IVW")[k],
-                     col = c("#2b3fc7", "#c2703a", "#d4874f")[k], lty = c(1, 2, NA)[k], pch = c(NA, NA, 16)[k], lwd = c(2, 2, NA)[k], bty = "n", cex = 0.85) } else
-  graphics::legend("bottomright", legend = c(sprintf("IVW slope (%s)", format(round(b, 3), nsmall = 3)), "flagged by a detector", "removed in the adopted set"), col = c("#2b3fc7", "#d4874f", "#2b3fc7"),
-                   lty = c(1, NA, NA), pch = c(NA, 16, 1), lwd = c(2, NA, 1.3), bty = "n", cex = 0.85)
+    graphics::legend("bottomright", legend = lg$nm,
+                     col = c("#2b3fc7", "#c2703a", "#d4874f")[k], lty = c(1, 2, NA)[k], pch = c(NA, NA, 16)[k], lwd = c(2, 2, NA)[k], bty = "n", cex = lg$cex) } else
+  graphics::legend("bottomright", legend = lg$nm, col = c("#2b3fc7", "#d4874f", "#2b3fc7")[c(TRUE, any(f), any(r))],
+                   lty = c(1, NA, NA)[c(TRUE, any(f), any(r))], pch = c(NA, 16, 1)[c(TRUE, any(f), any(r))], lwd = c(2, NA, 1.3)[c(TRUE, any(f), any(r))], bty = "n", cex = lg$cex)
 }
 
 #' Round 47: leave-one-out before and after removal. Each row is one IVW estimate with one variant left out (from the leave-one-out task of
 #' the primary pair and of the adopted set); vertical lines are the estimates with all variants of each set.
-draw_outlier_loo <- function(lb, la, fb, fa, unit) {
-  op <- graphics::par(mar = c(3.4, 9, 0.8, 1), mgp = c(1.9, 0.6, 0), cex = 0.75, las = 1); on.exit(graphics::par(op))
-  xl <- range(c(lb$loo_b, la$loo_b, fb, fa), na.rm = TRUE); xl <- xl + c(-1, 1) * diff(xl) * 0.08
-  graphics::plot(NA, xlim = xl, ylim = c(2.6, 0.4), yaxt = "n", xlab = unit, ylab = "", bty = "n")
+draw_outlier_loo <- function(lb, la, fb, fa, unit, ratio = FALSE) {   # Round 134 (A-089): odds ratios on a log axis, as in the leave-one-out plot
+  if (ratio) { lb$loo_b <- exp(lb$loo_b); la$loo_b <- exp(la$loo_b); fb <- exp(fb); fa <- exp(fa) }
+  op <- graphics::par(mar = c(3.4, 9, 0.8, 1), mgp = c(1.9, 0.6, 0), cex = 0.75, las = 1); on.exit(graphics::par(op)); xlb <- .xlab_fit(unit)
+  xl <- range(c(lb$loo_b, la$loo_b, fb, fa), na.rm = TRUE); if (ratio) xl <- log(xl); xl <- xl + c(-1, 1) * max(diff(xl) * 0.08, 1e-6); if (ratio) xl <- exp(xl)
+  graphics::plot(NA, xlim = xl, ylim = c(2.6, 0.4), yaxt = "n", xaxt = if (ratio) "n" else "s", xlab = xlb, ylab = "", bty = "n", log = if (ratio) "x" else ""); if (ratio) .ratio_axis(); .axis_full()
   graphics::axis(2, at = 1:2, labels = c(sprintf("All instruments (%d)", nrow(lb)), sprintf("Adopted set (%d)", nrow(la))), tick = FALSE)
   set.seed(1); jb <- 1 + stats::runif(nrow(lb), -0.22, 0.22); ja <- 2 + stats::runif(nrow(la), -0.22, 0.22)   # fixed jitter, for display only
   graphics::points(lb$loo_b, jb, pch = 16, cex = 0.6, col = "grey35"); graphics::points(la$loo_b, ja, pch = 16, cex = 0.6, col = "grey35")
@@ -290,6 +313,7 @@ draw_outlier_loo <- function(lb, la, fb, fa, unit) {
 
 #' The legends (FR-98), numbered from s, named by figure: comparison, agreement, radial, loo (only those drawn).
 outlier_legends <- function(ol, cx, s, ag, loo = FALSE) {
+  for (v in c("exName", "outName")) cx$p[[v]] <- gsub("%", "%%", as.character(cx$p[[v]] %||% ""), fixed = TRUE)   # Round 134 (A-136): the texts are formats until the figure numbers are filled in
   out <- c(comparison = sprintf("Supplementary Figure S%%d. Outlier analysis of %s on %s: one row per analysed set of instruments (all instruments and every set that removed at most 20%%%% of them and left at least 5). Panels show the IVW estimate with its confidence interval, which the selection rule did not use; I squared; and the MR-Egger intercept with its confidence interval%s. The adopted set is in blue; an open marker shows the rule's choice. Heterogeneity and intercept values after removal are descriptive only.",
             cx$p$exName, cx$p$outName, if (any(vapply(ol$scenarios, function(x) is.finite(.outl_num(x$presso_p)), TRUE))) ", and the MR-PRESSO global test (-log10 P; dashed line at P = 0.05)" else ""))
   if (!is.null(ag)) out["agreement"] <- sprintf("Supplementary Figure S%%d. Variants flagged by each outlier detector for %s on %s (filled square: flagged). The last column marks the variants removed in the adopted set.%s", cx$p$exName, cx$p$outName,

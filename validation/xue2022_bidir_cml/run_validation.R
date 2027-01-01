@@ -20,7 +20,10 @@ RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(seed); d1 <- BiD
 set.seed(seed); d2 <- BiDirectCausal::BiDirCDcML(u$bX, u$bY, u$sX, u$sY, median(u$nX), median(u$nY), random.seed = seed)
 res$direct <- mapply(function(m, v, dd) (if (m == "BiDirMRcML") d1 else d2)[[sprintf("%s.est.%s", dd, v)]], res$method, res$version, res$direction)
 res$diff <- abs(res$estimate - res$direct)
+# MR Studio starts every fit from random points as well (Round 134, A-161), so the versions with data perturbation see other random numbers than
+# the direct call. Without perturbation the two must be equal; with it they may differ by the Monte Carlo error of 100 perturbations (limit: 0.4 SE).
+limit <- ifelse(grepl("DP$", res$version), 0.4 * res$se, 1e-6)
 g <- function(dd) res[res$method == "BiDirMRcML" & res$version == "S.DP" & res$direction == dd, ]
-ok <- all(res$diff < 1e-12) && g("XtoY")$ci_lower <= 0.25 && 0.25 <= g("XtoY")$ci_upper && g("YtoX")$ci_lower <= 0.10 && 0.10 <= g("YtoX")$ci_upper
+ok <- all(res$diff < limit) && g("XtoY")$ci_lower <= 0.25 && 0.25 <= g("XtoY")$ci_upper && g("YtoX")$ci_lower <= 0.10 && 0.10 <= g("YtoX")$ci_upper
 utils::write.csv(res, file.path(vdir, "results.csv"), row.names = FALSE); print(res[, c("method", "version", "direction", "estimate", "se", "direct", "diff")], digits = 4, row.names = FALSE)
 cat(sprintf("\nvariants: %d\nVALIDATION %s\n", res$variants[1], if (ok) "PASSED" else "FAILED")); if (!ok) quit(status = 1)

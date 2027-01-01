@@ -115,7 +115,7 @@ lhcmr_pair_run <- function(h, pair, root = studies_root(), dir = lhcmr_ref_dir()
       manifest_register(h$dir, c(f, jf), role = "lhcmr_input") } }
   rd <- file.path("04_across_pairs", "lhcmr"); dir.create(file.path(h$dir, rd), recursive = TRUE, showWarnings = FALSE); sf <- file.path(h$dir, rd, paste0(pair$folder, ".R"))
   writeLines(lhcmr_script(pair$folder, files, c(pair$exName, pair$outName), normalizePath(file.path(dir, LHCMR_REF$ld$file), winslash = "/"), normalizePath(file.path(dir, LHCMR_REF$rho$file), winslash = "/"),
-                          normalizePath(ldsc_ld_folder("official", ldsc), winslash = "/"), normalizePath(file.path(ldsc, "w_hm3.snplist"), winslash = "/"), .seed_of(paste("lhcmr", pair$folder)), cores, sp_pair, nblock, per_worker_gb = LHCMR_CAL$per_worker_gb_per_mvar * lhcmr_variants_bound(pair, root) / 1e6,
+                          normalizePath(ldsc_ld_folder("official", ldsc), winslash = "/"), normalizePath(file.path(ldsc, "w_hm3.snplist"), winslash = "/"), .across_seed("lhcmr", pair$folder, sf), cores, sp_pair, nblock, per_worker_gb = LHCMR_CAL$per_worker_gb_per_mvar * lhcmr_variants_bound(pair, root) / 1e6,
                           bfile = if (file.exists(file.path(ld_panel_dir(), "EUR.bed"))) normalizePath(file.path(ld_panel_dir(), "EUR"), winslash = "/", mustWork = FALSE) else "", plink = if (is.na(plink_bin())) "" else plink_bin()), sf)
   old <- setwd(h$dir); res <- tryCatch({ utils::capture.output(sys.source(sf, envir = new.env(parent = globalenv()), keep.source = FALSE))
     utils::read.csv(file.path(rd, paste0(pair$folder, "_results.csv")), stringsAsFactors = FALSE) }, finally = setwd(old))
@@ -126,14 +126,14 @@ lhcmr_pair_run <- function(h, pair, root = studies_root(), dir = lhcmr_ref_dir()
 lhcmr_pair_read <- function(h, pair) { f <- file.path(h$dir, "04_across_pairs", "lhcmr", paste0(pair$folder, "_results.csv"))
   if (!file.exists(f)) return(NULL); r <- utils::read.csv(f, stringsAsFactors = FALSE); attr(r, "labels") <- c(x = pair$exName, y = pair$outName); r }
 
-LHCMR_METHODS_TEXT <- "Causal effects in both directions were also estimated with LHC-MR, which models a latent heritable confounder of the two traits and uses genome-wide summary statistics rather than instruments only; standard errors are from a 200-block jackknife [Darrous 2021]."
+LHCMR_METHODS_TEXT <- "Causal effects in both directions were also estimated with LHC-MR, which models a latent heritable confounder of the two traits and uses genome-wide summary statistics rather than instruments only; standard errors are from a 200-block jackknife [Darrous 2021]. The model has one confounder, and its authors did not report results for exposures with a heritability below 2.5%."
 lhcmr_text <- function(res) {
   if (!is.data.frame(res) || !nrow(res)) return(character())
   l <- attr(res, "labels"); g <- function(p) res[res$parameter == p, ][1, ]
-  f <- function(r) sprintf("%.3f (95%% CI %.3f to %.3f; P %s)", r$estimate, r$ci_lower, r$ci_upper, .peq(r$p))
+  f <- function(r) sprintf("%s (95%% CI %s to %s; P %s)", .fnum(r$estimate), .fnum(r$ci_lower), .fnum(r$ci_upper), .peq(r$p))
   tx <- g("tX"); ty <- g("tY")
-  sprintf("LHC-MR (%s variants, every tenth used): %s on %s %s, and %s on %s %s; latent confounder effects %.3f on %s and %.3f on %s (P %s and %s); cross-trait intercept %.3f.%s",
-          format(res$variants[1], big.mark = ","), l[["x"]], l[["y"]], f(g("axy")), l[["y"]], l[["x"]], f(g("ayx")), tx$estimate, l[["x"]], ty$estimate, l[["y"]], .peq(tx$p), .peq(ty$p), g("iXY")$estimate,
+  sprintf("LHC-MR (%s variants, every tenth used): %s on %s %s, and %s on %s %s; latent confounder effects %s on %s and %s on %s (P %s and %s); cross-trait intercept %s.%s",
+          format(res$variants[1], big.mark = ","), l[["x"]], l[["y"]], f(g("axy")), l[["y"]], l[["x"]], f(g("ayx")), .fnum(tx$estimate), l[["x"]], .fnum(ty$estimate), l[["y"]], .peq(tx$p), .peq(ty$p), .fnum(g("iXY")$estimate),
           if (any(res$bimodal)) " The jackknife distribution of at least one parameter was bimodal, which the authors read as two competing solutions; interpret with care." else "")
 }
 

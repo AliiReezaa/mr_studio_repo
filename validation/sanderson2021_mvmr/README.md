@@ -60,7 +60,7 @@ script seed and 50 iterations to keep the run short):
 |---|---|---|
 | Estimates, LDL-c / HDL-c / triglycerides | -0.02431 / 0.00897 / 0.00738 | -0.02431 / 0.00897 / 0.00738 |
 | Jackknife SE | 0.01407 / 0.00941 / 0.01506 | 0.01407 / 0.00941 / 0.01506 |
-| Bootstrap BCa interval | (-0.061, 0.021) / (-0.017, 0.029) / (-0.024, 0.028) | identical |
+| Bootstrap BCa interval (50 draws only) | (-0.051, 0.010) / (-0.003, 0.025) / (-0.018, 0.054) | identical |
 
 Estimates and SEs agree to a relative 1e-9 (the minimisation is an optimisation, so the criterion is 1e-6); the BCa limits, which
 the package rounds to 3 decimals, are identical at that precision. The jackknife takes 13 s in MR Studio against 94 s in the

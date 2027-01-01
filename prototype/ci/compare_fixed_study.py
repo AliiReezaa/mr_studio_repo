@@ -1,0 +1,34 @@
+"""Compares the fixed study (fixed_study.R) of the operating systems, number by number.
+A difference counts in units of the standard error of its row (estimates and intervals) or relative to the value (the rest).
+Fails when a method is missing on one system, or an estimate, standard error or interval differs by more than 0.01 standard errors.
+Usage: python3 compare_fixed_study.py <reports_dir>"""
+import csv, glob, math, os, sys
+root = sys.argv[1]; sets = {}
+for d in sorted(glob.glob(os.path.join(root, "report-*"))):
+    hit = glob.glob(os.path.join(d, "**", "fixed_study.csv"), recursive=True)
+    if hit:
+        with open(hit[0], newline="", encoding="utf-8") as f:
+            sets[os.path.basename(d).replace("report-", "")] = {(r["set"], r["method"], r["item"], r["column"]): r for r in csv.DictReader(f)}
+if len(sets) < 2:
+    print("fewer than two operating systems saved the fixed study; nothing to compare"); sys.exit(1)
+def num(x):
+    try: return float(x)
+    except ValueError: return math.nan
+base, *rest = sets; bad = 0; print("reference:", base, "|", len(sets[base]), "numbers")
+for o in rest:
+    A, B = sets[base], sets[o]; worst = {}
+    for k in sorted(set(A) ^ set(B)):
+        print("  only on one system:", o if k in B else base, *k); bad += 1
+    for k in set(A) & set(B):
+        a, b = num(A[k]["value"]), num(B[k]["value"]); se = num(A[k]["se"])
+        if math.isnan(a) and math.isnan(b) or a == b: continue
+        if math.isnan(a) != math.isnan(b): d = math.inf
+        elif k[3] in ("estimate", "se", "ci_lower", "ci_upper") and se > 0: d = abs(a - b) / se
+        else: d = abs(a - b) / max(abs(a), abs(b), 1e-300)
+        if d > worst.get(k[:2], (0,))[0]: worst[k[:2]] = (d, k, a, b)
+        if d > 0.01 and k[3] in ("estimate", "se", "ci_lower", "ci_upper"):
+            print("  DIFFERENT", o, *k, a, b); bad += 1
+    print(o, "|", len(set(A) & set(B)), "numbers compared | largest differences:")
+    for m, (d, k, a, b) in sorted(worst.items(), key=lambda z: -z[1][0])[:12]:
+        print("   %-28s %.2g  %s %s  %.8g  %.8g" % (" ".join(m), d, k[2], k[3], a, b))
+print("fixed study:", "FAILED" if bad else "the same on all systems", "| %d faults" % bad); sys.exit(1 if bad else 0)

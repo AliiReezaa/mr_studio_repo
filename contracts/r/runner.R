@@ -8,14 +8,15 @@ blob_put_text <- function(root, text) {
   tmp_dir <- file.path(root, "blobs", "tmp")
   dir.create(tmp_dir, recursive = TRUE, showWarnings = FALSE)
   tmp <- tempfile(tmpdir = tmp_dir)
-  con <- file(tmp, open = "wb"); writeBin(charToRaw(enc2utf8(text)), con); close(con)
+  bytes <- charToRaw(enc2utf8(text)); con <- file(tmp, open = "wb"); ok <- tryCatch({ writeBin(bytes, con); flush(con); TRUE }, error = function(e) FALSE); close(con)
+  if (!ok || !identical(as.numeric(file.size(tmp)), as.numeric(length(bytes)))) { unlink(tmp); stop("SYS_DISK_FULL: a result could only be written in part. Free some space on the disk and try again.") }   # Round 134 (A-300)
   hash <- sha256_file(tmp)
   dest <- blob_path(root, hash)
   dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
   if (file.exists(dest)) {          # identical content already stored
     unlink(tmp)
   } else if (!file.rename(tmp, dest)) {
-    unlink(tmp); stop("SYS_DISK_FULL: could not move blob into place")
+    unlink(tmp); stop("SYS_FILE_NOT_REPLACED: a result could not be put in its place. Check that this folder allows changes: ", dirname(dest))
   }
   hash
 }

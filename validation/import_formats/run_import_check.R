@@ -10,7 +10,7 @@ root <- file.path(tempdir(), "MR Studio"); dir.create(file.path(root, "Data libr
 Sys.setenv(MRGUI_STUDIES_DIR = root)
 args_dir <- normalizePath("prototype/engine"); options(mrgui.engine_dir = args_dir)
 source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-for (f in c("import_core.R", "liftover_core.R", "opengwas_core.R", "ld_core.R")) source(file.path(args_dir, f))
+for (f in c("import_core.R", "liftover_core.R", "opengwas_core.R", "ld_core.R", "fullgwas_core.R")) source(file.path(args_dir, f))
 file.copy(c(ex_ref, out_ref), file.path(root, "Data library"), recursive = TRUE)
 EX <- basename(ex_ref); OUT <- basename(out_ref)
 # The reference outcome was downloaded for the reference exposure's instruments; the imported copies of that exposure hold the same
