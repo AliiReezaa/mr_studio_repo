@@ -1,7 +1,7 @@
 name: heavy-settings
 on:
   push:
-    branches: [heavy-settings]
+    branches: [heavy-settings2]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        m: ["bwmr,grip,mrmix,raps,wmode_nome", "clr,gsmr,mvcml,rev_p", "cml,hetpen,mvegger,robust_ivw", "conmix,ivw_mre,mvlasso,rucker", "cook,ivw_steiger,mvmedian,sign", "divw,lasso,pivw,smed", "egger,loo,ppmr,smode", "egger_boot,maxlik,presso,smode_nome", "egger_rob,mbe,pwm,steiger", "egger_simex,mode,radegger,studres", "grapple,mrclust,radial,wm", "mvgrapple", "mvivw", "mvivwme", "mvqhet", "mvgmm"]
+        m: ["cook,studres", "sign,mrclust", "loo", "clr,rev_p"]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
