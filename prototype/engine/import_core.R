@@ -95,7 +95,9 @@ import_hints <- function(cols, rows, sug, build_check = TRUE) {
 #' not changed. Returns the path to read and what was done.
 #' Round 132 (A-052): files that are not text tables, told apart by their first bytes, so that no technical message is shown.
 .text_check <- function(path) {
-  con <- if (.gz_file(path)) gzfile(path, "rb") else file(path, "rb"); on.exit(close(con)); x <- suppressWarnings(tryCatch(readBin(con, "raw", 65536L), error = function(e) as.raw(0)))
+  con <- if (.gz_file(path)) gzfile(path, "rb") else file(path, "rb"); on.exit(close(con)); dam <- FALSE
+  x <- withCallingHandlers(tryCatch(readBin(con, "raw", 65536L), error = function(e) { dam <<- TRUE; as.raw(0) }), warning = function(w) { if (grepl("compressed", conditionMessage(w))) dam <<- TRUE; invokeRestart("muffleWarning") })
+  if (dam && .gz_file(path)) stop("The compressed file is damaged and cannot be read. Download it again.", call. = FALSE)   # Round 136 (A-473)
   if (length(x) > 1L && (identical(as.integer(x[1:2]), c(255L, 254L)) || identical(as.integer(x[1:2]), c(254L, 255L)))) stop("The file is saved as \"Unicode text\" (UTF-16). Save it again as CSV UTF-8 or as tab-delimited text, then import that file.", call. = FALSE)
   if (any(x == as.raw(0)) || mean(as.integer(x) < 9L | (as.integer(x) > 13L & as.integer(x) < 32L)) > 0.02) stop("This is not a text table: the file holds binary data. If it is compressed, use .gz or .bgz; if it is an Excel workbook, its name must end in .xlsx or .xls.", call. = FALSE)
   invisible(TRUE)
@@ -111,7 +113,8 @@ import_prepare <- function(path, name = basename(path), sheet = NULL) {
   if (grepl("\\.xlsx?$", name, ignore.case = TRUE)) return(.prepare_excel(path, name, sheet))
   if (!isTRUE(file.size(path) > 0)) stop("The file is empty.")
   .text_check(path)
-  con <- .open_any(path); on.exit(close(con)); top <- .lines_utf8(readLines(con, n = 60L, warn = FALSE))
+  con <- .open_any(path); on.exit(close(con))
+  top <- tryCatch(.lines_utf8(suppressWarnings(readLines(con, n = 60L, warn = FALSE))), error = function(e) if (.gz_file(path)) stop("The compressed file is damaged and cannot be read. Download it again.", call. = FALSE) else stop(e))   # Round 136 (A-473)
   if (!length(top)) stop("The file is empty.")
   notes <- character(); bom <- startsWith(top[1], "\ufeff") || grepl("^\xef\xbb\xbf", top[1], useBytes = TRUE)
   if (bom) top[1] <- sub("^\ufeff", "", sub("^\xef\xbb\xbf", "", top[1], useBytes = TRUE))
@@ -194,7 +197,7 @@ import_prepare <- function(path, name = basename(path), sheet = NULL) {
 }
 .num_parse <- function(x) {
   x <- trimws(.ascii_typeset(x)); x <- sub("^[<>]\\s*", "", x)
-  x <- sub("^([-+]?[0-9]*\\.?[0-9]+)\\s*[x*]\\s*10\\s*\\^?\\s*([-+]?[0-9]+)$", "\\1e\\2", x, perl = TRUE)
+  x <- sub("^([-+]?[0-9]*\\.?[0-9]+)\\s*[xX*]\\s*10\\s*\\^?\\s*([-+]?[0-9]+)$", "\\1e\\2", x, perl = TRUE)   # Round 136 (A-467): also a capital X, as in the GWAS Catalog style 8X10-9
   x <- sub("^10\\s*\\^\\s*([-+]?[0-9]+)$", "1e\\1", x)
   suppressWarnings(as.numeric(x))
 }
@@ -403,7 +406,11 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
       ch <- c(ch, sprintf("Thousands separators removed from \"%s\" (for example 100,000).", IMPORT_ROLES[[r]])) } }
     tok <- toupper(raw) %in% IMPORT_NA_TOKENS; v <- .num_parse(raw)   # Round 79: typeset numbers (1.2 x 10-8)
     bad <- sum(is.na(v) & !tok); if (bad) warn <- c(warn, sprintf("%s values in \"%s\" are not numbers and will be dropped.", fm(bad), IMPORT_ROLES[[r]]))
-    v[!is.finite(v)] <- NA_real_; d[[r]] <- v
+    v[!is.finite(v)] <- NA_real_
+    # Round 136 (A-467): 8E-365 is too small for a number of this computer and became 0; its logarithm is taken from the text, so the variant keeps a standard error
+    if (identical(r, "p")) { m0 <- regmatches(tx <- .ascii_typeset(raw), regexec("^([0-9]*[.]?[0-9]+)\\s*(?:[eE]|[xX*]\\s*10\\s*\\^?)\\s*-([0-9]{1,6})$", tx, perl = TRUE)); k0 <- which(v %in% 0 & lengths(m0) == 3L)
+      if (length(k0)) { d$.ln_p <- NA_real_; d$.ln_p[k0] <- vapply(m0[k0], function(x) log(as.numeric(x[2])) - as.numeric(x[3]) * log(10), 0); d$.ln_p[!is.finite(d$.ln_p)] <- NA_real_ } }
+    d[[r]] <- v
   }
   # Round 79: a cell with several rsIDs (FinnGen rsids "rs1,rs2") keeps the first one
   if ("snp" %in% names(d)) { d$snp <- sub("^RS([0-9]+)", "rs\\1", trimws(d$snp)); ml <- grepl("[,;]", d$snp); if (any(ml)) { d$snp[ml] <- sub("\\s*[,;].*$", "", d$snp[ml]); ch <- c(ch, sprintf("%s cells listed several variant IDs; the first one was kept.", fm(sum(ml)))) }
@@ -424,7 +431,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
     } else {
       bp <- sum(d$p < 0 | d$p > 1, na.rm = TRUE)
       if (bp) { if (mean(d$p > 1, na.rm = TRUE) > 0.01) err <- c(err, sprintf("%s P values are above 1. If this column holds -log10(P), choose \"-log10(P)\" for the P value column.", fm(bp))) else warn <- c(warn, sprintf("%s P values are outside 0 to 1.", fm(bp))) }
-      lp <- log(d$p)
+      lp <- log(d$p); if (".ln_p" %in% names(d)) { k0 <- !is.na(d$.ln_p); lp[k0] <- d$.ln_p[k0] }
     }
   }
   # Round 79: SE from a 95% confidence interval: (upper - lower) / (2 × 1.96), on the log scale for odds ratios
@@ -450,6 +457,7 @@ IMPORT_NA_TOKENS <- c("", "NA", "NAN", ".", "-", "NULL", "NONE", "N/A", "INF", "
   }
   d$ea <- toupper(trimws(d$ea)); d$oa <- toupper(trimws(d$oa))
   # Round 132 (A-051): single rows that no analysis can use are left out here with their number; one of them used to block the whole dataset later
+  d$.ln_p <- NULL   # Round 136 (A-467)
   if ("snp" %in% names(d)) { nid <- is.na(d$snp); if (any(nid) && !all(nid)) { d <- d[!nid, , drop = FALSE]; if (!is.null(lp)) lp <- lp[!nid]; warn <- c(warn, sprintf("%s rows have no variant ID and will be dropped.", fm(sum(nid)))) } }
   same <- !is.na(d$ea) & d$ea == d$oa & grepl("^[ACGT]$", d$ea); if (any(same) && mean(same) <= 0.5) { d <- d[!same, , drop = FALSE]; if (!is.null(lp)) lp <- lp[!same]; warn <- c(warn, sprintf("%s with the same effect and other allele will be dropped.", vv(sum(same)))) }
   if ("n" %in% names(d)) { nz <- is.finite(d$n) & d$n <= 0; if (any(nz)) { d$n[nz] <- NA_real_; warn <- c(warn, sprintf("%s with a sample size of 0 or less; their sample size is treated as missing.", vv(sum(nz)))) } }
@@ -638,10 +646,7 @@ lib_table_exists <- function(dir, name) file.exists(lib_table_path(dir, name)) |
 lib_table_write <- function(d, dir, name) {
   d <- as.data.frame(d, stringsAsFactors = FALSE); rownames(d) <- NULL
   tmp <- tempfile(paste0(".", name, "-"), dir, fileext = ".parquet")
-  nanoparquet::write_parquet(d, tmp, compression = "zstd")
-  out <- lib_table_path(dir, name)
-  if (!file.rename(tmp, out)) { unlink(tmp); stop("Could not save ", basename(out), " in ", dir, call. = FALSE) }
-  invisible(out)
+  pq_save(d, tmp, lib_table_path(dir, name))   # with its checksum (A-470, fullgwas_core.R)
 }
 # Character columns read back as "" where empty, as the CSV copies were read before Round 35.
 .lib_norm <- function(d) { d <- as.data.frame(d, stringsAsFactors = FALSE); rownames(d) <- NULL
@@ -649,13 +654,13 @@ lib_table_write <- function(d, dir, name) {
   d }
 lib_table_read <- function(dir, name) {
   pq <- lib_table_path(dir, name)
-  if (file.exists(pq)) return(.lib_norm(nanoparquet::read_parquet(pq)))
+  if (file.exists(pq)) { pq_check(pq); return(.lib_norm(nanoparquet::read_parquet(pq))) }
   cv <- file.path(dir, paste0(name, ".csv"))
   if (!file.exists(cv)) stop("The table \"", name, "\" of \"", basename(dir), "\" is not in the Data library any more.", call. = FALSE)
   hd <- names(utils::read.csv(cv, nrows = 1, check.names = FALSE)); ch <- intersect(LIB_CHAR_COLS, hd)
   d <- .lib_norm(utils::read.csv(cv, stringsAsFactors = FALSE, check.names = FALSE, colClasses = stats::setNames(rep("character", length(ch)), ch)))
   ok <- tryCatch({ lib_table_write(d, dir, name); isTRUE(all.equal(d, .lib_norm(nanoparquet::read_parquet(pq)), check.attributes = FALSE)) }, error = function(e) FALSE)
-  if (ok) unlink(cv) else unlink(pq)   # a copy that does not read back identical is dropped and the CSV kept
+  if (ok) unlink(cv) else unlink(c(pq, paste0(pq, ".md5")))   # a copy that does not read back identical is dropped and the CSV kept
   d
 }
 
@@ -764,7 +769,10 @@ library_dataset <- function(trait, root = studies_root()) {
   rf <- file.path(dir, "recipe.json")
   if (!file.exists(rf) || !lib_table_exists(dir, "standardised")) stop("The dataset \"", trait, "\" is not in the Data library any more.")
   .scale_ready(dir); rec <- jsonlite::fromJSON(rf, simplifyVector = FALSE)   # Round 135 (A-442)
-  list(recipe = rec, data = lib_table_read(dir, "standardised"), dir = dir)
+  d <- lib_table_read(dir, "standardised"); k <- suppressWarnings(as.numeric(rec$rows_kept %||% NA))[1]
+  # Round 136 (A-453): a table that was cut or replaced outside MR Studio but can still be read was used without a word
+  if (is.finite(k) && k != nrow(d)) stop("The saved table of \"", trait, "\" has ", format(nrow(d), big.mark = ",", trim = TRUE), if (nrow(d) == 1L) " variant" else " variants", ", but its description says ", format(k, big.mark = ",", scientific = FALSE, trim = TRUE), ". The dataset was changed or damaged outside MR Studio. Download or import it again.", call. = FALSE)
+  list(recipe = rec, data = d, dir = dir)
 }
 #' Round 84: the recipe of a Data library dataset, without reading its table (a complete GWAS has millions of rows: reading one to know
 #' its variant count held up the Results page for 10 to 14 s).
@@ -896,6 +904,7 @@ prep_current <- function(study_dir, f, rec) {
     m <- tryCatch(readLines(f, warn = FALSE), error = function(e) character(), warning = function(w) character())
     gone <- length(m) >= 3L && (identical(m[2], as.character(Sys.getpid())) || (exists(".bg_alive", mode = "function") && !.bg_alive(m[2], m[3])))
     if (gone) { .scale_finish(dir, m[1]); next }
+    if (length(m) < 3L && isTRUE(difftime(Sys.time(), file.mtime(f), units = "secs") > 5)) { .scale_finish(dir, "unknown"); next }   # Round 136 (A-446): an empty mark (power failure) blocked the dataset for ever
     if (Sys.time() > t1) stop("The scale of \"", basename(dir), "\" is being converted. Try again when the conversion has ended.", call. = FALSE)
     Sys.sleep(0.1)
   }
@@ -904,8 +913,12 @@ prep_current <- function(study_dir, f, rec) {
 .scale_finish <- function(dir, what) {
   trait <- basename(dir); root <- dirname(dirname(dir)); rec <- library_recipe(trait, root)
   new <- lib_table_path(dir, paste0(SCALE_TABLES, "_logodds")); k <- file.exists(new)
-  if (identical(what, "undo")) { unlink(.scale_mark(dir)); if (!is.null(rec$scale_conversion)) library_scale_undo(trait, root) else unlink(lib_table_path(dir, paste0(SCALE_TABLES, "_scale01"))); return(invisible()) }
-  if (is.null(rec$scale_conversion)) unlink(new[k]) else if (!all(file.rename(new[k], lib_table_path(dir, SCALE_TABLES[k])))) stop("Could not complete the conversion of \"", trait, "\".", call. = FALSE)
+  if (identical(what, "undo")) { unlink(.scale_mark(dir)); if (!is.null(rec$scale_conversion)) library_scale_undo(trait, root) else pq_drop(lib_table_path(dir, paste0(SCALE_TABLES, "_scale01"))); return(invisible()) }
+  if (identical(what, "unknown")) {   # not known whether the values were converted or restored: the tables are made again from the original values, as the description says
+    cv <- rec$scale_conversion; for (t in SCALE_TABLES) if (lib_table_exists(dir, paste0(t, "_scale01"))) { d <- lib_table_read(dir, paste0(t, "_scale01"))
+      if (!is.null(cv)) { z <- scale_to_logodds(d$beta, d$se, cv$k); d$beta <- z$beta; d$se <- z$se }; lib_table_write(d, dir, t) }
+    if (is.null(cv)) pq_drop(lib_table_path(dir, paste0(SCALE_TABLES, "_scale01"))); pq_drop(new); unlink(.scale_mark(dir)); return(invisible()) }
+  if (is.null(rec$scale_conversion)) pq_drop(new[k]) else if (!all(mapply(pq_move, new[k], lib_table_path(dir, SCALE_TABLES[k])))) stop("Could not complete the conversion of \"", trait, "\".", call. = FALSE)
   unlink(.scale_mark(dir)); invisible()
 }
 #' Round 119 (I-291 tick): the conversion runs only after the analyst ticked "I checked these counts against the original study"
@@ -927,7 +940,7 @@ library_scale_convert <- function(trait, root = studies_root(), confirmed = FALS
     date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), tables = as.list(done), counts_source = kk$src, counts_confirmed = format(Sys.Date()))
   rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "converted", date = rec$scale_conversion$date, k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol, counts_confirmed = rec$scale_conversion$counts_confirmed, counts_source = kk$src)))
   .scale_begin(dir, "convert"); .scale_recipe_write(dir, rec)
-  for (t in done) if (!file.rename(lib_table_path(dir, paste0(t, "_logodds")), lib_table_path(dir, t))) stop("Could not save the converted ", t, " table of \"", trait, "\".", call. = FALSE)
+  for (t in done) if (!pq_move(lib_table_path(dir, paste0(t, "_logodds")), lib_table_path(dir, t))) stop("Could not save the converted ", t, " table of \"", trait, "\".", call. = FALSE)
   unlink(.scale_mark(dir)); invisible(rec$scale_conversion)
 }
 library_scale_undo <- function(trait, root = studies_root()) {
@@ -936,10 +949,10 @@ library_scale_undo <- function(trait, root = studies_root()) {
   tabs <- unlist(cv$tables); miss <- tabs[!file.exists(lib_table_path(dir, paste0(tabs, "_scale01")))]
   if (length(miss)) stop("The original values of \"", trait, "\" (", paste(miss, collapse = ", "), ") are missing, so the conversion cannot be undone. Download or import the dataset again.", call. = FALSE)
   .scale_begin(dir, "undo")
-  for (t in tabs) if (!file.copy(lib_table_path(dir, paste0(t, "_scale01")), lib_table_path(dir, t), overwrite = TRUE)) stop("Could not restore the ", t, " table of \"", trait, "\".", call. = FALSE)
+  for (t in tabs) if (!pq_move(lib_table_path(dir, paste0(t, "_scale01")), lib_table_path(dir, t), copy = TRUE)) stop("Could not restore the ", t, " table of \"", trait, "\".", call. = FALSE)
   rec$scale_conversion <- NULL; now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
   rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "undone", date = now, converted = cv$date)))
-  .scale_recipe_write(dir, rec); unlink(lib_table_path(dir, paste0(tabs, "_scale01"))); unlink(.scale_mark(dir))
+  .scale_recipe_write(dir, rec); pq_drop(lib_table_path(dir, paste0(tabs, "_scale01"))); unlink(.scale_mark(dir))
   invisible(now)
 }
 

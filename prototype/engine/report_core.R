@@ -875,8 +875,9 @@ report_text <- function(ctxs, study_name) {
   if (!length(nt) || all(new)) a else if (!any(new)) ", with the function of TwoSampleMR [Hemani 2018], whose weighting is wrong when the standard errors of the outcome differ" else paste0(a, "; some pairs were run by an earlier version with that function [Hemani 2018]"); }
 # Round 131 (A-034): the mode methods of TwoSampleMR take the interval from the normal and the P value from a t distribution
 #' Round 134 (A-234): the pairs in which MR-RAPS took the estimate from mr.raps.mle (the sentence always named mr.raps).
-.raps_fn_txt <- function(ctxs) { L <- Filter(function(cx) "raps" %in% cx$methods, ctxs); u <- vapply(L, function(cx) any(vapply(cx$pay$diagnostics %||% list(), function(d) identical(d$method, "raps") && identical(d$name, "raps_function"), TRUE)), TRUE)
-  if (!any(u)) "" else sprintf(" %s that function found no solution with overdispersion, so the estimate, its standard error and the overdispersion come from function mr.raps.mle of the same package.", if (all(u)) (if (length(u) == 1L) "Here" else "In every pair") else sprintf("For %s", .and_join(vapply(L[u], function(cx) sprintf("%s on %s", cx$p$exName, cx$p$outName), "")))) }
+.raps_fn_txt <- function(ctxs) paste0(.raps_fn_one(ctxs, 1, "found no solution with overdispersion"), .raps_fn_one(ctxs, 2, "gave a solution of its equations that is far from the maximum of the robust likelihood"))   # Round 136 (A-472): two reasons
+.raps_fn_one <- function(ctxs, k, why) { L <- Filter(function(cx) "raps" %in% cx$methods, ctxs); u <- vapply(L, function(cx) any(vapply(cx$pay$diagnostics %||% list(), function(d) identical(d$method, "raps") && identical(d$name, "raps_function") && identical(as.numeric(d$value), k), TRUE)), TRUE)
+  if (!any(u)) "" else sprintf(" %s that function %s, so the estimate, its standard error and the overdispersion come from function mr.raps.mle of the same package.", if (all(u)) (if (length(u) == 1L) "Here" else "In every pair") else sprintf("For %s", .and_join(vapply(L[u], function(cx) sprintf("%s on %s", cx$p$exName, cx$p$outName), ""))), why) }
 .mode_ci_txt <- " As in the TwoSampleMR package, its confidence interval uses the normal distribution and its P value a t distribution with k - 1 degrees of freedom (k variants), so with few variants the two can disagree near the significance level."
 .report_text_uni <- function(ctxs, study_name) {
   txt <- list(methods = character(), results = character(), limitations = character(), availability = character(), legends = character())
@@ -1085,6 +1086,8 @@ report_text <- function(ctxs, study_name) {
            if (any(vapply(ctxs, function(x) x$n_weak > 0, TRUE))) "Some variants have an F statistic below 10, which can bias estimates toward the null in two-sample MR without sample overlap." else NULL,
            if (any(c("presso", "radial", "radegger", "cook", "studres") %in% used)) "Variants flagged by the outlier detectors were reported but not removed from the primary analysis. Detectors flag variants by a statistical rule and cannot tell horizontal pleiotropy from valid heterogeneity; any analysis without flagged variants is a post-hoc sensitivity analysis and must be reported as one [Burgess 2023]." else paste0("Outlier detection (MR-PRESSO, radial MR) was not run for the single-exposure analyses.", if (length(setdiff(used, NOT_ROBUST_KEYS))) " Pleiotropy-robust estimators were compared with the IVW estimate; agreement in direction does not prove the assumptions hold." else " No pleiotropy-robust estimator was run, so the IVW estimate rests on the assumption that every variant is a valid instrument, or that pleiotropy is balanced."),
            "Also not examined here: bias from population structure, family effects or assortative mating in the source GWAS, bias from a GWAS that was adjusted for a heritable covariate, and effects that are not linear in the exposure.",   # Round 134 (A-212)
+           { nm <- max(c(0L, vapply(ctxs, function(x) length(setdiff(unlist(x$methods), c("steiger", "loo", "cook", "studres", "mrclust"))), 0L)))   # Round 136 (A-464)
+             if (nm > 1L) sprintf("Up to %d methods were applied to the same data of one pair. They estimate the same effect under different assumptions, so their P values are not independent, and they were not corrected for the number of methods.", nm) else NULL },
            if (length(ctxs) > 1L) "No correction for multiple testing was applied across pairs." else NULL)   # Round 99: not with a single pair
   txt$limitations <- lim
   doff <- intersect(unique(unlist(lapply(ctxs, function(x) x$det_off))), c("presso", "radial", "radegger", "cook", "studres"))   # Round 118 (I-72)
@@ -1134,7 +1137,20 @@ report_text <- function(ctxs, study_name) {
 
 # ---------- the package ----------
 `%||%` <- function(a, b) if (is.null(a)) b else a
-package_dir <- function(h) { root <- file.path(h$dir, "05_publication"); dir.create(root, showWarnings = FALSE); n <- length(list.dirs(root, recursive = FALSE)) + 1L; d <- file.path(root, sprintf("package_%03d", n)); dir.create(d); d }
+#' Round 136 (A-444): the number follows the highest one there is. It was the number of folders plus one, so after an older package had been
+#' deleted the next one was written into the folder of a finished package.
+package_dir <- function(h) {
+  root <- file.path(h$dir, "05_publication"); dir.create(root, showWarnings = FALSE)
+  n <- suppressWarnings(as.integer(sub("^package_([0-9]+).*$", "\\1", grep("^package_[0-9]", list.files(root), value = TRUE))))
+  n <- max(0L, n[is.finite(n)]) + 1L; d <- file.path(root, sprintf("package_%03d", n))
+  if (!dir.create(d)) stop("The folder for the package could not be made: ", d, call. = FALSE)
+  # Round 136 (A-459): removed as the last step, so a package that was cut off says that it is not complete
+  writeLines("This package was not finished: MR Studio was closed, the computer stopped, or an error ended the work. Do not use these files. Build the package again.", file.path(d, PKG_CUT))
+  d
+}
+PKG_CUT <- "NOT_COMPLETE.txt"
+.pkg_copied <- function(from, to) { f <- list.files(from, recursive = TRUE, all.files = TRUE); n <- file.size(file.path(to, basename(from), f)); bad <- f[is.na(n) | n != file.size(file.path(from, f))]
+  if (length(bad)) sprintf("%d of %d files of %s could not be copied into the package (for example %s), so this package is not complete. Free some space on the disk, or choose a shorter studies folder, and build it again.", length(bad), length(f), basename(from), bad[1]) else character() }
 
 #' Round 75b: the key under the summary table, naming each number: the estimate, its confidence level, the P value, the instruments.
 .est_key <- function(ctxs) {
@@ -1283,6 +1299,12 @@ disp_name <- function(x) { x <- as.character(x); dn <- grepl(" (dataset ", x, fi
 #' Round 134 (A-350, A-368): the planned pairs that were left out, as saved with the run.
 .left_pairs <- function(h, key = "left_out") lapply(Filter(is.list, tryCatch(ui_state_get(h$con, key) %||% list(), error = function(e) list())), function(p) {
   nm <- function(i) paste(sub("^lib:", "", as.character(unlist(i))), collapse = " + "); if (is.null(p$exName)) p$exName <- nm(p$ex); if (is.null(p$outName)) p$outName <- nm(p$out); p })
+#' Round 136 (A-452): the pairs of the last run that have no result (the run failed or was stopped). The package left them out without a word.
+.unfinished_pairs <- function(h, pairs) {
+  key <- function(p) paste(c(sort(as.character(unlist(p$ex))), "->", as.character(unlist(p$out))), collapse = " | "); des <- tryCatch(ui_state_get(h$con, "design") %||% list(), error = function(e) list())
+  des <- Filter(function(p) is.list(p) && !is.null(p$ex) && !is.null(p$out), des); have <- vapply(c(pairs, .left_pairs(h)), key, ""); k <- vapply(des, key, "")
+  lapply(des[!(k %in% have) & !duplicated(k)], function(p) { nm <- function(i) paste(sub("^lib:", "", as.character(unlist(i))), collapse = " + "); p$exName <- p$exName %||% nm(p$ex); p$outName <- p$outName %||% nm(p$out); p$no_result <- TRUE; p })
+}
 #' The same GWAS saved twice in the Data library (other instruments) gives two pairs of one name; only the names of the library tell them apart.
 .ctx_apart <- function(ctxs) { k <- vapply(ctxs, function(cx) paste(cx$p$exName, cx$p$outName, sep = " -> "), ""); lib <- function(i) paste(sub("^lib:", "", as.character(unlist(i))), collapse = " + ")
   for (g in split(seq_along(ctxs), k)) { if (length(g) < 2L) next; for (w in list(c("ex", "exName"), c("out", "outName"))) { if (!anyDuplicated(vapply(g, function(j) paste(ctxs[[j]]$p$exName, ctxs[[j]]$p$outName, sep = " -> "), ""))) next; l <- vapply(g, function(j) lib(ctxs[[j]]$p[[w[1]]]), ""); if (length(unique(l)) < 2L) next
@@ -1348,6 +1370,9 @@ design_notes <- function(kind, ctxs, lo = list()) {
   ran_rev <- any(vapply(ctxs, function(cx) isTRUE(cx$p$rev), TRUE))
   if (bid) out$methods <- c(out$methods, "The study was planned as a bidirectional two-sample MR: each pair of traits was to be analysed in both directions, each trait in turn as the exposure, with the same methods and settings [Burgess 2023].")
   for (p in lo) { w <- .lo_why(p$why)
+    if (isTRUE(p$no_result)) { rv <- if (bid && isTRUE(p$rev)) " (the reverse direction)" else ""   # Round 136 (A-452)
+      out$methods <- c(out$methods, sprintf("The planned analysis of %s%s has no result, because its run failed or was stopped.", lab(p), rv)); out$strobe <- c(out$strobe, sprintf("%s has no result (its run failed or was stopped)", lab(p)))
+      out$limitations <- c(out$limitations, sprintf("The planned analysis of %s%s gave no result (its run failed or was stopped), so it is not reported.", lab(p), rv)); next }
     out$methods <- c(out$methods, sprintf("The planned analysis of %s%s was not run because its data could not be prepared: %s.", lab(p), if (bid && isTRUE(p$rev)) " (the reverse direction)" else "", w))
     out$strobe <- c(out$strobe, sprintf("%s not analysed (%s)", lab(p), w))
     out$limitations <- c(out$limitations, if (bid && isTRUE(p$rev)) sprintf("Only one direction could be analysed: the reverse analysis, %s, was left out (%s), so an effect in the reverse direction was not tested with MR; the Steiger test, where reported, gives only indirect evidence on the direction.", lab(p), w)
@@ -1367,9 +1392,10 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
   bad <- Filter(function(p) !is.null(tryCatch(pair_payload(h$dir, p$folder)$data_check, error = function(e) NULL)), pairs)   # Round 118 (I-93)
   if (length(bad)) stop(sprintf("The saved data of %s fail the dataset checks, so no package is built. Run %s again with a checked dataset.", paste(vapply(bad, function(p) sprintf("%s -> %s", p$exName %||% "?", p$outName %||% "?"), ""), collapse = "; "), if (length(bad) == 1L) "it" else "them"))
   pairs <- c(Filter(function(p) !isTRUE(p$mv), pairs), Filter(function(p) isTRUE(p$mv), pairs))   # Round 50: univariable pairs first, so text and figures keep their numbering
-  ctxs <- lapply(pairs, function(p) if (isTRUE(p$mv)) mv_context(h, p) else pair_context(h, p)); pk <- package_dir(h); made <- character(); note <- character()
+  ctxs <- lapply(pairs, function(p) if (isTRUE(p$mv)) mv_context(h, p) else pair_context(h, p)); pk <- package_dir(h); lack <- character(); made <- character(); note <- character()
   od_ <- .disp_scope(c(pairs, .left_pairs(h))); on.exit(.DISP$dup <- od_, add = TRUE)   # Round 134 (A-348)
-  loq <- Filter(function(p) !is.null(p$ex) && !is.null(p$out), .left_pairs(h)); nc <- length(ctxs)
+  unf <- .unfinished_pairs(h, pairs); loq <- c(Filter(function(p) !is.null(p$ex) && !is.null(p$out), .left_pairs(h)), unf); nc <- length(ctxs)
+  if (length(unf)) note <- c(note, sprintf("%s of the last run ha%s no result, because the run failed or was stopped: %s. The package says so; run %s again to report %s.", if (length(unf) == 1L) "1 pair" else paste(length(unf), "pairs"), if (length(unf) == 1L) "s" else "ve", paste(vapply(unf, function(p) sprintf("%s -> %s", p$exName, p$outName), ""), collapse = "; "), if (length(unf) == 1L) "it" else "them", if (length(unf) == 1L) "it" else "them"))
   ctxs <- .ctx_apart(c(lapply(ctxs, .ctx_display), lapply(loq, function(p) .ctx_display(list(p = p))))); loq <- lapply(utils::tail(ctxs, length(ctxs) - nc), `[[`, "p"); ctxs <- utils::head(ctxs, nc)   # Round 116 (I-10): trait names in the texts, not the Data library labels
   add <- function(f) made <<- c(made, substring(f, nchar(h$dir) + 2L))
   txt <- report_text(ctxs, "")   # Round 119 (I-120): the study name never enters a text
@@ -1545,7 +1571,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
     if (!length(Filter(Negate(is.null), figs))) note <- c(note, "No figures could be drawn on this computer.")
     if (!isTRUE(unname(capabilities("cairo")))) note <- c(note, "SVG and PNG figures need the cairo graphics library, which this R does not have. The PDF figures were written.")
   }
-  if ("scripts" %in% items) { dst <- file.path(pk, "scripts_and_tables"); dir.create(dst); for (d in list.dirs(file.path(h$dir, "03_pairs"), recursive = FALSE)) { file.copy(d, dst, recursive = TRUE) }; if (dir.exists(file.path(h$dir, "04_across_pairs"))) file.copy(file.path(h$dir, "04_across_pairs"), dst, recursive = TRUE); if (dir.exists(file.path(h$dir, "05_grid"))) file.copy(file.path(h$dir, "05_grid"), dst, recursive = TRUE); .rm_empty_dirs(dst); add(dst) }   # Round 96: every pair folder, as in the capsule (outlier reruns too)
+  if ("scripts" %in% items) { dst <- file.path(pk, "scripts_and_tables"); dir.create(dst); for (d in list.dirs(file.path(h$dir, "03_pairs"), recursive = FALSE)) { file.copy(d, dst, recursive = TRUE); lack <- c(lack, .pkg_copied(d, dst)) }; for (d in file.path(h$dir, c("04_across_pairs", "05_grid"))) if (dir.exists(d)) { file.copy(d, dst, recursive = TRUE); lack <- c(lack, .pkg_copied(d, dst)) }; .rm_empty_dirs(dst); add(dst) }   # Round 96: every pair folder, as in the capsule (outlier reruns too)
   if ("tables" %in% items) {
     .say("Building the supplement workbook: estimates, settings and the instruments of every pair", "A supplement with every instrument and setting lets reviewers check the analysis.")
     est <- do.call(rbind, lapply(seq_along(ctxs), function(i) { e <- ctxs[[i]]$est; data.frame(pair = i, exposure = ctxs[[i]]$p$exName, outcome = ctxs[[i]]$p$outName, exposure_dataset = .ds_ids(ctxs[[i]]$p$ex), outcome_dataset = .ds_ids(ctxs[[i]]$out_id %||% ctxs[[i]]$p$out), e, check.names = FALSE, stringsAsFactors = FALSE) }))
@@ -1687,6 +1713,7 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
               if (!is.null(vline)) c("", vline) else NULL,
               { pc <- package_self_check(txt); if (length(pc)) c("", "Checks of the texts (fix these before submitting):", paste("-", pc)) else c("", "Checks of the texts: no contradiction found.") })   # Round 116 (I-31)
   rf <- file.path(pk, "README.txt"); writeLines(readme, rf, useBytes = TRUE)
+  if (length(lack)) { note <- c(note, lack); writeLines(lack, file.path(pk, PKG_CUT)) } else unlink(file.path(pk, PKG_CUT))   # Round 136 (A-459)
   tryCatch(pkg_checksums(pk), error = function(e) NULL)   # Round 118 (I-85): SHA-256 of every file of the package
   list(dir = pk, folder = basename(pk), files = made, notes = note, simulated = any(vapply(ctxs, `[[`, TRUE, "simulated")), strobe = strobe)
 }

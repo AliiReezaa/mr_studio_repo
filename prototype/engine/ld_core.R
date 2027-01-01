@@ -142,6 +142,7 @@ ld_panel_download_start <- function(pops = "EUR", dir = ld_panel_dir(), url = LD
     "    if (have >= bytes) break",
     "    h <- curl::new_handle(resume_from = have, low_speed_limit = 100, low_speed_time = 120, connecttimeout = 60)",
     "    ok <- tryCatch({ fetch_append(url, part, h); TRUE }, error = function(e) FALSE)",
+    "    b2 <- if (file.exists(part)) readBin(part, 'raw', 2L) else raw(); if (length(b2) == 2L && !identical(b2, as.raw(c(0x1f, 0x8b)))) { unlink(part); stop('A web page came instead of the file, for example the sign-in page of a hotel or university network. Nothing of it was kept. Open a web page in your browser, sign in to the network if it asks, then start the download again.') }",   # Round 136 (A-468)
     "    if (!ok) Sys.sleep(10)",
     "  }",
     "  st('verifying')",
