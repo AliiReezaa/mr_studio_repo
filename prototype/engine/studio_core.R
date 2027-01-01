@@ -125,7 +125,10 @@ clean_study_name <- function(x) {
   x <- trimws(gsub("[\\\\/:*?\"<>|[:cntrl:]]", " ", x %||% ""))
   x <- gsub("\\s+", " ", x)
   x <- sub("^\\.+", "", x); x <- sub("[ .]+$", "", x)
-  substr(x, 1L, 60L)
+  # Round 136 (A-457): the cut can leave a space or full stop at the end, which Windows drops, so the folder was not found again; and CON, NUL,
+  # COM1 and the like are names of devices there, so no folder can have them
+  x <- sub("[ .]+$", "", substr(x, 1L, 60L))
+  ifelse(grepl("^(con|prn|aux|nul|com[0-9]|lpt[0-9])( *[.].*)?$", x, ignore.case = TRUE), substr(paste0("_", x), 1L, 60L), x)
 }
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
 #' Round 117 (I-49): singular after a count of 1 in generated sentences ("1 variant was dropped", "1 because its allele frequency"). A decimal
@@ -277,6 +280,10 @@ studio_open <- function(name, root = studies_root(), move_screens = TRUE) {
   if (!file.exists(file.path(dir, ".engine", "project.sqlite"))) stop("This folder is not a study: ", dir)
   if (!.study_db_ok(file.path(dir, ".engine", "project.sqlite"))) stop("The project file of this study is empty or damaged (", file.path(dir, ".engine", "project.sqlite"), "), so the study was not opened and nothing was changed. The scripts, tables and figures of its pairs are still in the folder 03_pairs. To open the study again, put this file back from a backup.")
   study <- normalizePath(dir, winslash = "/", mustWork = TRUE)
+  # Round 136 (A-458): asked before the study is opened for writing; before, its empty folders were removed and its waiting tasks reset first
+  nv <- tryCatch({ c0 <- DBI::dbConnect(RSQLite::SQLite(), file.path(study, ".engine", "project.sqlite"), synchronous = NULL); on.exit(try(DBI::dbDisconnect(c0), silent = TRUE), add = TRUE); RSQLite::sqliteSetBusyHandler(c0, 15000L)
+    v <- suppressWarnings(as.integer(DBI::dbGetQuery(c0, "SELECT value FROM meta WHERE key = 'screen_store_version'")$value)); DBI::dbDisconnect(c0); v }, error = function(e) integer())
+  if (length(nv) && !is.na(nv[1]) && nv[1] > as.integer(SCREEN_STORE_VERSION)) stop("This study was saved by a newer MR Studio. Update MR Studio to open it.")
   con <- db_open(file.path(study, ".engine"))
   for (d in file.path(study, c("02_datasets", "04_across_pairs", "archive"))) if (dir.exists(d) && !length(list.files(d, all.files = TRUE, no.. = TRUE))) unlink(d, recursive = TRUE)   # Round 98: optional folders left empty by earlier versions
   if (!exists("bg_running", mode = "function") || !length(bg_running(study))) db_recover(con)    # a task left "running" by a crash goes back to pending (contracts C8); not while a background job of the study runs (Round 83)
@@ -1797,6 +1804,13 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   k <- regmatches(msg, regexec("At least ([0-9]+) SNPs are required", msg))[[1]]   # Round 131 (A-031): the package names its own option (nsnps_thresh) here
   if (identical(method, "gsmr") && length(k) == 2L) return(list(reason = paste0("fewer than ", k[2], " variants were left after its own filters (instrument P threshold, LD r2 threshold and HEIDI-outlier test)", nn, " before them"),
     remedy = "To run it, lower its minimum number of variants or make those filters less strict (settings of GSMR on the Methods screen), or get more instruments. The other methods are not affected."))
+  # Round 136 (A-447): these three showed only the words of their packages
+  if (identical(method, "gsmr") && has("top SNP for the HEIDI-outlier analysis is missing")) return(list(reason = paste0("its HEIDI-outlier test found no variant to start from (none lies in the middle fifth of the ratio estimates), which happens with few variants", nn),
+    remedy = "To run it, switch its HEIDI-outlier test off (settings of GSMR on the Methods screen; outliers are then not removed), or get more instruments. The other methods are not affected."))
+  if (identical(method, "ppmr") && has("chol()")) return(list(reason = "the effects, their standard errors, the sample size and the LD between the variants do not fit together, usually because the variants together would explain more than all of the variance of the exposure",
+    remedy = "Check the sample size of the exposure, the unit of its effects and the LD panel. The other methods are not affected."))
+  if (identical(method, "egger_rob") && (has("'dimnames'") || has("subscript out of bounds"))) return(list(reason = paste0("its robust regression found that most of the variants lie almost exactly on one line, so no spread was left for the standard error; with 3 or 4 variants this happens easily", nn),
+    remedy = paste0("To run it, ", more, ", or choose its variant with penalised weights only. The other methods are not affected.")))
   if (identical(method, "mvcml") && grepl("BIC_theta|Mat::init", msg)) return(list(reason = paste0("its fit did not converge for any number of invalid variants, so its package had nothing to return (", msg, ")"),
     remedy = "This happens when the variants differ extremely from each other, or when two exposures have nearly the same variant effects. Check the data for outliers and the conditional F statistics; the other methods are not affected."))
   if (identical(method, "mvgmm") && has("no sign change found")) return(list(reason = "its R function (MendelianRandomization::mr_mvgmm) found no value for the amount of pleiotropy between the variants, which happens when a variant lies very far from the others",
@@ -1893,6 +1907,7 @@ RESULT_FAULTS <- list(
   ppmr = list(before = "1.1.3", pop = TRUE, why = "the LD between the variants was taken from the European panel, although the data are not known to be European"),
   raps = list(before = "1.1.4", when = function(l, pd) { f <- file.path(pd, "04_tables", "raps_diagnostics.csv"); d <- if (file.exists(f)) utils::read.csv(f, stringsAsFactors = FALSE) else NULL
     any(grepl("^raps_dispersion <- \"balanced\"", l)) && isTRUE(suppressWarnings(as.numeric(d$value[d$name %in% "raps_overdispersion"][1])) == 0) }, why = "the R package can miss the overdispersion and go on with a variance of 0, as it did here, so the interval can be too narrow and the P value too small"),
+  raps = list(before = "1.1.5", when = function(l, pd) any(grepl("^loss <- \"tukey\"", l)), why = "with the Tukey loss the R package can return a wrong solution of its equations, far from the right one"),
   gsmr = list(before = "1.1.2", when = function(l, ...) any(grepl("^gsmr_std <- \"yes\"", l)), why = "GSMR with standardised exposure effects gave the effect per SD of the exposure, described as the effect per unit"),
   egger_boot = list(before = "1.1.3", why = "the bootstrapped MR-Egger did not weight the variants correctly when the standard errors of the outcome differ, so with directional pleiotropy its estimate, interval and P value could be wrong; before version 1.1.2 its P values were also one-sided"),
   rucker = list(before = "1.1.2", when = function(l, ...) any(grepl("^ci_level <- ", l)) && !any(grepl("^ci_level <- 0\\.95$", l)), why = "the interval of the Rucker model selection was always the 95% interval, whatever confidence level was chosen"),

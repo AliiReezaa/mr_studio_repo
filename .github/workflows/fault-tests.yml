@@ -1,0 +1,89 @@
+# Puts known faults into a copy of the code, one at a time, and checks that the tests notice each of them.
+# Runs on its own branch only. It makes no release and does not touch the build workflow.
+name: fault-tests
+on:
+  push:
+    branches: [heavy-faults]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fault-tests
+  cancel-in-progress: false
+env:
+  FAULT_REPO: ${{ github.workspace }}
+  FAULT_RSCRIPT: ${{ github.workspace }}/prototype/runtime/bin/Rscript
+  FAULT_EXTRA: ${{ github.workspace }}/prototype/ci/faults/tests_missing.R
+  # "--full": a fault that the related tests miss is given to the whole suites. Empty: related tests only.
+  FAULT_MORE: ""
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      ids: ${{ steps.list.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: |
+          python3 prototype/ci/faults/check_faults.py --repo . --extra "$FAULT_EXTRA"
+          echo "ids=$(python3 prototype/ci/faults/run_faults.py list)" >> "$GITHUB_OUTPUT"
+
+  control:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: No fault, every related test must pass
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/prototype/runtime"; zstd -dc "$RUNNER_TEMP/runtime.tar.zst" | tar -xf - -C "$GITHUB_WORKSPACE"; sudo locale-gen en_US.UTF-8
+          export PATH="$PATH:$GITHUB_WORKSPACE/prototype/runtime/bin"
+          python3 prototype/ci/faults/run_faults.py run --fault control --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+          if [ -n "$FAULT_MORE" ]; then python3 prototype/ci/faults/run_faults.py full-control --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: result-control, path: "${{ runner.temp }}/out", retention-days: 7 }
+
+  fault:
+    needs: [prepare, control]
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        id: ${{ fromJSON(needs.prepare.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: result-control, path: "${{ runner.temp }}/reference" }
+      - name: One fault
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/prototype/runtime"; zstd -dc "$RUNNER_TEMP/runtime.tar.zst" | tar -xf - -C "$GITHUB_WORKSPACE"; sudo locale-gen en_US.UTF-8
+          export PATH="$PATH:$GITHUB_WORKSPACE/prototype/runtime/bin"
+          python3 prototype/ci/faults/run_faults.py run --fault "${{ matrix.id }}" $FAULT_MORE --reference "$RUNNER_TEMP/reference" --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "result-${{ matrix.id }}", path: "${{ runner.temp }}/out", retention-days: 7 }
+
+  count:
+    needs: [control, fault]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { pattern: "result-*", path: results }
+      - run: python3 prototype/ci/faults/run_faults.py collect --results results

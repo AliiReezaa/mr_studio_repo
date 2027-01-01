@@ -777,6 +777,11 @@ ADAPTER_DIVW_V11 <- mrgui_adapter(
 # on the data of the paper (bmi.sbp) the two differ by up to 0.03 in the estimate. The report names the function.
 PIN_MRRAPS <- "dd79b5bd74d10b699503cdd226d70c726f11c796"
 RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the estimate, its error and the overdispersion come from function mr.raps.mle of the same package, the method of the 2020 paper"
+# Round 136 (A-472): with the Tukey loss the equations of mr.raps have several solutions, and the function can return one that is far from the
+# maximum of the robust likelihood (in 9 of 3,200 simulated data sets by more than 5 standard errors). The maximum of mr.raps.mle is used when
+# the two differ by more than half of its standard error; with the Huber and the squared loss the two agreed in every data set.
+RAPS_FAR <- 0.5
+RAPS_FAR_NOTE <- "function mr.raps gave a solution of its equations that is far from the maximum of the robust likelihood (estimate %s, SE %s), so the estimate, its error and the overdispersion come from function mr.raps.mle of the same package, the method of the 2020 paper"
 .raps_disp_param_v11 <- list(raps_dispersion = list(
   type = "enum", default = "balanced", values = c("balanced", "none"),
   value_labels = c(balanced = "Allow for balanced pleiotropy (standard)", none = "No pleiotropy"),
@@ -801,7 +806,7 @@ RAPS_MLE_NOTE <- "function mr.raps found no solution with overdispersion, so the
 
 ADAPTER_RAPS_V11 <- NULL
 ADAPTER_RAPS_V11 <- mrgui_adapter(
-  id = "raps", adapter_version = "1.1.4", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
+  id = "raps", adapter_version = "1.1.5", label = "MR-RAPS", input_kind = "pair_iv", estimands = "causal_effect",
   requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE,
                   needs_full_sumstats = FALSE, min_exposures = 1, max_exposures = 1),
   packages = list(mr.raps = PIN_MRRAPS), stochastic = TRUE, supports_checkpoint = FALSE, runtime_class = "fast",
@@ -823,6 +828,9 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
              diagnostics = FALSE, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = params$loss, shrinkage = FALSE), warning = keep_w), type = "output")
     # Round 134 (A-193): function mr.raps can miss the solution with overdispersion and go on with a variance of 0, which makes the interval too narrow; mr.raps.mle, the function of the 2020 paper, is used then
     tau <- any(grepl("finite over.dispersion", rw, fixed = TRUE)); if (tau) { so2 <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(d$beta_x, d$beta_y, d$se_x, d$se_y, over.dispersion = TRUE, loss.function = params$loss, pruning = FALSE)), error = function(e) NULL)); if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau <- FALSE }
+    far <- ""; if (!tau && identical(params$loss, "tukey")) {   # Round 136 (A-472)
+      so3 <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(d$beta_x, d$beta_y, d$se_x, d$se_y, over.dispersion = identical(params$raps_dispersion, "balanced"), loss.function = "tukey", pruning = FALSE)), error = function(e) NULL))
+      if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se)) && !isTRUE(abs(fit$beta.hat - alt$beta.hat) <= RAPS_FAR * alt$beta.se)) { far <- sprintf(RAPS_FAR_NOTE, format(signif(fit$beta.hat, 4)), format(signif(fit$beta.se, 4))); fit <- alt } }
     rw <- unique(trimws(rw[grepl("overdispersion", rw, fixed = TRUE)]))
     z <- stats::qnorm(1 - (1 - params$ci_level) / 2)
     list(estimates = estimate_row("causal_effect", input$exposure_id, input$outcome_id, input$outcome_scale,
@@ -832,6 +840,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
            # Round 119 (I-203): the solver's printed note is kept as a diagnostic, so the app run records it as the script does
            if (any(grepl("diagonal element is zero", so, fixed = TRUE))) diagnostic_row("raps_solver_start_skipped", 1, NA_real_, NA_real_, "one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points"),
            if (tau) diagnostic_row("raps_function", 1, NA_real_, NA_real_, RAPS_MLE_NOTE),
+           if (nzchar(far)) diagnostic_row("raps_function", 2, NA_real_, NA_real_, far),
            if (length(rw)) diagnostic_row("raps_warning", length(rw), NA_real_, NA_real_, paste(rw, collapse = " "))))
   },
   emit_script = function(spec, params, seed) .detector_emit(ADAPTER_RAPS_V11, spec, params, seed, "mr.raps", c(
@@ -850,6 +859,11 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     "tau_missed <- any(grepl(\"finite over.dispersion\", pkg_warnings, fixed = TRUE))",
     "if (tau_missed) { more_text <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, over.dispersion = TRUE, loss.function = loss, pruning = FALSE)), error = function(e) NULL))",
     "  if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se))) fit <- alt else tau_missed <- FALSE }",
+    "# with the Tukey loss the equations of mr.raps have several solutions, and the function can return one far from the maximum of the robust likelihood; mr.raps.mle, which looks for that maximum, is used then",
+    "far_note <- \"\"; if (!tau_missed && loss == \"tukey\") {",
+    "  more_text <- utils::capture.output(alt <- tryCatch(suppressWarnings(mr.raps::mr.raps.mle(dat$beta_x, dat$beta_y, dat$se_x, dat$se_y, over.dispersion = identical(raps_dispersion, \"balanced\"), loss.function = \"tukey\", pruning = FALSE)), error = function(e) NULL))",
+    sprintf("  if (isTRUE(is.finite(alt$beta.hat) && is.finite(alt$beta.se)) && !isTRUE(abs(fit$beta.hat - alt$beta.hat) <= %s * alt$beta.se)) {", RAPS_FAR),
+    sprintf("    far_note <- sprintf(%s, format(signif(fit$beta.hat, 4)), format(signif(fit$beta.se, 4))); fit <- alt } }", .q(RAPS_FAR_NOTE)),
     "pkg_warnings <- unique(trimws(pkg_warnings[grepl(\"overdispersion\", pkg_warnings, fixed = TRUE)]))",
     "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) message(\"Note: one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points.\")",
     "z <- stats::qnorm(1 - (1 - ci_level) / 2)   # normal interval, as in the paper",
@@ -863,6 +877,7 @@ ADAPTER_RAPS_V11 <- mrgui_adapter(
     "if (any(grepl(\"diagonal element is zero\", solver_text, fixed = TRUE))) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_solver_start_skipped\", value = 1, df = NA_real_, p = NA_real_,",
     "  note = \"one starting point of the MR-RAPS solver met a singular matrix and was skipped; the estimate comes from the other starting points\", stringsAsFactors = FALSE))",
     sprintf("if (tau_missed) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_function\", value = 1, df = NA_real_, p = NA_real_, note = %s, stringsAsFactors = FALSE))", .q(RAPS_MLE_NOTE)),
+    "if (nzchar(far_note)) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_function\", value = 2, df = NA_real_, p = NA_real_, note = far_note, stringsAsFactors = FALSE))",
     "if (length(pkg_warnings)) diagnostics <- rbind(diagnostics, data.frame(name = \"raps_warning\", value = length(pkg_warnings), df = NA_real_, p = NA_real_, note = paste(pkg_warnings, collapse = \" \"), stringsAsFactors = FALSE))"),
     "fixed seed: mr.raps draws random starting values, so the same seed gives the same numbers"),
   column_requirements = .colreq_basic)
@@ -1953,7 +1968,7 @@ PIN_GSMR2 <- "e7953cc136ad1cfae14674facde21e90caddea5f"
   d <- .usable_f(input$data, params); ld <- input$ld
   if (is.null(ld) || !is.matrix(ld)) return(verdict("block", "FEAS_NEEDS_LD", "GSMR needs the LD correlation between the instruments. Install the 1000 Genomes LD reference panel for this ancestry (Settings > Data and access)."))
   miss <- setdiff(d$variant_id, rownames(ld))
-  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument(s) are not in the LD reference panel (%s); leave them out or use another panel.", length(miss), paste(utils::head(miss, 5), collapse = ", "))))
+  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument%s %s not in the LD reference panel, or %s other alleles there (%s); leave %s out or use another panel.", length(miss), if (length(miss) == 1L) "" else "s", if (length(miss) == 1L) "is" else "are", if (length(miss) == 1L) "has" else "have", paste(utils::head(miss, 5), collapse = ", "), if (length(miss) == 1L) "it" else "them")))
   if (identical(params$gsmr_std, "yes") && !(all(c("eaf_x", "n_x") %in% names(d)) && all(is.finite(d$eaf_x) & d$eaf_x > 0 & d$eaf_x < 1 & is.finite(d$n_x))))
     return(verdict("block", "FEAS_NEEDS_EAF_N", "Standardising the exposure effects needs the effect allele frequency (eaf_x) and the sample size (n_x) of every variant. Choose 'As given' or use a dataset that reports them."))
   if (identical(params$gsmr_std, "yes") && identical(input$exposure_scale %||% "beta", "log_or")) return(verdict("block", "FEAS_STD_BINARY", "std_effect standardises continuous exposures only; this exposure is binary (log odds ratios). Choose 'As given'."))
@@ -2109,7 +2124,7 @@ PIN_PPMR <- "1.0.1"
   d <- .usable_f(input$data, params); ld <- input$ld
   if (is.null(ld) || !is.matrix(ld)) return(verdict("block", "FEAS_NEEDS_LD", "PPMR needs the LD correlation between the instruments. Install the 1000 Genomes LD reference panel for this ancestry (Settings > Data and access)."))
   miss <- setdiff(d$variant_id, rownames(ld))
-  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument(s) are not in the LD reference panel (%s).", length(miss), paste(utils::head(miss, 5), collapse = ", "))))
+  if (length(miss)) return(verdict("block", "FEAS_LD_MISSING_VARIANTS", sprintf("%d instrument%s %s not in the LD reference panel, or %s other alleles there (%s); leave %s out or use another panel.", length(miss), if (length(miss) == 1L) "" else "s", if (length(miss) == 1L) "is" else "are", if (length(miss) == 1L) "has" else "have", paste(utils::head(miss, 5), collapse = ", "), if (length(miss) == 1L) "it" else "them")))
   if (!all(c("n_x", "n_y") %in% names(d)) || !all(is.finite(d$n_x) & is.finite(d$n_y))) return(verdict("block", "FEAS_NEEDS_N", "PPMR needs the sample sizes of the exposure and outcome GWAS (n_x, n_y) to put the associations on the standardised scale."))
   if (nrow(d) < 3) return(verdict("block", "FEAS_TOO_FEW_IVS", sprintf("PPMR needs at least 3 variants; %d available.", nrow(d))))
   w <- .common_warnings(d); verdict(if (length(w$codes)) "warn" else "ok", w$codes, w$messages)
