@@ -14,7 +14,7 @@ ok("there is one install line for each missing package", length(pk) > 0 && all(v
 f <- list.files(pd, pattern = "[.](R|csv|txt|md|json)$", recursive = TRUE, full.names = TRUE); home <- unique(c(path.expand("~"), Sys.info()[["user"]])); home <- home[nchar(home) > 3L]
 hit <- f[vapply(f, function(x) { t <- readLines(x, warn = FALSE); any(vapply(home, function(z) any(grepl(z, t, fixed = TRUE, useBytes = TRUE)), TRUE)) || any(grepl("/Users/|/home/|[A-Z]:[/\\\\]Users", t, useBytes = TRUE)) }, TRUE)]
 ok("no user name or home folder in a text file of the pair", !length(hit), paste(basename(hit), collapse = ", "))
-if (inst) { .libPaths(lib); options(repos = "https://cloud.r-project.org"); bad <- character(); for (l in L) { e <- tryCatch({ eval(parse(text = l)); "" }, error = function(e) conditionMessage(e)); if (nzchar(e)) bad <- c(bad, paste(l, e)) }
+if (inst) { .libPaths(lib); options(repos = Sys.getenv("CLEAN_REPOS", "https://cloud.r-project.org")); bad <- character(); for (l in L) { e <- tryCatch({ eval(parse(text = l)); "" }, error = function(e) conditionMessage(e)); if (nzchar(e)) bad <- c(bad, paste(l, e)) }
   ok("every install line works", !length(bad), paste(bad, collapse = " | ")); ok("every package can be loaded", all(vapply(pk, requireNamespace, TRUE, quietly = TRUE, lib.loc = lib))); o <- run()
   ok("all numbers equal the saved ones (1e-8, the limit of the exported script)", any(grepl("^RESULT: ALL [0-9]+ NUMBERS MATCH", o)), paste(grep("^RESULT|^  - ", o, value = TRUE), collapse = " | ")) }
 want <- if (inst) 6L else 3L; if (n != want) cat(sprintf("FAIL the number of comparisons must be %d\n", want))

@@ -1,0 +1,50 @@
+name: heavy-clean
+on:
+  push:
+    branches: [heavy-clean]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: "bash -el {0}" } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - run: |
+          rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; sudo locale-gen en_US.UTF-8 > /dev/null; export LANG=en_US.UTF-8 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+          RH="$PWD/prototype/runtime/lib/R"; export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc"
+          "$RH/bin/exec/R" --no-echo --no-restore --vanilla --file=prototype/ci/failures/make_clean_pair.R --args "$PWD/prototype/engine" "$RUNNER_TEMP/work"; ls "$RUNNER_TEMP/work/pair"
+      - uses: actions/upload-artifact@v4
+        with: { name: pair, path: "${{ runner.temp }}/work/pair", retention-days: 5 }
+  clean:
+    needs: make
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        r: ["4.4", "release"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: pair, path: pair }
+      - uses: r-lib/actions/setup-r@v2
+        with: { r-version: "${{ matrix.r }}", use-public-rspm: true }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libgsl-dev libcurl4-openssl-dev libssl-dev libxml2-dev libgmp-dev libmpfr-dev libnlopt-dev cmake libglpk-dev libfontconfig1-dev libfreetype6-dev > /dev/null
+      - name: The remotes package in the library of R itself, as the exported script asks for it
+        run: Rscript -e 'if (!requireNamespace("remotes", quietly = TRUE)) install.packages("remotes")'
+      - name: The exported code in this R
+        shell: bash
+        env: { GITHUB_PAT: "${{ github.token }}", RSPM_ROOT: "https://packagemanager.posit.co" }
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then export CLEAN_REPOS="${RSPM:-https://packagemanager.posit.co/cran/__linux__/noble/latest}"; fi
+          set +e; mkdir -p out; Rscript prototype/ci/failures/run_clean_r.R pair "$(pwd)/library" --install > out/log.txt 2>&1; RC=$?; grep -E "^(PASS|FAIL|expected|RESULT)|compared|^  - " out/log.txt | cut -c1-600; tail -30 out/log.txt | cut -c1-300; [ $RC -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "clean-${{ matrix.os }}-${{ matrix.r }}", path: out, retention-days: 5 }
