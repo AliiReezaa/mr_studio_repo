@@ -14,19 +14,20 @@ defaults:
 jobs:
   sweep:
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 340
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 8
       matrix:
         include:
-          - { id: presso, job: 0, jobs: 2 }
-          - { id: presso, job: 1, jobs: 2 }
-          - { id: cml, job: 0, jobs: 2 }
-          - { id: cml, job: 1, jobs: 2 }
-          - { id: raps, job: 0, jobs: 1 }
-          - { id: mvcml, job: 0, jobs: 2 }
-          - { id: mvcml, job: 1, jobs: 2 }
+          - { kind: uni, job: 0, jobs: 6 }
+          - { kind: uni, job: 1, jobs: 6 }
+          - { kind: uni, job: 2, jobs: 6 }
+          - { kind: uni, job: 3, jobs: 6 }
+          - { kind: uni, job: 4, jobs: 6 }
+          - { kind: uni, job: 5, jobs: 6 }
+          - { kind: multi, job: 0, jobs: 2 }
+          - { kind: multi, job: 1, jobs: 2 }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
@@ -42,18 +43,18 @@ jobs:
           R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
       - uses: actions/setup-node@v7
         with: { node-version: 24 }
-      - name: All options on the remaining difficult data sets (${{ matrix.id }})
+      - name: All options on all difficult data sets (${{ matrix.kind }})
         run: |
           mkdir -p "$RUNNER_TEMP/out"; RC=0; P=()
           for i in 0 1 2 3; do
             k=$(( ${{ matrix.job }} * 4 + i )); K=$(( ${{ matrix.jobs }} * 4 ))
-            "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/sweep_rest.R --args ${{ matrix.id }} $k $K "$RUNNER_TEMP/out/${{ matrix.id }}_$k.csv" > "$RUNNER_TEMP/out/${{ matrix.id }}_$k.log" 2>&1 & P+=($!)
+            "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/sweep_all.R --args ${{ matrix.kind }} $k $K "$RUNNER_TEMP/out/${{ matrix.kind }}_$k.csv" > "$RUNNER_TEMP/out/${{ matrix.kind }}_$k.log" 2>&1 & P+=($!)
           done
           for p in "${P[@]}"; do wait "$p" || RC=1; done
-          tail -n 40 "$RUNNER_TEMP"/out/*.log; exit $RC
+          tail -n 60 "$RUNNER_TEMP"/out/*.log; exit $RC
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "sweep-${{ matrix.id }}-${{ matrix.job }}", path: "${{ runner.temp }}/out", retention-days: 5 }
+        with: { name: "sweep-${{ matrix.kind }}-${{ matrix.job }}", path: "${{ runner.temp }}/out", retention-days: 5 }
   sweep-sum:
     needs: sweep
     if: always()
@@ -64,4 +65,4 @@ jobs:
       - name: All shards together
         run: |
           cat all/*/*.log | grep -E "^FAILED|^Error|compared" || true
-          cat all/*/*.log | awk '/compared,/{n+=$1; f+=$3; s++} END {printf "%d compared, %d failed in %d of 28 shards\n", n, f, s; exit !(n>0 && f==0 && s==28)}'
+          cat all/*/*.log | awk '/^all shards:/{e[$3]=1} / compared, /{n+=$1; f+=$3; s++} END {for (x in e) t+=x; printf "%d compared of %d, %d failed in %d of 32 shards\n", n, t, f, s; exit !(n>0 && n==t && f==0 && s==32)}'

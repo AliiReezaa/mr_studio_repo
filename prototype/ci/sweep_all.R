@@ -1,6 +1,7 @@
-# all options of MR-PRESSO, MR-cML, MR-RAPS and MVMR-cML on the difficult data sets where only the default was run before (two of every three)
-#   sweep_rest.R <method> <shard> <shards> <output.csv>
-a <- commandArgs(TRUE); id <- a[1]; args_dir <- normalizePath("prototype/engine"); kind <- if (id == "mvcml") "multi" else "uni"; N <- if (kind == "uni") 60L else 16L; options(width = 200)
+# every method with every option on difficult but possible data: impossible numbers, checks that stop, refused settings
+#   sweep_all.R <uni or multi> <shard, from 0> <shards> <output.csv> [methods, separated by commas]
+# options: every value of a list, both states of a switch, the lowest and the highest value of a number; of a count (bootstrap samples, perturbations) the lowest and twice the default.
+a <- commandArgs(TRUE); kind <- a[1]; args_dir <- normalizePath("prototype/engine"); N <- if (kind == "uni") 60L else 16L; options(width = 200)
 suppressMessages({source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))}); AD <- param_adapters()
 pair_in <- function(bx, sx, by, sy, nx = 1e5, ny = 1e5, eaf = 0.3, px = 2 * pnorm(-abs(bx / sx)), py = 2 * pnorm(-abs(by / sy)), id = sprintf("1:%d:A:G", seq_along(bx) * 1000), scale = "log_or")
   list(kind = "pair_iv", exposure_id = "x", outcome_id = "y", outcome_scale = scale, data = data.frame(variant_id = id, ea = "A", oa = "G", beta_x = bx, se_x = sx, eaf_x = eaf, beta_y = by, se_y = sy, eaf_y = eaf, p_x = px, p_y = py, n_x = nx, n_y = ny, harmonise_action = "aligned", mr_keep = TRUE, stringsAsFactors = FALSE))
@@ -13,12 +14,16 @@ gen1 <- function(it) { set.seed(7000 + it); k <- c(3, 4, 6, 12, 40)[(it - 1) %% 
 gen2 <- function(it) { set.seed(8000 + it); k <- c(5, 8, 15, 60)[(it - 1) %% 4 + 1]; sc <- c("plain", "weak", "collinear", "outlier")[((it - 1) %/% 4) %% 4 + 1]; b <- matrix(rnorm(k * 2, 0, if (sc == "weak") .008 else .05), k); if (sc == "collinear") b[, 2] <- b[, 1] * .8 + rnorm(k, 0, .006)
   y <- drop(b %*% c(.3, -.1)) + rnorm(k, 0, .01); if (sc == "outlier") y[1] <- y[1] + .15; list(k = k, sc = sc, inp = multi_in(b + rnorm(2 * k, 0, .005), matrix(.005, k, 2), y, rep(.01, k), 5e4)) }
 small <- list(nboot = 100, pwm_nboot = 100, eb_nboot = 100, smn_nboot = 100, wmn_nboot = 100, rk_nboot = 100, mbe_iter = 500, mv_iter = 500, cml_pert = 20, mv_cml_pert = 20, nbdist = 1000, simex_b = 50, mv_qhet_iter = 50, lso_repeats = 20, hp_grid = 500)
-ad <- AD[[id]]; base <- small[intersect(names(small), names(ad$params))]; V <- list(list("default", base))
-for (q in names(ad$params)) if (ad$params[[q]]$type == "enum") for (v in setdiff(ad$params[[q]]$values, ad$params[[q]]$default)) V[[length(V) + 1L]] <- list(paste0(q, "=", v), c(base, stats::setNames(list(v), q)))
-W <- expand.grid(v = seq_along(V)[-1], it = setdiff(seq_len(N), seq(3, N, 3))); W <- W[(seq_len(nrow(W)) - 1L) %% as.integer(a[3]) == as.integer(a[2]), , drop = FALSE]; O <- list(); failed <- 0L
-for (i in seq_len(nrow(W))) { it <- W$it[i]; w <- V[[W$v[i]]]; g <- if (kind == "uni") gen1(it) else gen2(it); ws <- character(); bad <- character(); t0 <- proc.time()[[3]]
+ids <- names(AD)[vapply(AD, function(z) if (kind == "uni") identical(z$input_kind, "pair_iv") else grepl("^multi", z$input_kind), TRUE)]; if (length(a) > 4L) ids <- intersect(ids, strsplit(a[5], ",")[[1]])
+fit <- function(x, s) { if (!is.null(s$min)) x <- max(x, s$min); if (!is.null(s$max)) x <- min(x, s$max); if (identical(s$type, "integer")) as.integer(x) else x }
+plan <- lapply(stats::setNames(ids, ids), function(id) { P <- AD[[id]]$params; base <- lapply(stats::setNames(nm = intersect(names(small), names(P))), function(q) fit(small[[q]], P[[q]])); V <- list(list("default", base)); add <- function(q, v) V[[length(V) + 1L]] <<- list(paste0(q, "=", format(v)), c(base[names(base) != q], stats::setNames(list(v), q)))
+  for (q in names(P)) { s <- P[[q]]; if (s$type == "enum") for (v in setdiff(s$values, s$default)) add(q, v) else if (s$type == "logical") add(q, !isTRUE(s$default)) else { count <- s$type == "integer" && isTRUE(s$default >= 50); for (v in unique(c(s$min, if (count) fit(2 * s$default, s) else s$max))) if (!isTRUE(v == s$default) && !(q %in% names(base) && isTRUE(v == base[[q]]))) add(q, v) } }
+  V })
+if (a[2] == "0") for (id in ids) cat(id, length(plan[[id]]), ":", vapply(plan[[id]], `[[`, "", 1), "\n")
+W <- do.call(rbind, lapply(ids, function(m) expand.grid(id = m, v = seq_along(plan[[m]]), it = seq_len(N), stringsAsFactors = FALSE))); cat("all shards:", nrow(W), "\n"); W <- W[(seq_len(nrow(W)) - 1L) %% as.integer(a[3]) == as.integer(a[2]), , drop = FALSE]; O <- list(); failed <- 0L
+for (i in seq_len(nrow(W))) { it <- W$it[i]; id <- W$id[i]; ad <- AD[[id]]; w <- plan[[id]][[W$v[i]]]; g <- if (kind == "uni") gen1(it) else gen2(it); ws <- character(); bad <- character(); t0 <- proc.time()[[3]]
   pr <- tryCatch(resolve_params(ad, w[[2]]), error = function(e) conditionMessage(e)); st <- "ran"
-  if (is.character(pr)) { st <- "not a valid combination"; ws <- pr } else { ck <- tryCatch(ad$check(g$inp, pr), error = function(e) list(status = "ERROR", reason = conditionMessage(e)))
+  if (is.character(pr)) { st <- "settings refused"; bad <- pr } else { ck <- tryCatch(ad$check(g$inp, pr), error = function(e) list(status = "ERROR", reason = conditionMessage(e)))
     if (!is.character(ck$status)) ck$status <- "ok"; if (ck$status == "ERROR") bad <- paste("the check itself stopped:", ck$reason) else if (ck$status == "block") { st <- "blocked"; ws <- paste(unlist(ck[names(ck) != "status"]), collapse = " ") } else {
     z <- tryCatch(withCallingHandlers({ utils::capture.output(q <- ad$run(g$inp, pr, list(seed = 1L))); q }, warning = function(e) { ws <<- c(ws, conditionMessage(e)); invokeRestart("muffleWarning") }, message = function(e) invokeRestart("muffleMessage")), error = function(e) conditionMessage(e))
     if (is.character(z)) { st <- "stopped"; ws <- c(z, ws) } else { e <- z$estimates; if (!NROW(e)) bad <- "no result row"; for (j in seq_len(NROW(e))) { r <- e[j, ]
