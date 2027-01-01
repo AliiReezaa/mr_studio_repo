@@ -1,0 +1,27 @@
+name: heavy-diag
+on:
+  push:
+    branches: [heavy-diag]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  diag:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, asset: MR-Studio-macos-arm64.dmg }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tests
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set +e; cd "$RUNNER_TEMP"; gh release download build-118 -R "$GITHUB_REPOSITORY" -p "${{ matrix.asset }}"; hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/m" "${{ matrix.asset }}" > /dev/null
+          cd "$GITHUB_WORKSPACE"; rm -rf prototype/runtime; ditto "$RUNNER_TEMP/m/MR Studio.app/Contents/Resources/runtime" prototype/runtime
+          export LANG=en_US.UTF-8 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MRGUI_CONFIG_DIR="$RUNNER_TEMP/cfg"; RH="$PWD/prototype/runtime/lib/R"; export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc"; mkdir -p "$MRGUI_CONFIG_DIR"
+          "$RH/bin/exec/R" --no-echo --no-restore --vanilla --file=runset.R --args diag_tests.R 4 > o.txt 2>&1; RC=$?; grep -vE "^ *$" o.txt | tail -40; [ $RC -eq 0 ] && ! grep -q "^FAIL" o.txt
