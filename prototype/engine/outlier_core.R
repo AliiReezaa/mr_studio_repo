@@ -143,7 +143,7 @@ outlier_write <- function(study_dir, pair_folder, pay, sets, scen, sel, user_set
   sc <- data.frame(set = scen$set, label = scen$label, n_removed = scen$n_removed, eligible = scen$eligible, removed_ids = vapply(scen$ids, function(x) paste(x, collapse = ";"), ""),
                    pair_folder = vapply(scen$set, function(k) if (identical(k, "all")) pair_folder else as.character(folders[[k]] %||% ""), ""), stringsAsFactors = FALSE)
   utils::write.csv(sc, file.path(study_dir, rel, "02_scenarios", "scenarios.csv"), row.names = FALSE, na = "")
-  writeLines(c("Outlier analysis of this pair (MR Studio; requirements FR-90 to FR-106).", "",
+  writeLines(c("Outlier analysis of this pair (MR Studio).", "",
                "01_flagged/   flag ledger: one row per instrument with each detector's flag, strength and the removal decision; nearest genes and other-trait associations when looked up",
                "02_scenarios/ scenarios.csv: each candidate set and the pair folder (in 03_pairs) that holds its analysis data, scripts, console log and replay check",
                "03_tables/    comparison of all sets (CSV and Excel); P values after removal are descriptive only",

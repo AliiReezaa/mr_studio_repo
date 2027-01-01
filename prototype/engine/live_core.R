@@ -56,7 +56,7 @@ METHOD_WHY <- c(
 METHOD_SLOW <- c("presso", "cml", "mvcml", "egger_boot", "egger_simex", "mbe", "conmix", "mrmix", "bwmr", "mvqhet")
 
 .live <- new.env()
-.method_label <- function(id) { ad <- tryCatch(param_adapters()[[id]], error = function(e) NULL); lb <- ad$label %||% (names(METHOD_CHOICES)[METHOD_CHOICES == id])[1]; if (is.null(lb) || is.na(lb)) id else lb }
+.method_label <- function(id) { ad <- tryCatch(param_adapters()[[id]], error = function(e) NULL); lb <- ad$label %||% (names(METHOD_CHOICES)[METHOD_CHOICES == id])[1]; if (is.null(lb) || is.na(lb)) id else sub(" [(](multiplicative )?random effects[)]$", "", lb) }   # Round 136 (A-503): the model is a setting; the label named the default one also in a fixed-effect run
 
 #' Called once a second while a pair's scripts run (contracts' run_pair_script, watched). Reports the method that started, the one that
 #' finished or failed, and a reminder when a slow method runs for long.
