@@ -1,0 +1,31 @@
+# all options of MR-PRESSO, MR-cML, MR-RAPS and MVMR-cML on the difficult data sets where only the default was run before (two of every three)
+#   sweep_rest.R <method> <shard> <shards> <output.csv>
+a <- commandArgs(TRUE); id <- a[1]; args_dir <- normalizePath("prototype/engine"); kind <- if (id == "mvcml") "multi" else "uni"; N <- if (kind == "uni") 60L else 16L; options(width = 200)
+suppressMessages({source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))}); AD <- param_adapters()
+pair_in <- function(bx, sx, by, sy, nx = 1e5, ny = 1e5, eaf = 0.3, px = 2 * pnorm(-abs(bx / sx)), py = 2 * pnorm(-abs(by / sy)), id = sprintf("1:%d:A:G", seq_along(bx) * 1000), scale = "log_or")
+  list(kind = "pair_iv", exposure_id = "x", outcome_id = "y", outcome_scale = scale, data = data.frame(variant_id = id, ea = "A", oa = "G", beta_x = bx, se_x = sx, eaf_x = eaf, beta_y = by, se_y = sy, eaf_y = eaf, p_x = px, p_y = py, n_x = nx, n_y = ny, harmonise_action = "aligned", mr_keep = TRUE, stringsAsFactors = FALSE))
+multi_in <- function(BX, SX, by, sy, nx = 1e5, ny = 1e5) { d <- data.frame(variant_id = sprintf("1:%d:A:G", seq_along(by) * 1000), ea = "A", oa = "G", stringsAsFactors = FALSE)
+  for (j in seq_len(ncol(BX))) { d[[paste0("beta_x_", j)]] <- BX[, j]; d[[paste0("se_x_", j)]] <- SX[, j]; d[[paste0("n_x_", j)]] <- rep(nx, length.out = ncol(BX))[j] }
+  d$beta_y <- by; d$se_y <- sy; d$n_y <- ny; d$mr_keep <- TRUE; d$harmonise_action <- "aligned"; list(kind = "multi_iv", data = d, exposure_ids = paste0("x", seq_len(ncol(BX))), outcome_id = "y", outcome_scale = "log_or") }
+app <- function(id, input, params = list(), seed = 1L) {   # the app's own path: the generated script, sourced in the pair folder, and its result tables read back
+  d <- tempfile("pair"); dir.create(d); on.exit(unlink(d, recursive = TRUE)); info <- materialise_pair(d, list(list(adapter = AD[[id]], input = input, params = params)), seed)
+gen1 <- function(it) { set.seed(7000 + it); k <- c(3, 4, 6, 12, 40)[(it - 1) %% 5 + 1]; sc <- c("weak", "null", "outlier", "same", "neg", "strong")[((it - 1) %/% 5) %% 6 + 1]; sx <- rep(.005, k); s <- runif(k, .005, .02); x <- runif(k, .03, .12)
+  if (sc %in% c("weak", "null")) x <- rnorm(k, 0, .011); y <- .25 * x + rnorm(k, 0, s); if (sc == "outlier") y[1] <- y[1] + .15; if (sc == "same") y <- .25 * x; if (sc == "neg") y <- -.6 * x + rnorm(k, 0, s); if (sc == "strong") { x <- x * 4; y <- .3 * x + rnorm(k, 0, .001) }
+  list(k = k, sc = sc, inp = pair_in(round(x + rnorm(k, 0, if (sc == "weak") .005 else 0), 5), sx, round(y, 5), round(s, 5), 5e4, 5e4)) }
+gen2 <- function(it) { set.seed(8000 + it); k <- c(5, 8, 15, 60)[(it - 1) %% 4 + 1]; sc <- c("plain", "weak", "collinear", "outlier")[((it - 1) %/% 4) %% 4 + 1]; b <- matrix(rnorm(k * 2, 0, if (sc == "weak") .008 else .05), k); if (sc == "collinear") b[, 2] <- b[, 1] * .8 + rnorm(k, 0, .006)
+  y <- drop(b %*% c(.3, -.1)) + rnorm(k, 0, .01); if (sc == "outlier") y[1] <- y[1] + .15; list(k = k, sc = sc, inp = multi_in(b + rnorm(2 * k, 0, .005), matrix(.005, k, 2), y, rep(.01, k), 5e4)) }
+small <- list(nboot = 100, pwm_nboot = 100, eb_nboot = 100, smn_nboot = 100, wmn_nboot = 100, rk_nboot = 100, mbe_iter = 500, mv_iter = 500, cml_pert = 20, mv_cml_pert = 20, nbdist = 1000, simex_b = 50, mv_qhet_iter = 50, lso_repeats = 20, hp_grid = 500)
+ad <- AD[[id]]; base <- small[intersect(names(small), names(ad$params))]; V <- list(list("default", base))
+for (q in names(ad$params)) if (ad$params[[q]]$type == "enum") for (v in setdiff(ad$params[[q]]$values, ad$params[[q]]$default)) V[[length(V) + 1L]] <- list(paste0(q, "=", v), c(base, stats::setNames(list(v), q)))
+W <- expand.grid(v = seq_along(V)[-1], it = setdiff(seq_len(N), seq(3, N, 3))); W <- W[(seq_len(nrow(W)) - 1L) %% as.integer(a[3]) == as.integer(a[2]), , drop = FALSE]; O <- list(); failed <- 0L
+for (i in seq_len(nrow(W))) { it <- W$it[i]; w <- V[[W$v[i]]]; g <- if (kind == "uni") gen1(it) else gen2(it); ws <- character(); bad <- character(); t0 <- proc.time()[[3]]
+  pr <- tryCatch(resolve_params(ad, w[[2]]), error = function(e) conditionMessage(e)); st <- "ran"
+  if (is.character(pr)) { st <- "not a valid combination"; ws <- pr } else { ck <- tryCatch(ad$check(g$inp, pr), error = function(e) list(status = "ERROR", reason = conditionMessage(e)))
+    if (!is.character(ck$status)) ck$status <- "ok"; if (ck$status == "ERROR") bad <- paste("the check itself stopped:", ck$reason) else if (ck$status == "block") { st <- "blocked"; ws <- paste(unlist(ck[names(ck) != "status"]), collapse = " ") } else {
+    z <- tryCatch(withCallingHandlers({ utils::capture.output(q <- ad$run(g$inp, pr, list(seed = 1L))); q }, warning = function(e) { ws <<- c(ws, conditionMessage(e)); invokeRestart("muffleWarning") }, message = function(e) invokeRestart("muffleMessage")), error = function(e) conditionMessage(e))
+    if (is.character(z)) { st <- "stopped"; ws <- c(z, ws) } else { e <- z$estimates; if (!NROW(e)) bad <- "no result row"; for (j in seq_len(NROW(e))) { r <- e[j, ]
+      bad <- c(bad, if (isTRUE(r$se < 0)) "negative SE", if (isTRUE(r$se == 0)) "SE 0", if (isTRUE(r$ci_lower > r$ci_upper)) "reversed interval", if (isTRUE(r$p < 0 | r$p > 1)) "P outside 0 to 1", if (isTRUE(r$estimate < r$ci_lower - 1e-9 | r$estimate > r$ci_upper + 1e-9)) "estimate outside its interval", if (is.finite(r$se) && is.finite(r$estimate) && !is.finite(r$p)) "SE but no P", if (!is.finite(r$estimate) && is.finite(r$se)) "SE but no estimate") } } } }
+  failed <- failed + (length(bad) > 0L); e1 <- if (st == "ran") z$estimates[1, ] else NULL
+  O[[i]] <- data.frame(method = id, option = w[[1]], data_set = it, k = g$k, scenario = g$sc, status = st, estimate = if (is.null(e1)) NA else e1$estimate, se = if (is.null(e1)) NA else e1$se, p = if (is.null(e1)) NA else e1$p, seconds = round(proc.time()[[3]] - t0, 1), impossible = paste(unique(bad), collapse = "; "), messages = substr(gsub("[[:space:]]+", " ", paste(unique(ws), collapse = " | ")), 1, 400))
+  if (length(bad)) cat("FAILED", id, w[[1]], "data set", it, ":", unique(bad), "\n") }
+D <- do.call(rbind, O); write.csv(D, a[4], row.names = FALSE); print(table(D$status)); cat(sprintf("%d compared, %d failed\n", nrow(W), failed)); if (failed || !nrow(W)) quit(status = 1)
