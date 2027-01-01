@@ -1,0 +1,51 @@
+name: heavy-six2
+on:
+  push:
+    branches: [heavy-six2]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { kind: uni, job: 0, jobs: 2, ids: "loo,cook,studres,mrclust,clr,sign" }
+          - { kind: uni, job: 1, jobs: 2, ids: "loo,cook,studres,mrclust,clr,sign" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: All options on all difficult data sets (${{ matrix.kind }})
+        run: |
+          set +e; mkdir -p "$RUNNER_TEMP/out"; RC=0; P=()
+          for i in 0 1 2 3; do
+            k=$(( ${{ matrix.job }} * 4 + i )); K=$(( ${{ matrix.jobs }} * 4 ))
+            "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/sweep_all.R --args ${{ matrix.kind }} $k $K "$RUNNER_TEMP/out/${{ matrix.kind }}_$k.csv" ${{ matrix.ids }} > "$RUNNER_TEMP/out/${{ matrix.kind }}_$k.log" 2>&1 & P+=($!)
+          done
+          for p in "${P[@]}"; do wait "$p" || RC=1; done
+          tail -n 60 "$RUNNER_TEMP"/out/*.log; [ $RC -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "sweep-${{ matrix.kind }}-${{ matrix.job }}", path: "${{ runner.temp }}/out", retention-days: 5 }
