@@ -177,7 +177,7 @@ expect("detector schemas complete", all(vapply(list(ADAPTER_PRESSO_V11, ADAPTER_
 
 # ---- Round 119 (I-203): MR-RAPS with the Tukey loss on these data skips one solver start; the script and the app agree ----
 pair203 <- file.path(out_dir, "P203_raps")
-m203 <- list(list(adapter = ADAPTER_RAPS_V11, input = input10, params = list(loss = "tukey")))
+m203 <- list(list(adapter = ADAPTER_RAPS_V11, input = input10, params = list(loss = "tukey", raps_function = "mr.raps")))
 materialise_pair(pair203, m203, SEED)
 run203 <- run_in_dir(pair203, run_pair_script(pair203))
 pr203 <- resolve_params(ADAPTER_RAPS_V11, m203[[1]]$params); o203 <- ADAPTER_RAPS_V11$run(input10, pr203, list(seed = SEED)); r203 <- read_method_results(pair203, "raps")
@@ -203,7 +203,7 @@ sc37 <- readLines(list.files(file.path(pair37, "02_scripts"), pattern = "divw", 
 expect("divw: script header pins MendelianRandomization by its CRAN version", any(grepl("^# Package  : MendelianRandomization version 0\\.10\\.0$", sc37)))
 expect("divw schema complete", length(validate_param_schema(ADAPTER_DIVW_V11)) == 0)
 
-# ---- Round 38: MR-RAPS (mr.raps, shrinkage = FALSE) ----
+# ---- Round 38: MR-RAPS; Round 136 (A-478): function mr.raps without shrinkage is the one of TwoSampleMR ----
 pair38 <- file.path(out_dir, "P38_raps")
 m38 <- list(list(adapter = ADAPTER_RAPS_V11, input = input10, params = list(raps_dispersion = "balanced", loss = "huber")))
 materialise_pair(pair38, m38, SEED)
@@ -211,8 +211,8 @@ run38 <- run_in_dir(pair38, run_pair_script(pair38))
 expect("raps: master script runs in a fresh R", run38$status == 0L)
 o38 <- ADAPTER_RAPS_V11$run(input10, resolve_params(ADAPTER_RAPS_V11, m38[[1]]$params), list(seed = SEED)); r38 <- read_method_results(pair38, "raps")
 expect("raps: script result equals oracle (1e-12)", cmp(r38$estimates, o38$estimates) && cmp(r38$diagnostics, o38$diagnostics))
-t38 <- suppressWarnings(TwoSampleMR::mr_raps(dat10$beta_x, dat10$beta_y, dat10$se_x, dat10$se_y))
-expect("raps: estimate and SE equal TwoSampleMR::mr_raps with its default parameters", abs(r38$estimates$estimate - t38$b) < 1e-10 && abs(r38$estimates$se - t38$se) < 1e-10)
+o38s <- ADAPTER_RAPS_V11$run(input10, resolve_params(ADAPTER_RAPS_V11, list(raps_function = "mr.raps")), list(seed = SEED)); t38 <- suppressWarnings(TwoSampleMR::mr_raps(dat10$beta_x, dat10$beta_y, dat10$se_x, dat10$se_y))
+expect("raps: with function mr.raps, estimate and SE equal TwoSampleMR::mr_raps with its default parameters", abs(o38s$estimates$estimate - t38$b) < 1e-10 && abs(o38s$estimates$se - t38$se) < 1e-10)
 o38t <- ADAPTER_RAPS_V11$run(input10, resolve_params(ADAPTER_RAPS_V11, list(loss = "tukey")), list(seed = SEED))
 expect("raps: the loss setting reaches the package", is.finite(o38t$estimates$estimate) && o38t$estimates$estimate != o38$estimates$estimate)
 expect("raps: replay is identical", identical(replay_check(pair38, "raps", list(raps = r38))$status, "identical"))

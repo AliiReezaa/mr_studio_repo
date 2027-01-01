@@ -103,7 +103,7 @@ BG_ACTIONS$run_sens <- function(h, a, ev) { t <- "run_sens"
           if (!is.null(a$choice)) rec$choice <- as.character(a$choice)[1]   # Round 119 (I-118 N): the saved screen choice behind the set
           if (!is.null(a$why)) rec$why <- .sens_why(as.character(a$why)[1], if (length(same)) same[[1]]$why else NULL)   # Round 118 (I-74): the same variants chosen again from another detector name both   # Round 72e: why these variants were left out (MVMR review)   # Round 34: without the variants flagged by the allele-frequency check
           sens_add(h$con, list(rec))
-          ev("sens_done", ok = TRUE, rec = rec, payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused))
+          ev("sens_done", ok = TRUE, rec = rec, sens = sens_marked(h), outliers = outliers_marked(h), payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused))
         }
 
 #' Round 118 (I-74): why a set of variants was left out; when the same set was chosen before for another reason, both are kept.
@@ -138,7 +138,7 @@ BG_ACTIONS$run_outliers <- function(h, a, ev) { t <- "run_outliers"   # Round 42
           flds <- list(); for (d in done) for (k in sets$set[vapply(sets$ids, function(x) identical(sort(x), sort(unlist(d$rec$remove))), TRUE) & sets$eligible]) flds[[k]] <- d$rec$folder
           tryCatch(outlier_write(h$dir, parent, pay, sets, scen, sel, folders = flds), error = function(e) NULL)
           ol <- Filter(function(x) !identical(x$parent, parent), ui_state_get(h$con, "outliers") %||% list()); ol[[length(ol) + 1L]] <- res; ui_state_set(h$con, "outliers", ol)
-          ev("outliers_done", ok = TRUE, parent = parent, res = res, recs = unname(lapply(done, `[[`, "rec")), payloads = stats::setNames(lapply(done, `[[`, "pay"), vapply(done, function(d) d$rec$folder, "")))
+          ev("outliers_done", ok = TRUE, parent = parent, sens = sens_marked(h), outliers = outliers_marked(h), res = res, recs = unname(lapply(done, `[[`, "rec")), payloads = stats::setNames(lapply(done, `[[`, "pay"), vapply(done, function(d) d$rec$folder, "")))
         }
 
 BG_ACTIONS$run_ties <- function(h, a, ev) { t <- "run_ties"   # Round 28: tie sensitivity analysis (the strongest |beta/SE| as lead where equal P decided it)
@@ -153,7 +153,7 @@ BG_ACTIONS$run_ties <- function(h, a, ev) { t <- "run_ties"   # Round 28: tie se
           tryCatch(save_instrument_selection(h$dir, r$pair_folder, r$selection), error = function(e) NULL)
           rec <- list(parent = parent, main_data = main0, kind = "ties", remove = list(), folder = r$pair_folder, label = r$label, kept = r$kept, not_run = r$not_run, regions = r$ties$regions, swaps = list(out = r$ties$out, `in` = r$ties[["in"]]))
           sens_add(h$con, list(rec))
-          ev("sens_done", ok = TRUE, rec = rec, payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused))
+          ev("sens_done", ok = TRUE, rec = rec, sens = sens_marked(h), outliers = outliers_marked(h), payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused))
         }
 
 BG_ACTIONS$run_harm <- function(h, a, ev) {   # Round 109: the pair again with harmonisation action 1, 2 or 3, as its own labelled pair
@@ -169,7 +169,7 @@ BG_ACTIONS$run_harm <- function(h, a, ev) {   # Round 109: the pair again with h
             if (length(bad) && length(bad) == length(r$results)) { ev("sens_done", ok = FALSE, msg = paste("No method finished.", .failed_text(.pair_failed(h$dir, r$pair_folder))), more = act != utils::tail(acts, 1)); next }   # Round 113: kept when at least one method finished; the failed ones are named in its results
             rec <- list(parent = parent, main_data = main0, kind = kd, action = act, remove = list(), folder = r$pair_folder, label = r$label, kept = r$kept, not_run = r$not_run, counts = r$counts, pal = pal)
             sens_add(h$con, list(rec)); n_ok <- n_ok + 1L
-            ev("sens_done", ok = TRUE, rec = rec, payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused), more = act != utils::tail(acts, 1)) }
+            ev("sens_done", ok = TRUE, rec = rec, sens = sens_marked(h), outliers = outliers_marked(h), payload = pair_payload(h$dir, r$pair_folder), reused = isTRUE(r$reused), more = act != utils::tail(acts, 1)) }
         }
 
 BG_ACTIONS$screen_store_move <- function(h, a, ev) {   # Round 119 (I-166): saved screens of an earlier version move to their own tables, once
@@ -233,7 +233,7 @@ BG_ACTIONS$pair_figs <- function(h, a, ev) {   # Round 109: the package's extra 
             it <- c(itry("interactive_variants", interactive_pair_plots(cx, cl)), itry("interactive_scatter", interactive_figures(cx)))
             for (x in fl) message(sprintf("Figure %s of %s was not drawn: %s", x$key, a$folder, x$msg))
             list(figs = fg, inter = it, failed = fl) }, error = function(e) e)   # Round 119 (I-143): the five per-variant figures   # Round 110: the interactive mr_plot
-          if (inherits(r, "error")) ev("pair_figs", ok = FALSE, folder = a$folder, msg = conditionMessage(r)) else ev("pair_figs", ok = TRUE, folder = a$folder, figs = r$figs, inter = r$inter, failed = r$failed)
+          if (inherits(r, "error")) ev("pair_figs", ok = FALSE, folder = a$folder, seq = a$seq %||% 0, msg = conditionMessage(r)) else ev("pair_figs", ok = TRUE, folder = a$folder, seq = a$seq %||% 0, figs = r$figs, inter = r$inter, failed = r$failed)
         }
 BG_ACTIONS$grid_options <- function(h, a, ev) {   # Round 119 (I-147): what the robustness grid can vary for this pair, and the estimate of the time
           step <- function(k, what) ev("grid_options_step", folder = a$folder, seq = a$seq %||% 0, step = k, total = 3L, what = what)   # Round 119 (I-342): the card shows where reading the choices is
@@ -310,7 +310,7 @@ BG_ACTIONS$build_package <- function(h, a, ev) { t <- "build_package"
           req(h)
           r <- tryCatch(build_package(h, unlist(a$items), a$width_mm, a$pub, journal = a$journal), error = function(e) e)
           if (inherits(r, "error")) { ev("package_done", ok = FALSE, msg = conditionMessage(r)); return() }
-          ev("package_done", ok = TRUE, folder = r$folder, files = as.list(r$files), notes = as.list(r$notes), simulated = r$simulated, strobe = r$strobe, fonts = .fig_cairo())   # Round 91: whether the figure fonts are embedded
+          ev("package_done", ok = TRUE, folder = r$folder, files = as.list(r$files), notes = as.list(r$notes), simulated = r$simulated, strobe = r$strobe, dpi = r$dpi, tiff = r$tiff, fonts = .fig_cairo())   # Round 91: whether the figure fonts are embedded
         }
 
 # Round 116 (I-1, I-2): whether both exposures of each pair have complete summary statistics, and what can be downloaded
@@ -457,7 +457,7 @@ BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
            switch(as.character(rp$status %||% ""), identical = sprintf("Replay check finished: all %s numbers identical to the first run. Saved.", format(rp$n_values_compared %||% NA, big.mark = ",")),
                   failed = paste("Saved. The replay check could not finish:", rp$reason %||% paste0("the rerun of the scripts stopped (last line: ", utils::tail(c("none", trimws(rp$console_tail %||% character())), 1), "); see 07_replay_check.")),   # Round 119 (I-364)
                   sprintf("Replay check finished: %s (largest relative difference %s; see 07_replay_check). Saved.", gsub("_", " ", rp$status %||% "unknown"), format(signif(rp$max_rel_diff %||% NA, 2)))))
-      pair_done(i = a$i, ok = TRUE, folder = r$pair_folder, reused = isTRUE(r$reused), payload = pair_payload(h$dir, r$pair_folder), sens = sens_marked(h), outliers = outliers_marked(h), user_note = r$user_note %||% "", left_out = if (length(r$left_out)) paste(sprintf("%s %s", vapply(names(r$left_out), .method_label, ""), sub("\\.?$", ".", r$left_out)), collapse = " ") else "")
+      pair_done(i = a$i, ok = TRUE, folder = r$pair_folder, reused = isTRUE(r$reused), payload = pair_payload(h$dir, r$pair_folder), sens = sens_marked(h), outliers = outliers_marked(h), user_note = r$user_note %||% "", left_out = if (length(r$left_out)) paste(sprintf("%s %s", vapply(names(r$left_out), .method_label, ""), sub("^left out, ([A-Z])", "left out: \\1", sub("\\.?$", ".", r$left_out))), collapse = " ") else "")
 }
 
 mr_server <- function(engine_dir) {
@@ -567,23 +567,30 @@ mr_server <- function(engine_dir) {
     busy_with <- function(dir, ts, wait = 2) { t1 <- Sys.time() + wait   # a task that has just sent its result is marked as ended a moment later
       repeat { j <- vapply(bg_running(dir), function(x) as.character(.bg_status(x)$t %||% ""), ""); j <- unname(j[j %in% ts]); if (!length(j) || Sys.time() > t1) return(j); Sys.sleep(0.1) } }
     pkg_go <- function(a) { req(rv$h); d <- rv$h$dir
+      # Round 136 (A-466): a paused run has pairs without a result, so a package would hold half a run
+      if (!is.null(rq$pairs) && identical(rq$dir, d) && isTRUE(rq$pause)) return(ev("package_done", ok = FALSE, msg = "The run of this study is paused, so some pairs have no result yet and the package would hold only a part of the run. Nothing was built. Go to the Run step and press Resume to finish the run, or Stop and keep results to end it there; then build the package."))
       if ((!is.null(rq$pairs) && identical(rq$dir, d) && !isTRUE(rq$pause)) || length(busy_with(d, c("run_pair", SET_JOBS)))) return(ev("package_done", ok = FALSE, msg = "An analysis of this study is still running. Nothing was built; build the package when it ends, so that every table, figure and script comes from the same run."))
+      if (nzchar(mc <- conv_on())) return(ev("package_done", ok = FALSE, msg = mc))
       bg_go("build_package", a) }
     # Round 135 (A-442): the datasets belong to all studies, so none is converted while an analysis of any study runs; else the pairs of one
     # run would use the dataset on two scales
     lib_in_use <- function() { st <- file.path(studies_root(), studies_list())
       on <- st[vapply(st, function(d) length(busy_with(d, c("run_pair", SET_JOBS, "build_package"), 1)) > 0, NA)]; if (!is.null(rq$pairs)) on <- union(on, rq$dir)
       if (length(on)) sprintf("An analysis of %s is still running. Nothing was changed; do this when it has ended, so that all its pairs use the same values.", paste0("\"", basename(on), "\"", collapse = ", ")) else "" }
+    # Round 136 (A-455): the other direction. Before, a run looked only for a conversion of its own study, and a sensitivity analysis and a package for none
+    conv_on <- function() { st <- file.path(studies_root(), studies_list())
+      if (any(vapply(st, function(d) length(busy_with(d, "scale_convert", 1)) > 0, NA))) "The scale of a dataset is being converted. Nothing was started; start this when the conversion has ended." else "" }
     scale_go <- function(a) { req(rv$h); msg <- lib_in_use(); if (!nzchar(msg)) return(bg_go("scale_convert", a))
       ev("scale_done", id = a$id, undo = isTRUE(a$undo), ok = FALSE, items = library_list(), catalogue = catalogue_all(), msg = msg) }
     # Round 135 (A-435): one sensitivity analysis of a study at a time; a second one is refused with the reason and nothing is changed
     set_go <- function(t, a) { req(rv$h)
       on <- busy_with(rv$h$dir, c(SET_JOBS, "build_package"))
-      if (!length(on)) return(bg_go(t, a))
-      msg <- paste(if ("build_package" %in% on) "The publication package of this study is being built." else "Another sensitivity analysis of this study is still running.", "Nothing was started; start this one when it ends.")
+      mc <- if (length(on)) "" else conv_on()
+      if (!length(on) && !nzchar(mc)) return(bg_go(t, a))
+      msg <- if (nzchar(mc)) mc else paste(if ("build_package" %in% on) "The publication package of this study is being built." else "Another sensitivity analysis of this study is still running.", "Nothing was started; start this one when it ends.")
       if (identical(t, "run_outliers")) ev("outliers_done", ok = FALSE, parent = a$folder, msg = msg) else ev("sens_done", ok = FALSE, msg = msg) }
     ogw_ev <- function() { tryCatch(ogw_token_restore(), error = function(e) NULL); ev("ogw_state", token = ogw_token_state(), catalogue = ogw_catalogue_status(), offline = isTRUE(settings_read()$offline)) }
-    close_study <- function() { if (!is.null(rv$h)) try(DBI::dbDisconnect(rv$h$con), silent = TRUE); rv$h <- NULL }
+    close_study <- function() { if (!is.null(rv$h)) { try(DBI::dbDisconnect(rv$h$con), silent = TRUE); tryCatch(open_study_drop(), error = function(e) NULL) }; rv$h <- NULL }
     onSessionEnded(function() { isolate(close_study()); remove_commit_all() })   # Round 115: a confirmed removal is finished when the window closes
     # Round 119 (I-145): on a lab server a folder or file is offered as a download instead of being shown on the server's screen
     lab_dl <- function(p) { u <- lab_offer(p); ev("lab_download", url = u, name = utils::URLdecode(basename(u))) }
@@ -728,13 +735,13 @@ mr_server <- function(engine_dir) {
           if (file.exists(file.path(studies_root(), pj, nm))) { ev("name_error", msg = paste0("A study named \"", nm, "\" already exists", if (nzchar(pj)) paste0(" in the project \"", pj, "\"") else "", ". Choose another name, or open it from Studies.")); return() }
           close_study(); h <- studio_new(nm, project = pj); rv$h <- h
           study_plan_save(h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg), question_kind = a$kind))
-          study_msg("study_created", h)
+          tryCatch(open_study_mark(h$dir), error = function(e) NULL); study_msg("study_created", h)
         },
         sample_create = {   # Round 119 (I-141): the built-in sample study, its data copied into the Data library
           close_study(); h <- tryCatch(sample_study_create(), error = function(e) e)
           if (inherits(h, "error")) { ev("error", msg = conditionMessage(h)); return() }
           rv$h <- h; ev("library", problems = as.list(start_problems()), items = library_list(), templates = template_list(), catalogue = catalogue_all())   # the two sample datasets, before the study that uses them
-          study_msg("study_created", h)
+          tryCatch(open_study_mark(h$dir), error = function(e) NULL); study_msg("study_created", h)
         },
         sample_check = { req(rv$h); ev("sample_check", r = tryCatch(sample_check(rv$h), error = function(e) list(state = "not_run", msg = conditionMessage(e)))) },
         annot_save = { req(rv$h); r <- tryCatch(annot_set(rv$h, a$what, a$key %||% "", a$value), error = function(e) e)   # Round 119 (I-136, I-148, I-150, I-153): notes for the report
@@ -775,6 +782,7 @@ mr_server <- function(engine_dir) {
           if (is.null(h)) return(invisible())
           rv$h <- h
           study_msg("study_opened", h, to = a$to %||% "auto")
+          if (!lab_mode()) tryCatch({ if (open_study_elsewhere(h$dir)) ev("other_window", name = a$name); open_study_mark(h$dir) }, error = function(e) NULL)   # Round 136 (A-510)
           # Round 119 (I-166): a large move of saved screens to their own tables runs in the background; the study stays usable meanwhile
           if (isTRUE(h$screen_move)) tryCatch(bg_go("screen_store_move", list()), error = function(e) NULL)
         },
@@ -849,11 +857,11 @@ mr_server <- function(engine_dir) {
         export_save = {   # Round 125: the export choices of this study, written as they change
           if (!is.null(rv$h)) tryCatch(ui_state_set(rv$h$con, "export_opts", list(size = a$size, pub = a$pub, journal = a$journal, items = a$items)), error = function(e) NULL)
         },
-        run_pair = bg_go("run_pair", a),   # Round 83: in the background
+        run_pair = { if (nzchar(mc <- conv_on())) stop(mc); bg_go("run_pair", a) },   # Round 83: in the background
         run_all = {   # Round 75f: the engine runs the queue of pairs itself (see run_queue_step)
           req(rv$h); if (!is.null(rq$pairs)) stop(sprintf("A run is already going on in \"%s\". Wait until it ends, or stop it there, before starting another.", rq$name))
           if (length(busy_with(rv$h$dir, "build_package"))) stop("The publication package of this study is being built from the saved results. Start the run when the package is ready.")   # Round 135 (A-438)
-          if (length(busy_with(rv$h$dir, "scale_convert"))) stop("The scale of a dataset is being converted. Start the run when the conversion has ended.")   # Round 135 (A-442)
+          if (nzchar(mc <- conv_on())) stop(mc)   # Round 135 (A-442), Round 136 (A-455)
           orph <- tryCatch(bg_orphan_runs(rv$h$dir), error = function(e) list())   # Round 107: not while a pair from before MR Studio was closed still runs
           if (length(orph)) stop(sprintf("A run is already going on in \"%s\": the pair %s, started at %s before MR Studio was closed, is still finishing in the background. Wait until it ends (a message appears), then run again: pairs already saved are reused.", basename(rv$h$dir), orph[[1]]$pair, orph[[1]]$started))
           if (is.null(protocol_get(rv$h)) && !any(vapply(ui_state_get(rv$h$con, "pairs") %||% list(), function(p) !is.null(p$folder), TRUE))) { pr0 <- tryCatch(protocol_write(rv$h, a$pairs), error = function(e) NULL)   # Round 119 (I-148): the plan before the first result
