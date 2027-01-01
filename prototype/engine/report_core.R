@@ -17,9 +17,9 @@
 # Round 117 (I-62): a value that is not zero never prints as 0.000; it gets two significant digits (0.00040, -0.00030)
 # Round 134 (A-074): below 0.000001 and from 1,000,000 on in scientific form; the sign of a zero is not printed
 #' Round 134 (A-255): at least two significant digits, as on the screen: an odds ratio of 0.0025 (0.0021 to 0.0030) read 0.002 (0.002 to 0.003).
-.fnum <- function(x, d = 3) { x <- suppressWarnings(as.numeric(x)) + 0; vapply(x, function(v) if (is.na(v)) "NA" else if (is.finite(v) && v != 0 && (abs(v) < 1e-6 || abs(v) >= 1e6)) formatC(v, digits = if (abs(v) < 1) 1 else 2, format = "e") else formatC(v, digits = if (is.finite(v) && v != 0) min(10L, max(as.integer(d), as.integer(1 - floor(log10(abs(v)) + 1e-9)))) else d, format = "f"), "") }
+.fnum <- function(x, d = 3) { x <- suppressWarnings(as.numeric(x)) + 0; vapply(x, function(v) if (is.na(v)) "NA" else if (is.finite(v) && v != 0 && (abs(v) < 1e-6 || abs(v) >= 1e6)) fixed_dec(v, if (abs(v) < 1) 1 else 2, "e") else fixed_dec(v, if (is.finite(v) && v != 0) min(10L, max(as.integer(d), as.integer(1 - floor(log10(abs(v)) + 1e-9)))) else d), "") }
 .nth <- function(x, i) if (i <= length(x)) x[[i]] else NULL   # Round 50: lists that cover only the univariable pairs
-.fp <- function(p) ifelse(is.na(p), "NA", ifelse(p < 1e-300, "< 1e-300", ifelse(p < 0.001, formatC(p, digits = 2, format = "e"), formatC(p, digits = 3, format = "f"))))   # Round 91: an underflowed P (0) is "< 1e-300", never "0.00e+00"
+.fp <- function(p) ifelse(is.na(p), "NA", ifelse(p < 1e-300, "< 1e-300", ifelse(p < 0.001, fixed_dec(p, 2, "e"), fixed_dec(p, 3))))   # Round 91: an underflowed P (0) is "< 1e-300", never "0.00e+00"
 .fp_res <- function(p, res = NA_real_) { res <- rep_len(as.numeric(res %||% NA_real_), length(p)); out <- .fp(p); lo <- !is.na(p) & is.finite(res) & p < res; out[lo] <- paste("<", vapply(res[lo], format, "")); out }   # Round 103: a bootstrap P of 0 is "< 0.001" (1 / draws)
 # Round 130 (A-024): "= 0.012" or "< 1e-300" for a sentence built outside the report as well; format(signif(0, 2)) printed "P = 0"
 .peq <- function(p, f = .fp) vapply(suppressWarnings(as.numeric(p)), function(z) if (is.na(z)) "= NA" else if (z < 1e-300) "< 1e-300" else paste("=", f(z)), "")

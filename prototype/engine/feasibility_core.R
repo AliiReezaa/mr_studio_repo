@@ -128,4 +128,4 @@ feasibility_results <- function(pay) {
   }
   out
 }
-.feas_p <- function(p) { p <- as.numeric(p); if (!is.finite(p)) "NA" else if (p < 1e-300) "< 1e-300" else if (p < 1e-3) formatC(p, digits = 2, format = "e") else formatC(p, digits = 3, format = "f") }   # Round 91: as on the screen (scientific below 0.001; an underflowed P is "< 1e-300", not "0.00e+00")
+.feas_p <- function(p) { p <- as.numeric(p); if (!is.finite(p)) "NA" else if (p < 1e-300) "< 1e-300" else if (p < 1e-3) fixed_dec(p, 2, "e") else fixed_dec(p, 3) }   # Round 91: as on the screen (scientific below 0.001; an underflowed P is "< 1e-300", not "0.00e+00")

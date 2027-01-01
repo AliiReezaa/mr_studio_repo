@@ -763,7 +763,7 @@ library_dataset <- function(trait, root = studies_root()) {
   dir <- file.path(library_dir(root), basename(trait))
   rf <- file.path(dir, "recipe.json")
   if (!file.exists(rf) || !lib_table_exists(dir, "standardised")) stop("The dataset \"", trait, "\" is not in the Data library any more.")
-  rec <- jsonlite::fromJSON(rf, simplifyVector = FALSE)
+  .scale_ready(dir); rec <- jsonlite::fromJSON(rf, simplifyVector = FALSE)   # Round 135 (A-442)
   list(recipe = rec, data = lib_table_read(dir, "standardised"), dir = dir)
 }
 #' Round 84: the recipe of a Data library dataset, without reading its table (a complete GWAS has millions of rows: reading one to know
@@ -885,10 +885,33 @@ prep_current <- function(study_dir, f, rec) {
   identical(as.character(j$dataset_key %||% j$dataset_sha256 %||% ""), ds_key(rec))
 }
 .scale_recipe_write <- function(dir, rec) atomic_write_text(file.path(dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA))
+#' Round 135 (A-442): a conversion writes the description of the dataset and swaps its tables one after the other. A run that read the dataset
+#' in between had the old numbers under the new scale, without a message. While the swap runs a mark is in the folder and readers wait for
+#' it; when MR Studio was stopped in the middle of a swap, the next reader completes it.
+.scale_mark <- function(dir) file.path(dir, ".scale_swap")
+.scale_begin <- function(dir, what) atomic_write_text(.scale_mark(dir), paste(what, Sys.getpid(), format(Sys.time(), "%Y-%m-%d %H:%M:%S"), sep = "\n"))
+.scale_ready <- function(dir, wait = 60) {
+  f <- .scale_mark(dir); t1 <- Sys.time() + wait
+  while (file.exists(f)) {
+    m <- tryCatch(readLines(f, warn = FALSE), error = function(e) character(), warning = function(w) character())
+    gone <- length(m) >= 3L && (identical(m[2], as.character(Sys.getpid())) || (exists(".bg_alive", mode = "function") && !.bg_alive(m[2], m[3])))
+    if (gone) { .scale_finish(dir, m[1]); next }
+    if (Sys.time() > t1) stop("The scale of \"", basename(dir), "\" is being converted. Try again when the conversion has ended.", call. = FALSE)
+    Sys.sleep(0.1)
+  }
+  invisible(TRUE)
+}
+.scale_finish <- function(dir, what) {
+  trait <- basename(dir); root <- dirname(dirname(dir)); rec <- library_recipe(trait, root)
+  new <- lib_table_path(dir, paste0(SCALE_TABLES, "_logodds")); k <- file.exists(new)
+  if (identical(what, "undo")) { unlink(.scale_mark(dir)); if (!is.null(rec$scale_conversion)) library_scale_undo(trait, root) else unlink(lib_table_path(dir, paste0(SCALE_TABLES, "_scale01"))); return(invisible()) }
+  if (is.null(rec$scale_conversion)) unlink(new[k]) else if (!all(file.rename(new[k], lib_table_path(dir, SCALE_TABLES[k])))) stop("Could not complete the conversion of \"", trait, "\".", call. = FALSE)
+  unlink(.scale_mark(dir)); invisible()
+}
 #' Round 119 (I-291 tick): the conversion runs only after the analyst ticked "I checked these counts against the original study"
 #' (confirmed = TRUE); the date of that confirmation is recorded with the conversion and reported.
 library_scale_convert <- function(trait, root = studies_root(), confirmed = FALSE) {
-  dir <- file.path(library_dir(root), basename(trait)); rec <- library_recipe(trait, root)
+  dir <- file.path(library_dir(root), basename(trait)); .scale_ready(dir); rec <- library_recipe(trait, root)
   if (!is.null(rec$scale_conversion)) stop("\"", trait, "\" is already converted to log odds ratios (", rec$scale_conversion$date, ").", call. = FALSE)
   if (!identical(rec$facts$kind, "binary")) stop("\"", trait, "\" is not a binary trait, so its effects are not converted to log odds ratios.", call. = FALSE)
   kk <- scale_counts(rec)
@@ -903,19 +926,20 @@ library_scale_convert <- function(trait, root = studies_root(), confirmed = FALS
     formula = "log OR = beta / (k (1 - k)); SE = se / (k (1 - k)); k = cases / (cases + controls)", reference = SCALE_REF,
     date = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), tables = as.list(done), counts_source = kk$src, counts_confirmed = format(Sys.Date()))
   rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "converted", date = rec$scale_conversion$date, k = kk$k, ncase = kk$ncase, ncontrol = kk$ncontrol, counts_confirmed = rec$scale_conversion$counts_confirmed, counts_source = kk$src)))
-  .scale_recipe_write(dir, rec)
+  .scale_begin(dir, "convert"); .scale_recipe_write(dir, rec)
   for (t in done) if (!file.rename(lib_table_path(dir, paste0(t, "_logodds")), lib_table_path(dir, t))) stop("Could not save the converted ", t, " table of \"", trait, "\".", call. = FALSE)
-  invisible(rec$scale_conversion)
+  unlink(.scale_mark(dir)); invisible(rec$scale_conversion)
 }
 library_scale_undo <- function(trait, root = studies_root()) {
-  dir <- file.path(library_dir(root), basename(trait)); rec <- library_recipe(trait, root); cv <- rec$scale_conversion
+  dir <- file.path(library_dir(root), basename(trait)); .scale_ready(dir); rec <- library_recipe(trait, root); cv <- rec$scale_conversion
   if (is.null(cv)) stop("\"", trait, "\" is not converted, so there is nothing to undo.", call. = FALSE)
   tabs <- unlist(cv$tables); miss <- tabs[!file.exists(lib_table_path(dir, paste0(tabs, "_scale01")))]
   if (length(miss)) stop("The original values of \"", trait, "\" (", paste(miss, collapse = ", "), ") are missing, so the conversion cannot be undone. Download or import the dataset again.", call. = FALSE)
+  .scale_begin(dir, "undo")
   for (t in tabs) if (!file.copy(lib_table_path(dir, paste0(t, "_scale01")), lib_table_path(dir, t), overwrite = TRUE)) stop("Could not restore the ", t, " table of \"", trait, "\".", call. = FALSE)
   rec$scale_conversion <- NULL; now <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
   rec$scale_history <- c(rec$scale_history %||% list(), list(list(action = "undone", date = now, converted = cv$date)))
-  .scale_recipe_write(dir, rec); unlink(lib_table_path(dir, paste0(tabs, "_scale01")))
+  .scale_recipe_write(dir, rec); unlink(lib_table_path(dir, paste0(tabs, "_scale01"))); unlink(.scale_mark(dir))
   invisible(now)
 }
 

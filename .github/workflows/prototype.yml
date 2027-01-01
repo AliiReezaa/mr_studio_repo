@@ -48,7 +48,8 @@ jobs:
           - { os: macos-15-intel,  id: macos-x64 }
           - { os: windows-latest,  id: windows-x64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120   # Round 92: build-42 (run 44946687860) reached the old 75 min limit on a slow Intel Mac runner (installers 26 min, screen tests over 28 min) with no test failed; a hung job still stops here
+    # Round 135 (A-439): 120 to 240 minutes; the engine suite has grown from 1,614 to more than 2,200 tests
+    timeout-minutes: 240   # Round 92: build-42 (run 44946687860) reached the old 75 min limit on a slow Intel Mac runner (installers 26 min, screen tests over 28 min) with no test failed; a hung job still stops here
     defaults:
       run:
         shell: bash -el {0}
@@ -642,13 +643,16 @@ jobs:
       - name: Screen logic and server tests (study, pair, run, results)
         # Round 119 (I-176): started in the background after the build number is recorded (see "Start the screen logic and server
         # tests"); this step waits for the result, prints the whole log and fails the build on any failure or a run that did not finish
-        timeout-minutes: 100
+        # Round 135 (A-439): 100 to 200 minutes, for the same reason
+        timeout-minutes: 200
         run: |
           until [[ -f "$RUNNER_TEMP/engine-tests.exit" ]]; do
             if ! kill -0 "$(cat "$RUNNER_TEMP/engine-tests.pid")" 2>/dev/null; then
               sleep 5; [[ -f "$RUNNER_TEMP/engine-tests.exit" ]] || { cat "$RUNNER_TEMP/engine-tests.log"; echo "the engine tests stopped without a result"; exit 1; }
             fi
             sleep 15
+            # Round 135 (A-439): how far the tests are, every 5 minutes; a job that reaches its limit does not show the log itself
+            N=$((${N:-0} + 1)); if (( N % 20 == 0 )); then echo "$(date +%T) $(grep -cE '^(PASS|FAIL) ' "$RUNNER_TEMP/engine-tests.log" || true) tests done"; fi
           done
           cat "$RUNNER_TEMP/engine-tests.log"
           CODE="$(tr -d '\r\n' < "$RUNNER_TEMP/engine-tests.exit")"

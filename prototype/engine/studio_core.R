@@ -296,6 +296,25 @@ studio_pair_folders <- function(study) {
   sort(d[grepl("^P[0-9]+_", d)])
 }
 
+#' Round 135 (A-435): the number of a new pair folder, taken for this process before the folder exists, so two tasks that prepare a pair at
+#' the same time never get one number (two sensitivity analyses without one variant each even had the same folder name).
+next_pair_idx <- function(study) {
+  have <- studio_pair_folders(study); used <- as.integer(sub("^P([0-9]+)_.*", "\\1", have)); k <- length(have) + 1L
+  d <- file.path(study, ".engine", "pair_numbers"); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  free <- function(f) { p <- suppressWarnings(tryCatch(readLines(file.path(f, "pid"), n = 2L), error = function(e) character()))
+    if (length(p) < 2L) return(isTRUE(as.numeric(difftime(Sys.time(), file.mtime(f), units = "secs")) > 60))
+    identical(p[1], as.character(Sys.getpid())) || (exists(".bg_alive", mode = "function") && !.bg_alive(p[1], p[2])) }
+  repeat {
+    f <- file.path(d, paste0("P", k))
+    if (!(k %in% used)) {
+      if (dir.exists(f) && free(f)) unlink(f, recursive = TRUE)
+      if (dir.create(f, showWarnings = FALSE)) { writeLines(c(Sys.getpid(), format(Sys.time(), "%Y-%m-%d %H:%M:%S")), file.path(f, "pid")); return(k) }
+      if (!dir.exists(f)) return(k)
+    }
+    k <- k + 1L
+  }
+}
+
 #' The same exposure and outcome labels always map to the same pair folder (so a second run is a reuse, not a duplicate).
 studio_pair_index <- function(study, exposure_label, outcome_label) {
   existing <- studio_pair_folders(study)
@@ -1022,7 +1041,17 @@ pair_results <- function(study, pair_folder) {
 }
 
 fmt_num <- function(x) ifelse(is.na(x), "", formatC(x, digits = 3, format = "fg", flag = "#"))
-fmt_p <- function(p) ifelse(is.na(p), "", ifelse(p < 1e-4, formatC(p, digits = 2, format = "e"), formatC(p, digits = 3, format = "f")))
+#' Round 135 (A-440): a number with d decimals, rounded by its exact value on every system. Windows rounds a value that ends in 5 to the even
+#' digit although the stored number lies just above the half (0.00205 read 0.0020 there and 0.0021 on a Mac and on the screen). The digits
+#' after the last shown one are read from the exact expansion, and such a value is moved off the half by a quarter of the last shown digit.
+#' form "e" is the scientific form (7.25e-07 as 7.3e-07).
+fixed_dec <- function(v, d, form = "f") {
+  k <- which(is.finite(v) & (form == "e" | abs(v) * 10^d < 1e12))
+  if (length(k)) { e <- sprintf(paste0("%.*", form), as.integer(d) + 25L, abs(v[k])); u <- if (form == "e") 10^(as.numeric(sub(".*e", "", e)) - d) else 10^-d
+    e <- substring(sub("^[0-9]*[.]", "", e), as.integer(d) + 1L); v[k] <- v[k] + sign(v[k]) * u / 4 * (grepl("^50{8}0*[1-9]", e) - grepl("^49{8}", e)) }
+  formatC(v, digits = d, format = form)
+}
+fmt_p <- function(p) ifelse(is.na(p), "", ifelse(p < 1e-4, fixed_dec(p, 2, "e"), fixed_dec(p, 3)))
 fmt_bytes <- function(b) ifelse(b < 1024, paste0(b, " B"), ifelse(b < 1024^2, sprintf("%.1f KB", b / 1024), sprintf("%.1f MB", b / 1024^2)))
 
 #' The results table as the screen shows it: readable headers, interval in one column, P values that never print as 0.
@@ -1400,6 +1429,20 @@ ui_state_set <- function(con, key, value) {
   DBI::dbExecute(con, "INSERT OR REPLACE INTO ui_state(key, value_json, updated_at) VALUES (?, ?, ?)",
                  params = list(key, ui_state_json(key, value), format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC")))
   invisible(TRUE)
+}
+
+#' Round 135 (A-435): saves the records of finished sensitivity analyses. The list is read again inside the write, so a record that another
+#' task of the study saved in the meantime stays; before, each task wrote back the list it had read at its start and erased that record.
+sens_add <- function(con, recs) {
+  ids <- function(x) sort(as.character(unlist(x$remove)))
+  by_kind <- function(x) isTRUE(x$kind == "ties") || isTRUE(grepl("^(harm|palcut)", x$kind %||% ""))
+  same <- function(x, r) identical(x$parent, r$parent) && (if (by_kind(r)) identical(x$kind, r$kind) else !by_kind(x) && identical(ids(x), ids(r)))
+  DBI::dbExecute(con, "BEGIN IMMEDIATE"); ok <- FALSE
+  on.exit(if (!ok) try(DBI::dbExecute(con, "ROLLBACK"), silent = TRUE))
+  sens <- ui_state_get(con, "sens") %||% list()
+  for (r in recs) sens <- c(Filter(function(x) !same(x, r), sens), list(r))
+  ui_state_set(con, "sens", sens); DBI::dbExecute(con, "COMMIT"); ok <- TRUE
+  invisible(sens)
 }
 
 # ---- Sample overlap: the analyst's own statement about the two cohorts (not a calculation) -------------------------------------
@@ -2642,7 +2685,7 @@ study_validate <- function(h, pairs = NULL, root = studies_root()) {
     an <- unique(stats::na.omit(vapply(c(ex, out), function(i) toupper(rec[[i]]$facts$ancestry %||% NA_character_), "")))
     an <- an[!vapply(an, .is_placeholder, TRUE)]   # Round 119 (I-238): an unstated ancestry is not a second ancestry
     if (length(an) > 1) add("REVIEW", "G28", "Ancestry", sprintf("GWAS of different ancestries (%s).", paste(an, collapse = ", ")), "Two-sample MR assumes one population; report it as a limitation.", dataset = lab)
-    if (is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", "The sample overlap question is not answered.", "Answer the sample overlap question on the Check screen.", dataset = lab)
+    if (!isTRUE(p$noovl) && is.null(ov[[overlap_key(paste(ex, collapse = "|"), out)]])) add("REVIEW", "G30", "Sample overlap (exposure and outcome)", "The sample overlap question is not answered.", "Answer the sample overlap question on the Check screen.", dataset = lab)
     if (length(ex) > 1) {
       miss <- Filter(function(pr) is.null(mvo[[.mvo_key(pr[1], pr[2])]]), mv_overlap_pairs(ex))
       if (length(miss)) add("BLOCK", "G30", "Sample overlap between exposures", sprintf("%d pair%s of exposures with the overlap question not answered (%s).", length(miss), if (length(miss) == 1) "" else "s", paste(vapply(miss, function(pr) paste(nm(pr[1]), "and", nm(pr[2])), ""), collapse = "; ")), "Answer for every pair of exposures on the Check screen.", dataset = lab)
