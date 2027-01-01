@@ -6,8 +6,9 @@
 a <- commandArgs(TRUE); if (length(a) < 2L) { cat("usage: run_clean_r.R PAIR_DIR LIBRARY [--install]\n"); quit(save = "no", status = 2L) }
 pd <- normalizePath(a[1], winslash = "/", mustWork = TRUE); lib <- a[2]; inst <- "--install" %in% a; n <- k <- 0L
 if (dir.exists(lib)) { cat("STOPPED, NOT RUN: the library folder exists already\n"); quit(save = "no", status = 2L) }; dir.create(lib, recursive = TRUE); lib <- normalizePath(lib, winslash = "/")
-ok <- function(what, cond, seen = "") { n <<- n + 1L; if (!isTRUE(cond)) k <<- k + 1L; cat(if (isTRUE(cond)) "PASS " else "FAIL ", what, if (!isTRUE(cond) && nzchar(seen)) paste0("  [seen: ", substr(seen, 1, 400), "]"), "\n", sep = "") }
-run <- function() suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(file.path(pd, "VERIFY_IN_R.R"))), stdout = TRUE, stderr = TRUE, env = c(paste0("R_LIBS=", lib), "R_LIBS_USER=-", "R_LIBS_SITE=-")))
+ok <- function(what, cond, seen = "") { n <<- n + 1L; if (!isTRUE(cond)) k <<- k + 1L; cat(if (isTRUE(cond)) "PASS " else "FAIL ", what, if (!isTRUE(cond)) paste0("  [seen: ", substr(seen, 1, 400), "]"), "\n", sep = "") }
+Sys.setenv(R_LIBS = lib, R_LIBS_USER = "-", R_LIBS_SITE = "-")
+run <- function() suppressWarnings(system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(file.path(pd, "VERIFY_IN_R.R"))), stdout = TRUE, stderr = TRUE))
 o <- run(); need <- sub(".*: ", "", grep("^These R packages are not installed in your R yet: ", o, value = TRUE)); L <- trimws(grep("^  (install[.]packages|remotes::install_)", o, value = TRUE)); pk <- if (length(need)) strsplit(need, ", ")[[1]] else character()
 ok("the missing packages are listed, readxl too", length(pk) > 1L && "readxl" %in% pk, paste(utils::tail(o, 5), collapse = " | "))
 ok("there is one install line for each missing package", length(pk) > 0 && all(vapply(pk, function(p) any(grepl(paste0("[\"/]", p, "[\"@]"), L)) || p %in% c("MRPRESSO", "MRAPSS") && any(grepl(sub("^MR", "MR-", p), L, fixed = TRUE)), TRUE)), paste(L, collapse = " | "))
