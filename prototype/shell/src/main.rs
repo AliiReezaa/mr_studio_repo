@@ -29,7 +29,10 @@ fn launch(handle: &AppHandle, resource_dir: &PathBuf, log_path: &PathBuf, loadin
         let _ = nh.notification().builder().title(title).body(body).show();
     });
     let win = handle.get_webview_window("main");
-    match engine::start(&r_home, &engine_dir, log_path, Duration::from_secs(90), notify) {
+    // Round 136 (A-477): 600 seconds (it was 90), because a permission question of the system holds the engine until it is answered; the
+    // test of the build pipeline keeps 90
+    let wait = if std::env::var_os("MRGUI_SMOKE").is_some() { 90 } else { 600 };
+    match engine::start(&r_home, &engine_dir, log_path, Duration::from_secs(wait), notify) {
         Ok(eng) => {
             let url = format!("http://127.0.0.1:{}/auth?t={}", eng.port, eng.login_token);
             *handle.state::<EngineState>().0.lock().unwrap() = Some(eng);
