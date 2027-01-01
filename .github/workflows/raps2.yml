@@ -1,0 +1,40 @@
+name: heavy-raps2
+on:
+  push:
+    branches: [heavy-raps2]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  raps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - name: Both functions on simulated data
+        run: |
+          set +e; mkdir -p out; "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/raps/raps_compare.R --args ${{ matrix.cell }} 1000 out prototype/ci/raps; RC=$?; echo "exit $RC"; [ $RC -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "raps-${{ matrix.cell }}", path: out, retention-days: 7 }
