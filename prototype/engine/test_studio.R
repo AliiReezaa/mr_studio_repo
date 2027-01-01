@@ -2067,7 +2067,9 @@ local({
   app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); bodies <- paste(vapply(BG_ACTIONS, function(f) paste(deparse(f), collapse = "\n"), ""), collapse = "\n")
   expect("Round 83: the run of every kind of study (one pair at a time), the sensitivity, tie and outlier reanalyses, mediation, bidirectional MR-cML, LD score regression and the publication package run in the background; a run stays with its own study",
          setequal(names(BG_ACTIONS), c("run_pair", "run_sens", "run_outliers", "run_ties", "run_harm", "mediation", "bidir_cml", "build_package", "ldsc", "mv_corr", "validate", "screen_store_move", "genes_lookup", "verify_run", "compare_list", "compare_run", "grid_options", "grid_run", "reviewer_check", "prior_check", "pop_closest", "screen_run", "scale_convert", "diag_ping", "facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup", "ogw_check_exposure", "ogw_check_outcome", "ogw_dl_exposure", "ogw_dl_outcome", "fullgwas_plan", "ogw_catalogue_update", "pair_figs")) &&
-         all(vapply(c("mediation", "bidir_cml", "run_sens", "run_outliers", "run_ties", "run_harm", "build_package"), function(k) grepl(sprintf('%s = bg_go("%s", a)', k, k), app, fixed = TRUE), TRUE)) &&
+         all(vapply(c("mediation", "bidir_cml"), function(k) grepl(sprintf('%s = bg_go("%s", a)', k, k), app, fixed = TRUE), TRUE)) &&
+         all(vapply(c("run_sens", "run_outliers", "run_ties", "run_harm"), function(k) grepl(sprintf('%s = set_go("%s", a)', k, k), app, fixed = TRUE), TRUE)) && grepl("if (!length(on)) return(bg_go(t, a))", app, fixed = TRUE) &&
+         grepl("build_package = pkg_go(a)", app, fixed = TRUE) && grepl('bg_go("build_package", a) }', app, fixed = TRUE) &&
          grepl('if (identical(t, "ldsc")) return(bg_go("ldsc", a))', app, fixed = TRUE) && grepl('bg_start(rq$dir, "run_pair", a, act = "run_all")', app, fixed = TRUE) &&
          grepl("rq$dir <- rv$h$dir", app, fixed = TRUE) && grepl("A run is already going on in", app, fixed = TRUE) && !grepl("rv$h", bodies, fixed = TRUE) && !grepl("(?<![a-z_])run_one\\(", app, perl = TRUE))
   cz <- paste(readLines(file.path(args_dir, "cause_core.R"), warn = FALSE), collapse = "\n")
@@ -3874,7 +3876,7 @@ expect("Round 118 (I-93): saved pair data with odds ratios in the beta column of
   est <- list(ivw_mre = list(list(scale = "log_or"))); bad <- pair_data_check(pd, est); d$beta_y <- rnorm(40, 0, 0.02); d$p_y <- 2 * stats::pnorm(-abs(d$beta_y / d$se_y)); utils::write.csv(d, file.path(pd, "01_data", "analysis_data_ivw_mre.csv"), row.names = FALSE)
   ok <- pair_data_check(pd, est); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); rep <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
   !is.null(bad) && grepl("^Outcome data:", bad$text) && is.null(ok) && grepl("build = mrs_version_text()", app, fixed = TRUE) && grepl("fail the dataset checks, so no package is built", rep, fixed = TRUE) &&
-    grepl("const canBuild = !S.pkgBusy && !badPairs().length", js118, fixed = TRUE) && grepl("+ nav + dataNote(pay, pair) +", js118, fixed = TRUE) })
+    grepl("const canBuild = !S.pkgBusy && !pkWait && !badPairs().length", js118, fixed = TRUE) && grepl("+ nav + dataNote(pay, pair) +", js118, fixed = TRUE) })
 expect("Round 118 (I-96): the token can be remembered only in the system's secure store (passed on standard input), the settings keep only the choice and the date, Forget removes it, and the prompt says why it is asked again", {
   fake <- "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjQxMDI0NDQ4MDB9.r118fakesignature"; ogw_token_set(fake); settings_set("ogw_entered", "2026-12-13"); st <- ogw_token_state()
   sj <- paste(readLines(file.path(settings_dir(), "settings.json"), warn = FALSE), collapse = ""); ogw_token_set(NULL)
@@ -5894,7 +5896,7 @@ local({
     grepl("command -v node > /dev/null || { echo \"Node is not on PATH, so the screen script tests could not run\"; exit 1; }", wf, fixed = TRUE)
   runs <- length(grep("--file=prototype/engine/test_studio.R", wl, fixed = TRUE)) == 1L && grepl("nohup bash -c 'MRGUI_GSMR_XMAT=\"$1\" MRGUI_CONFIG_DIR=\"$2\" OMP_NUM_THREADS=1 \"$RBIN\"", wf, fixed = TRUE)
   waits <- grepl("until [[ -f \"$RUNNER_TEMP/engine-tests.exit\" ]]; do\n            if ! kill -0 \"$(cat \"$RUNNER_TEMP/engine-tests.pid\")\" 2>/dev/null; then", wf, fixed = TRUE) && grepl("[[ \"$CODE\" == 0 && -n \"$SUMMARY\" ]] || exit 1", wf, fixed = TRUE) &&
-    grepl("[[ \"$SUMMARY\" == \"$LINES passed, 0 failed\" ]]", wf, fixed = TRUE) && grepl("timeout-minutes: 100\n", wf, fixed = TRUE) &&
+    grepl("[[ \"$SUMMARY\" == \"$LINES passed, 0 failed\" ]]", wf, fixed = TRUE) && grepl("    timeout-minutes: 240   # Round 92:", wf, fixed = TRUE) && grepl("        timeout-minutes: 200\n", wf, fixed = TRUE) &&
     grepl("echo $? > \"$RUNNER_TEMP/engine-tests.exit.tmp\" && mv \"$RUNNER_TEMP/engine-tests.exit.tmp\" \"$RUNNER_TEMP/engine-tests.exit\"' _ \"$XM\" \"$CFG\" < /dev/null > /dev/null 2>&1 &\n", wf, fixed = TRUE) &&
     grepl("echo $! > \"$RUNNER_TEMP/engine-tests.pid\"", wf, fixed = TRUE) && grepl("the engine tests stopped without a result", wf, fixed = TRUE) &&
     grepl("CODE=\"$(tr -d '\\r\\n' < \"$RUNNER_TEMP/engine-tests.exit\")\"", wf, fixed = TRUE) && grepl("SUMMARY=\"$(tr -d '\\r' < \"$RUNNER_TEMP/engine-tests.log\" | grep -E", wf, fixed = TRUE) &&
@@ -6711,7 +6713,7 @@ local({
     grepl("'The study design diagram (Figure 1), then forest and scatter plots for every pair", js, fixed = TRUE) && identical(app_order, c("report", "figs", "tables", "text", "strobe", "refs", "scripts", "pal", "screen", "capsule")) &&
       length(gl) == 10L && grepl("Full report", gl[1], fixed = TRUE) && grepl("Scripts and data tables", gl[7], fixed = TRUE))
   expect("Round 119 I-270: Build package is the filled main button and the folder button is secondary",
-    grepl("'<button type=\"button\" class=\"cta\" data-a=\"build_package\" ' + (canBuild ? '' : 'disabled') + ' style=\"height:48px;border-radius:12px;border:0;background:' + (canBuild ? 'var(--accent)'", js, fixed = TRUE) &&
+    grepl("'<button type=\"button\" class=\"cta\" data-a=\"build_package\" ' + (pkWait ? BZ : canBuild ? '' : 'disabled') + ' style=\"height:48px;border-radius:12px;border:0;background:' + (canBuild ? 'var(--accent)'", js, fixed = TRUE) &&
       grepl("'<button type=\"button\" data-a=\"folder\" style=\"' + BTN2 + ';height:40px\">'", js, fixed = TRUE) && !grepl("cta(S.lab ? 'Download the study (.tar.gz)' : 'Show study folder', 'folder')", js, fixed = TRUE))
   expect("Round 119 I-271: the plan, notes, deviation and preset buttons use the standard button and chip styles (no browser default)",
     all(vapply(c("data-a=\"an_prot\" ' + (S.pairs.length ? '' : 'disabled') + ' style=\"' + BTN2", "data-a=\"an_save\" data-v=\"' + k + '\" style=\"' + BTN2", "data-a=\"an_dev\" data-v=\"' + i + '\" style=\"' + BTN2",
@@ -6956,7 +6958,7 @@ expect("Round 119 I-291 option 3: the Check step offers the button per dataset (
     grepl('data-a="scale_conv" data-v="lib:A" style="b;opacity:.5;cursor:not-allowed" disabled title="Tick that you checked the counts first">Convert to log odds ratios', o, fixed = TRUE) &&
       grepl('data-a="scale_conv" data-v="lib:B" style="b;opacity:.5;cursor:not-allowed" disabled title="The numbers of cases and controls are not recorded."', o, fixed = TRUE) &&
       grepl('data-a="scale_undo" data-v="lib:C"', o, fixed = TRUE) && grepl("k = 0.0500", o, fixed = TRUE) &&
-      grepl("case 'scale_conv': case 'scale_undo': if (!v || S.scaleBusy) break;", js119, fixed = TRUE) && grepl('scale_convert = bg_go("scale_convert", a)', app119, fixed = TRUE) &&
+      grepl("case 'scale_conv': case 'scale_undo': if (!v || S.scaleBusy) break;", js119, fixed = TRUE) && grepl('scale_convert = scale_go(a)', app119, fixed = TRUE) && grepl('return(bg_go("scale_convert", a))', app119, fixed = TRUE) &&
       grepl("pair_scale_record(h$dir, r$pair_folder", app119, fixed = TRUE) })
 expect("Round 119 I-291 option 3: a converted dataset makes a new joint set (MVMR) and the joint-set lookups are converted the same way; Undo gives the old key back",
   { k0 <- .mv_key("Bin01 A", root); library_scale_convert("Bin01 A", confirmed = TRUE); k1 <- .mv_key("Bin01 A", root); library_scale_undo("Bin01 A"); k2 <- .mv_key("Bin01 A", root)
@@ -7897,16 +7899,16 @@ if (nzchar(Sys.which("node"))) local({
 const grab = (n) => { const i = src.indexOf('function ' + n + '('); let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
 const line = (n) => { const i = src.indexOf('const ' + n + ' = '); return src.slice(i, src.indexOf('\n', i)).replace('const ', 'var '); };
 let sent = [], went = [], tops = 0; global.send = (t, p) => sent.push([t, p]); global.go = (s) => went.push(s); global.render = () => 0; global.selWait = () => ''; global.window = { scrollTo: () => { tops++; } }; global.esc = String; global.INP = '';
-eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'jointNote', 'chkSend', 'prepAgain', 'chkApplied', 'impNext'].map(grab).join('\n'));
+eval(line('CHK_DEF') + line('mvClump') + line('isLib') + ['chkOpts', 'chkMv', 'chkBox', 'jointNote', 'chkSend', 'prepAgain', 'chkApplied', 'impNext', 'renderTop'].map(grab).join('\n'));
 global.S = { pairs: [{ ex: 'lib:a', out: 'lib:b' }], screen: 'check' }; const b1 = chkBox(); S.pairs = [{ ex: 'demo', out: 'd' }]; const b0 = chkBox();
 S.pairs = [{ ex: ['lib:a', 'lib:c'], out: 'lib:b', mv: true, mvReady: true }]; S.revFailed = [{ ex: ['lib:a', 'lib:d'], out: 'lib:b', mv: true, revFail: 'x', mvReady: true }]; S.facts = [1]; const b2 = chkBox();
 chkSend({ mv_kb: '1000' }); const busy = S.chkBusy; chkApplied({ ok: false, msg: 'bad', opts: CHK_DEF }); const kept = S.facts.length === 1 && S.chkMsg === 'bad' && !S.chkBusy && went.length === 0;
 chkApplied({ ok: true, opts: { maf_min: 0, mv_r2: 0.001, mv_kb: 1000 } });
 const okA = b0 === '' && b1.includes('MAF cut-off') && !b1.includes('Joint clumping window') && b2.includes('Joint clumping window') && b2.includes('value="10000"') && busy && sent[0][0] === 'check_opts_save' && kept;
 const okB = S.facts === null && S.pairs.length === 2 && S.pairs.every((p) => p.mvReady === false && !p.revFail) && S.revFailed.length === 0 && went[0] === 'check' && chkBox().includes('Use the defaults') && mvClump({ clump_r2: 0.001, clump_kb: 1000 }).includes('1,000 kb') && mvClump({}) === '';
-global.IMP_ROLES = []; S.imp = { step: 2, mapping: { beta: 'b', se: 's' }, facts: { name: 'x', frq: 'none' }, head: { name: 'x' } }; impNext(); const okC = S.imp.step === 3 && tops === 1;
+global.IMP_ROLES = []; S.imp = { step: 2, mapping: { beta: 'b', se: 's' }, facts: { name: 'x', frq: 'none' }, head: { name: 'x' } }; impNext(); const okC = S.imp.step === 3 && tops === 2;
 const n = (src.match(/window\.scrollTo\(0, 0\)/g) || []).length;
-const okD = /I\.step = 4; I\.report = null; render\(\); window\.scrollTo\(0, 0\);/.test(src) && /S\.imp\.report = null; render\(\); window\.scrollTo\(0, 0\); break;/.test(src) && /if \(S\.screen === 'import'\) window\.scrollTo\(0, 0\); break; }/.test(src);
+const okD = /I\.step = 4; I\.report = null; renderTop\(\);/.test(src) && /S\.imp\.report = null; renderTop\(\); break;/.test(src) && /if \(S\.screen === 'import'\) renderTop\(\); else render\(\); break; }/.test(src);
 console.log('A' + okA + ' B' + okB + ' C' + okC + ' D' + okD);)---", f)
   o <- tryCatch(paste(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE), collapse = " "), error = function(e) "")
   expect("Round 121: Check has the instrument settings (joint clumping only with a multivariable model); a refused value changes nothing, an accepted one prepares the joint sets and checks again", grepl("Atrue Btrue", o))
@@ -8937,8 +8939,10 @@ expect("Round 132: the settings of every method are valid (length of the help te
 # ---- Round 134 (A-056): a timer that always waits does not keep the engine busy ----
 {
   n134 <- 0L; q134 <- b134 <- NA
-  suppressMessages(shiny::runApp(shiny::shinyApp(shiny::fluidPage(), function(input, output) {}, onStart = function() { b134 <<- length(later:::list_queue())
-    engine_after(function() { n134 <<- n134 + 1L; engine_after(function() { n134 <<- n134 + 1L; shiny::stopApp() }, 0.1) }, 0.1); q134 <<- length(later:::list_queue()) }), launch.browser = FALSE, quiet = TRUE))
+  # Round 135 (A-441): only R functions are counted; the web server adds a C function of its own to this queue while it starts
+  lq134 <- function() sum(vapply(later:::list_queue(), function(z) is.function(z$callback), NA))
+  suppressMessages(shiny::runApp(shiny::shinyApp(shiny::fluidPage(), function(input, output) {}, onStart = function() { b134 <<- lq134()
+    engine_after(function() { n134 <<- n134 + 1L; engine_after(function() { n134 <<- n134 + 1L; shiny::stopApp() }, 0.1) }, 0.1); q134 <<- lq134() }), launch.browser = FALSE, quiet = TRUE))
   expect("Round 134 A-056: engine_after() runs its task once, can be set again, and leaves no waiting later() timer, which makes Shiny's event loop spin", n134 == 2L && identical(q134, b134))
   s134 <- function(f) paste(readLines(file.path(args_dir, f), warn = FALSE), collapse = "\n")
   expect("Round 134 A-056: the watch of the desktop window and of the background jobs run on it", !grepl("later::later(watch_parent", s134("main.R"), fixed = TRUE) && !grepl("later::later(bg_tick", s134("app.R"), fixed = TRUE) && grepl("engine_after(watch_parent", s134("main.R"), fixed = TRUE) && grepl("engine_after(bg_tick", s134("app.R"), fixed = TRUE))
@@ -10333,6 +10337,11 @@ local({
   o <- function(sp) .scatter_overlap(list(list(name = "A", lty = 3, a = 0, b = 1), list(name = "B", lty = 3, a = 0, b = 1.025)), sp)[[2]]$name
   expect("Round 134 A-252: a line is said to overlap another only when they are less than 1 percent of the height apart", length(formals(.scatter_overlap)) == 2L && identical(o(c(1, 1)), "B") && identical(o(c(1, 10)), "B (overlaps A)"))
   expect("Round 134 A-255: the report has at least two significant digits, as the screen", identical(.fnum(c(.00247, .00205, .00297, .5, 1.234, .012, 0)), c("0.0025", "0.0021", "0.0030", "0.500", "1.234", "0.012", "0.000")) && identical(.fnum(c(.034, .93), 2), c("0.034", "0.93")) && identical(.fnum(2.37e-06), "0.0000024"))
+  expect("Round 135 A-440: a value that ends in 5 is rounded by its exact value on every system, in estimates and in P values", exists("fixed_dec") &&
+    identical(.fnum(c(.00205, -.00205, .00225, .0285, .2345, .1235, 1.0005, 2.5, .0045)), c("0.0021", "-0.0021", "0.0022", "0.029", "0.234", "0.123", "1.000", "2.500", "0.0045")) &&
+    identical(.fp(c(.0125, .0025, .0045, .5, NA)), c("0.013", "0.003", "0.004", "0.500", "NA")) && identical(fmt_p(.0005), "0.001") && identical(fmt_p(c(.0125, .0025, .0045, NA)), c("0.013", "0.003", "0.004", "")) &&
+    identical(fixed_dec(c(.125, .375, 2.5, -2.5, 0, 1e9), 2), c("0.12", "0.38", "2.50", "-2.50", "0.00", "1000000000.00")) &&
+    identical(.fnum(c(7.25e-07, -7.25e-07, 1234500)), c("7.3e-07", "-7.3e-07", "1.23e+06")) && identical(.fp(c(2.125e-05, 1.235e-09)), c("2.13e-05", "1.23e-09")) && identical(fmt_p(2.125e-05), "2.13e-05") && identical(.feas_p(.0125), "0.013") && identical(.feas_p(2.125e-05), "2.13e-05"))
   ml <- structure(data.frame(quantity = c("observed_effect", "corrected_effect", "difference"), estimate = c(.0024, .0031, NA), se = .0004, p = c(1e-4, 1e-4, .3), z = NA, ci_lower = c(.0016, .0022, NA), ci_upper = c(.0033, .0040, NA), instruments = 12L, int_crosstrait = .01), labels = c(x = "X", y = "Y"))
   lh <- structure(data.frame(parameter = c("axy", "ayx", "tX", "tY", "h2X", "h2Y", "iXY"), estimate = c(.0024, .1, .1, .1, .2, .2, 0), se = .02, p = .01, ci_lower = .0016, ci_upper = .0033, variants = 10, variants_used = 10, bimodal = FALSE), labels = c(x = "X", y = "Y"))
   expect("Round 134 A-255: MRlap, LHC-MR and the conversions of units give small effects with two significant digits too", grepl("0.0024 (95% CI 0.0016 to 0.0033)", tryCatch(mrlap_text(ml), error = function(e) ""), fixed = TRUE) && grepl("0.0024 (95% CI 0.0016 to 0.0033", tryCatch(paste(lhcmr_text(lh), collapse = " "), error = function(e) ""), fixed = TRUE) && identical(.or_txt(log(.00247), log(.00208), log(.00297)), "0.0025 (0.0021 to 0.0030)") && identical(.b_txt(.000024, .00001, .00004), "0.000024 (0.000010 to 0.000040)") && identical(.or_txt(log(1.2), log(1.1), log(1.3), .04), "1.200 (SE of log OR 0.0400; 1.100 to 1.300)") && !grepl("Number(a.estimate).toFixed(3)", js, fixed = TRUE) && grepl("a >= 0.01 && a < 1e5) return Number(x).toFixed(3)", js, fixed = TRUE))
@@ -11326,4 +11335,122 @@ local({
   v <- function(e) { r <- study_validate(studio_new(paste("Round 134 check", paste(e, collapse = " "))), list(list(ex = as.list(paste0("lib:", e)), out = "lib:CAD"))); r[r$what == "Same GWAS twice among the exposures", ] }
   s <- v(c("BMI one", "BMI again")); expect("Round 134 A-428: one GWAS chosen twice as exposure of a multivariable pair stops the study at the check, two GWAS of one trait do not", nrow(s) == 1L && identical(s$level, "BLOCK") && grepl("are the same GWAS", s$found, fixed = TRUE) && !nrow(v(c("BMI one", "BMI two"))) && !nrow(v("BMI one")))
 })
+# ---- Round 135: faults seen in the installed app after build-120 was dispatched (A-430 to A-432) ----
+if (nzchar(Sys.which("node"))) local({
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); if (i < 0) return ''; let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+let y = 900, log = []; global.window = { scrollTo: (a, b) => { y = b; log.push('top'); } }; global.render = () => { log.push('draw at ' + y); y = 300; };
+try { eval(grab('renderTop')); renderTop(); } catch (e) { log.push('missing'); }
+const old = (src.match(/render\(\); window\.scrollTo\(0, 0\)/g) || []).length;
+const i = src.indexOf("'All studies</button>'"), link = src.slice(src.lastIndexOf("mode === 'study' ?", i), i), k = src.indexOf('This becomes the folder name'), box = src.slice(src.lastIndexOf('<div', k), k);
+console.log([log.join('+') + ' y' + y, old - (grab('renderTop') ? 1 : 0), /data-a="nav" data-v="studies"/.test(link), /overflow-wrap:anywhere/.test(box)].join('|'));)---", f)
+  o <- tryCatch(strsplit(paste(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = TRUE), collapse = " "), "|", fixed = TRUE)[[1]], error = function(e) "")
+  expect("Round 135 A-430: a shorter step is drawn only after the page was moved to its top, everywhere", identical(o[1:2], c("top+draw at 0+top y0", "0")))
+  expect("Round 135 A-431: a long studies folder breaks inside its card on the Question step", identical(o[4], "true"))
+  expect("Round 135 A-432: the link All studies inside a study opens the page All studies", identical(o[3], "true"))
+})
+expect("Round 135 A-433: the values check does not ask for the sample overlap of a pair that was left out", {
+  h <- studio_new("Round 135 left out"); v <- study_validate(h, list(list(ex = "lib:La", out = "lib:Lb"), list(ex = "lib:La", out = "lib:Lc", noovl = TRUE), list(ex = "lib:La", out = "lib:Ld", noovl = FALSE)))
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), encoding = "UTF-8"); sum(v$code == "G30") == 2L && !any(grepl("Lc", v$dataset[v$code == "G30"])) && (!nzchar(Sys.which("node")) || {
+    f <- tempfile(fileext = ".js"); writeLines(c(js[grepl("^function valAsk\\(", js)], "let S = { study: {}, pairs: [{ ex: 'a', out: 'x' }, { ex: 'a', out: 'y' }, { ex: ['a', 'b'], out: 'x' }, { ex: ['a', 'b'], out: 'y' }], facts: [{ ex_id: 'a', out_id: 'x' }, { ex_id: 'a|b', out_id: 'y' }] }, got = [];",
+      "function send(t, a) { got.push(a.pairs.map((p) => p.noovl).join(' ')); } valAsk(); S.validBusy = false; S.facts = null; valAsk(); console.log(got.join(' / '));"), f)
+    identical(system2("node", f, stdout = TRUE), "false true true false / false false false false") }) })
+if (nzchar(Sys.which("node"))) expect("Round 135 A-434: a pair that Check left out is LEFT OUT on the Run screen, not FAILED, also in the log and in the closing text", {
+  f <- tempfile(fileext = ".js"); writeLines(r"---(const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const grab = (n) => { const i = src.indexOf('function ' + n + '('); if (i < 0) return ''; let d = 0, j = src.indexOf('{', i); for (;; j++) { if (src[j] == '{') d++; if (src[j] == '}') { d--; if (!d) break; } } return src.slice(i, j + 1); };
+let S = { facts: [{ ex_id: 'a', out_id: 'x' }, { ex_id: 'b', out_id: 'y' }], pairs: [{ ex: 'a', out: 'x' }, { ex: 'a', out: 'y' }, { ex: 'b', out: 'y' }], methods: [], detOff: [] };
+global.otherRun = () => ''; global.orphanBusy = () => false; global.valWait = () => false; global.pairSpec = () => ({ methods: [] }); global.send = global.go = global.runNext = global.render = () => 0;
+const out = []; eval(grab('startRun') + grab('runLo') + grab('runEnd')); startRun(); out.push(JSON.stringify(S.run.lo));
+S.run.results = [{ ok: true }, { ok: false }, { ok: true }]; S.run.failed = 1; out.push(runLo(S.run), runEnd(S.run)); S.run.results[2].ok = false; S.run.failed = 2; out.push(runEnd(S.run)); S.run.lo = undefined; out.push(runEnd(S.run));
+const k = src.indexOf("state = res ? (res.ok"), line = src.slice(k + 8, src.indexOf("'FAILED')", k) + 9); out.push([[true, true], [false, true], [false, false]].map((q) => { const res = { ok: q[0] }, r = { lo: [q[1]] }, i = 0; return eval('(' + line + ' : 0)'); }).join('+'));
+console.log(out.join('|'));)---", f)
+  o <- tryCatch(paste(system2("node", c(f, shQuote(file.path(args_dir, "ui", "studio.js"))), stdout = TRUE, stderr = FALSE), collapse = " "), warning = function(w) "", error = function(e) "")
+  identical(o, paste0("[false,true,false]|1|1 pair was already left out on Check and was not calculated. The activity log says why.|1 pair did not finish. 1 pair was already left out on Check and was not calculated. The activity log says why.|2 pairs did not finish. The activity log says why.|SAVED+LEFT OUT+FAILED")) &&
+    any(grepl("[m.i] ? ' left out: ' : ' failed: ')", readLines(file.path(args_dir, "ui", "studio.js"), encoding = "UTF-8"), fixed = TRUE)) })
+expect("Round 135 A-435: a sensitivity analysis that ends while another one was saved keeps both records, and a repeat replaces its own only", {
+  d <- tempfile("sens-"); dir.create(file.path(d, ".engine"), recursive = TRUE); dir.create(file.path(d, "03_pairs", "P01_a__to__b"), recursive = TRUE)
+  con <- db_open(file.path(d, ".engine")); rec <- function(ids, kind = NULL, folder) c(list(parent = "P01_a__to__b", remove = as.list(ids), folder = folder), if (!is.null(kind)) list(kind = kind))
+  en <- new.env(parent = globalenv()); ap <- readLines(file.path(args_dir, "app.R"), encoding = "UTF-8"); i <- grep("^BG_ACTIONS\\$run_sens <- ", ap); j <- grep("^BG_ACTIONS\\$run_outliers <- ", ap)
+  en$BG_ACTIONS <- list(); en$req <- function(...) TRUE; en$as_main_run <- function(h, a) a; en$run_params <- function(p) list(ci_level = 0.95); en$pair_inp_h <- en$pair_prev_h <- function(...) NULL; en$.ui_pthr <- function(p) 5e-8
+  en$.main_md5 <- function(...) "m"; en$pair_payload <- function(...) list(); got <- NULL
+  en$studio_run_without <- function(h, ex, out, rem, ms, ci, idx, ...) { sens_add(h$con, list(rec(c("rs3", "rs4"), "outlier", "P09_other"))); got <<- idx; list(results = list(ivw = list(status = "ok")), pair_folder = "P02_mine", label = "a [without 1]", kept = 9L, not_run = list()) }
+  e <- parse(text = ap[i:(j - 1L)]); for (x in e) if (grepl("run_sens", paste(deparse(x)[1], collapse = ""))) eval(x, en)
+  en$BG_ACTIONS$run_sens(list(dir = d, con = con), list(folder = "P01_a__to__b", ex = "x", out = "y", remove = list("rs1"), methods = list("ivw_mre")), function(...) NULL)
+  f <- function() vapply(ui_state_get(con, "sens"), function(x) x$folder, ""); both <- identical(f(), c("P09_other", "P02_mine"))
+  sens_add(con, list(rec(list(), "ties", "P03"), rec(list(), "harm1", "P04"))); sens_add(con, list(rec("rs1", "eaf", "P05"), rec(list(), "ties", "P06")))
+  ok <- both && identical(got, 2L) && identical(f(), c("P09_other", "P04", "P05", "P06")); DBI::dbDisconnect(con); unlink(d, recursive = TRUE); ok })
+expect("Round 135 A-435: two processes that prepare a new pair at the same time get different numbers; a number left by a stopped process is used again", {
+  d <- tempfile("num-"); dir.create(file.path(d, "03_pairs", "P01_a__to__b"), recursive = TRUE); cl <- file.path(d, ".engine", "pair_numbers", "P2")
+  a <- next_pair_idx(d); b <- next_pair_idx(d)
+  sl <- tempfile(fileext = ".R"); writeLines(c("writeLines(as.character(Sys.getpid()), commandArgs(TRUE)[1]); Sys.sleep(20)"), sl); pf <- tempfile()
+  system2(file.path(R.home("bin"), "Rscript"), c("--vanilla", shQuote(sl), shQuote(pf)), wait = FALSE, stdout = FALSE, stderr = FALSE)
+  for (k in 1:100) { if (file.exists(pf) && length(readLines(pf, warn = FALSE))) break; Sys.sleep(0.1) }; q <- readLines(pf)
+  writeLines(c(q, format(Sys.time(), "%Y-%m-%d %H:%M:%S")), file.path(cl, "pid")); other <- next_pair_idx(d)
+  tools::pskill(as.integer(q)); for (k in 1:50) { if (!.bg_alive(q)) break; Sys.sleep(0.1) }
+  again <- next_pair_idx(d); dir.create(file.path(d, "03_pairs", "P02_c__to__d")); dir.create(file.path(d, "03_pairs", "P04_e__to__f")); nx <- next_pair_idx(d); unlink(d, recursive = TRUE)
+  identical(c(a, b, other, again, nx), c(2L, 2L, 3L, 2L, 5L)) })
+expect("Round 135 A-435: the engine refuses a second sensitivity analysis of the study while one is running, and says so", {
+  ap <- readLines(file.path(args_dir, "app.R"), encoding = "UTF-8"); i <- grep("^    set_go <- function", ap); if (length(i) != 1L) stop("set_go is missing"); n <- i; repeat { e <- tryCatch(parse(text = ap[i:n]), error = function(e) NULL); if (!is.null(e)) break; n <- n + 1L }
+  en <- new.env(parent = globalenv()); en$req <- function(...) TRUE; en$rv <- list(h = list(dir = "D")); en$SET_JOBS <- c("run_sens", "run_outliers", "run_ties", "run_harm"); en$busy_with <- function(d, ts) intersect(on, ts); out <- list(); en$ev <- function(t, ...) out[[length(out) + 1L]] <<- list(t = t, ...); en$bg_go <- function(t, a) out[[length(out) + 1L]] <<- list(t = "started", a = t)
+  on <- character(); en$bg_running <- function(d) on; en$.bg_status <- function(j) list(t = j); eval(e, en)
+  on <- c("figs", "screen_run"); en$set_go("run_sens", list()); on <- c("figs", "run_outliers"); en$set_go("run_harm", list()); on <- "run_sens"; en$set_go("run_outliers", list(folder = "P01"))
+  identical(vapply(out, `[[`, "", "t"), c("started", "sens_done", "outliers_done")) && isFALSE(out[[2]]$ok) && identical(out[[3]]$parent, "P01") && grepl("still running. Nothing was started", out[[3]]$msg, fixed = TRUE) &&
+    all(vapply(c("run_sens", "run_outliers", "run_ties", "run_harm"), function(t) any(grepl(sprintf("%s = set_go(\"%s\", a)", t, t), ap, fixed = TRUE)), TRUE)) && !any(grepl("length(studio_pair_folders(h$dir)) + 1L", ap, fixed = TRUE)) })
+expect("Round 135 A-435: the screen does not offer the outlier analysis during another sensitivity analysis, nor the reverse", {
+  js <- readLines(file.path(args_dir, "ui", "studio.js"), encoding = "UTF-8"); h <- function(x) any(grepl(x, js, fixed = TRUE))
+  h("S.outBusy = true; S.sensBusy = 'outliers'; render(); send('run_outliers'") && h("case 'outliers_done': S.outBusy = false; S.sensBusy = false;") && h("run_outliers: () => { S.outBusy = false; S.sensBusy = false; }") &&
+    h("data-a=\"run_outliers\" ' + (wait ? BZ : ran && !busy ? '' : 'disabled')") && h("const busy = !!S.sensBusy, b = (a, v, txt) =>") && !h("/^harm|^pal/.test(S.sensBusy") })
+expect("Round 135 A-436: a set confirmed while the flagged variants are looked up online stays confirmed; after a repeated analysis the old lookup is not attached", {
+  ap <- readLines(file.path(args_dir, "app.R"), encoding = "UTF-8"); i <- grep("^BG_ACTIONS\\$outlier_lookup <- ", ap); n <- i; repeat { e <- tryCatch(parse(text = ap[i:n]), error = function(e) NULL); if (!is.null(e)) break; n <- n + 1L }
+  en <- new.env(parent = globalenv()); en$BG_ACTIONS <- list(); en$req <- function(...) TRUE; en$ogw_token_get <- function() ""; en$settings_read <- function() list(); en$outlier_write_lookup <- function(...) NULL
+  st <- NULL; out <- NULL; en$ui_state_get <- function(con, key, ...) st; en$ui_state_set <- function(con, key, v) st <<- v; eval(e, en)
+  base <- list(list(parent = "P01", scenarios = list(list(set = "none", ids = list()), list(set = "cook", ids = list("rs1"))), chosen = "none")); lk <- list(rows = data.frame(variant = "rs1"), notes = "n", date = "d", skipped = list(), sources = list())
+  go <- function(during) { st <<- base; en$outlier_lookup <- function(...) { during(); lk }; en$BG_ACTIONS$outlier_lookup(list(con = NULL, dir = "D"), list(folder = "P01"), function(t, ...) out <<- list(...)) }
+  go(function() { st[[1]]$chosen <<- "cook"; st[[1]]$review <<- "reviewed" }); a <- isTRUE(out$ok) && identical(st[[1]]$chosen, "cook") && identical(st[[1]]$review, "reviewed") && identical(st[[1]]$lookup$rows[[1]]$variant, "rs1") && identical(out$res$chosen, "cook")
+  go(function() st[[1]]$scenarios[[2]]$ids <<- list("rs2")); a && isFALSE(out$ok) && is.null(st[[1]]$lookup) && grepl("run again during the lookup", out$msg, fixed = TRUE) })
+expect("Round 135 A-437: a set belongs to the main run it was started beside, also when the main analysis is repeated before the set ends", {
+  ap <- readLines(file.path(args_dir, "app.R"), encoding = "UTF-8"); en <- new.env(parent = globalenv()); en$BG_ACTIONS <- list()
+  for (nm in c("run_sens", "run_outliers", "run_ties", "run_harm")) { i <- grep(sprintf("^BG_ACTIONS\\$%s <- ", nm), ap); n <- i; repeat { e <- tryCatch(parse(text = ap[i:n]), error = function(e) NULL); if (!is.null(e)) break; n <- n + 1L }; eval(e, en) }
+  md <- "first"; recs <- list(); st <- NULL; en$req <- function(...) TRUE; en$as_main_run <- function(h, a) a; en$run_params <- function(p) list(ci_level = 0.95); en$pair_inp_h <- en$pair_prev_h <- function(...) NULL; en$.ui_pthr <- function(p) 5e-8
+  en$.main_md5 <- function(...) md; en$.outlier_basis <- function(...) paste0("basis_", md); en$pair_payload <- function(...) list(diagnostics = list()); en$ui_state_get <- function(...) list(); en$ui_state_set <- function(con, key, v) st <<- v
+  en$next_pair_idx <- function(...) 2L; en$sens_add <- function(con, r) recs <<- c(recs, r); en$save_instrument_selection <- function(...) NULL
+  r <- function(...) { md <<- "second"; list(results = list(ivw = list(status = "ok")), pair_folder = "P02", label = "x", kept = 9L, not_run = list(), ties = list(regions = 1, out = "a", `in` = "b")) }; en$studio_run_without <- en$studio_run_ties <- en$studio_run_harm <- r
+  s <- data.frame(set = "cook", label = "Cook", eligible = TRUE); s$ids <- list("rs1"); attr(s, "detectors_run") <- "cook"; en$outlier_signals <- en$outlier_triggered <- function(...) character(); en$outlier_sets <- function(...) s; en$outlier_methods <- function(...) "ivw_mre"
+  en$outlier_scenarios <- en$outlier_select <- function(...) list(); en$outlier_record <- function(parent, ...) list(parent = parent); en$outlier_write <- function(...) NULL
+  a <- list(folder = "P01", ex = "x", out = "y", remove = list("rs1"), methods = list("ivw_mre"), actions = list(1, 3)); h <- list(dir = "D", con = NULL)
+  for (nm in names(en$BG_ACTIONS)) { md <- "first"; en$BG_ACTIONS[[nm]](h, a, function(...) NULL) }
+  length(recs) == 5L && all(vapply(recs, function(x) identical(x$main_data, "first"), NA)) && identical(st[[1]]$basis, "basis_first") })
+expect("Round 135 A-442: a dataset read while its scale is converted or the conversion is undone never has the old values under the new scale; a swap that was cut off is completed", local({
+  r442 <- file.path(tempfile("st442-"), "MR Studio"); d442 <- file.path(library_dir(r442), "Sw"); dir.create(d442, recursive = TRUE)
+  g442 <- data.frame(snp = paste0("rs", 1:5), ea = "A", oa = "G", eaf = .3, beta = (1:5) / 100, se = .002, p = .01, n = 1000)
+  lib_table_write(g442, d442, "standardised"); lib_table_write(g442, d442, "candidates")
+  .scale_recipe_write(d442, list(trait = "Sw", facts = list(kind = "binary", ncase = 200, ncontrol = 800), source = list(type = "import"), original = list(sha256 = "x")))
+  good <- function(x) isTRUE(all.equal(x$data$beta, g442$beta / if (is.null(x$recipe$scale_conversion)) 1 else .16)); w442 <- .scale_recipe_write; seen <- list()
+  spy <- function(dir, rec) { w442(dir, rec); seen[[length(seen) + 1L]] <<- library_dataset("Sw", r442) }   # a reader between the description and the tables
+  on.exit({ assign(".scale_recipe_write", w442, envir = globalenv()); unlink(dirname(r442), recursive = TRUE) }, add = TRUE)
+  assign(".scale_recipe_write", spy, envir = globalenv()); try(library_scale_convert("Sw", r442, confirmed = TRUE), silent = TRUE)
+  assign(".scale_recipe_write", w442, envir = globalenv()); a442 <- length(seen) == 1L && good(seen[[1]])
+  x1 <- library_dataset("Sw", r442); if (is.null(x1$recipe$scale_conversion)) library_scale_convert("Sw", r442, confirmed = TRUE)
+  # cut off after the description was written: the tables are still waiting, the process is gone
+  rc <- library_recipe("Sw", r442); for (t in c("standardised", "candidates")) { file.rename(lib_table_path(d442, t), lib_table_path(d442, paste0(t, "_logodds"))); file.copy(lib_table_path(d442, paste0(t, "_scale01")), lib_table_path(d442, t)) }
+  writeLines(c("convert", "999999", "2026-01-01 00:00:00"), file.path(d442, ".scale_swap")); x2 <- library_dataset("Sw", r442)
+  c2 <- good(x2) && !is.null(x2$recipe$scale_conversion) && isTRUE(all.equal(lib_table_read(d442, "candidates")$beta, g442$beta / .16)) && !file.exists(file.path(d442, ".scale_swap"))
+  # cut off while the conversion was undone: one table is back, the other is not
+  file.copy(lib_table_path(d442, "standardised_scale01"), lib_table_path(d442, "standardised"), overwrite = TRUE); writeLines(c("undo", "999999", "2026-01-01 00:00:00"), file.path(d442, ".scale_swap"))
+  x3 <- library_dataset("Sw", r442); c3 <- good(x3) && is.null(x3$recipe$scale_conversion) && isTRUE(all.equal(lib_table_read(d442, "candidates")$beta, g442$beta)) && !length(list.files(d442, "_scale01|_logodds|scale_swap", all.files = TRUE))
+  ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  ln <- strsplit(ap, "\n", fixed = TRUE)[[1]]; en <- new.env(parent = globalenv()); for (nm in c("SET_JOBS", "busy_with", "lib_in_use", "scale_go")) { i <- grep(sprintf("^    %s <- ", nm), ln); if (length(i) != 1L) return(FALSE); n <- i; repeat { e <- tryCatch(parse(text = ln[i:n]), error = function(e) NULL); if (!is.null(e)) break; n <- n + 1L }; eval(e, en) }
+  en$req <- function(...) TRUE; en$rv <- list(h = list(dir = "D")); en$rq <- list(pairs = NULL); out <- character(); en$ev <- function(t, ...) out <<- c(out, paste(t, list(...)$ok, list(...)$msg)); en$bg_go <- function(t, a) out <<- c(out, t)
+  en$studies_list <- function(...) c("One", "Two"); on <- character(); en$bg_running <- function(d) if (basename(d) == "Two") on else character(); en$.bg_status <- function(j) list(t = j); en$library_list <- en$catalogue_all <- function(...) list()
+  en$scale_go(list()); on <- "run_pair"; en$scale_go(list()); on <- "screen_run"; en$scale_go(list()); en$rq <- list(pairs = list(1), dir = "/x/Three"); en$scale_go(list())
+  c4 <- identical(out[c(1, 3)], rep("scale_convert", 2)) && grepl('scale_done FALSE An analysis of "Two" is still running', out[2], fixed = TRUE) && grepl('"Three"', out[4], fixed = TRUE)
+  a442 && c2 && c3 && c4 && grepl("eaf_fill_panel = { if (nzchar(mu <- lib_in_use())) stop(mu)", ap, fixed = TRUE) && grepl("scale_convert = scale_go(a)", ap, fixed = TRUE) && grepl('busy_with(rv$h$dir, "scale_convert")', ap, fixed = TRUE) }))
+expect("Round 135 A-438: no package is built while an analysis of the study writes its results, and no analysis starts while a package is built", {
+  ap <- readLines(file.path(args_dir, "app.R"), encoding = "UTF-8"); js <- readLines(file.path(args_dir, "ui", "studio.js"), encoding = "UTF-8"); h <- function(x) any(grepl(x, js, fixed = TRUE)); en <- new.env(parent = globalenv())
+  for (nm in c("SET_JOBS", "busy_with", "pkg_go", "set_go")) { i <- grep(sprintf("^    %s <- ", nm), ap); if (length(i) != 1L) stop(nm, " is missing"); n <- i; repeat { e <- tryCatch(parse(text = ap[i:n]), error = function(e) NULL); if (!is.null(e)) break; n <- n + 1L }; eval(e, en) }
+  en$req <- function(...) TRUE; en$rv <- list(h = list(dir = "D")); en$rq <- list(pairs = NULL); out <- character(); en$ev <- function(t, ...) out <<- c(out, paste(t, list(...)$ok)); en$bg_go <- function(t, a) out <<- c(out, t)
+  on <- character(); en$bg_running <- function(d) on; en$.bg_status <- function(j) list(t = j); en$pkg_go(list()); on <- "screen_run"; en$pkg_go(list()); on <- "run_pair"; en$pkg_go(list()); on <- "run_harm"; en$pkg_go(list())
+  on <- character(); en$rq <- list(pairs = list(1), dir = "D", pause = FALSE); en$pkg_go(list()); en$rq$dir <- "other"; en$pkg_go(list()); en$rq <- list(pairs = list(1), dir = "D", pause = TRUE); en$pkg_go(list()); on <- "build_package"; en$set_go("run_ties", list())
+  identical(out, c("build_package", "build_package", "package_done FALSE", "package_done FALSE", "package_done FALSE", "build_package", "build_package", "sens_done FALSE")) &&
+    any(grepl("build_package = pkg_go(a)", ap, fixed = TRUE)) && any(grepl("if (length(busy_with(rv$h$dir, \"build_package\"))) stop(", ap, fixed = TRUE)) && h("(pkWait ? BZ : canBuild ? '' : 'disabled')") && h("const canBuild = !S.pkgBusy && !pkWait &&") && h("if (S.pkgBusy) { S.notice = { kind: 'err'") })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); cat(sprintf("%d groups of tests skipped\n", n_skip)); if (n_fail) quit(status = 1)
