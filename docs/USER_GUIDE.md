@@ -21,7 +21,8 @@ guide that came with your version; this online page is the latest version.
 6. [Analyses that need full summary statistics](#analyses-that-need-full-summary-statistics)
 7. [Checking the results in R](#checking-the-results-in-r)
 8. [Where things are kept](#where-things-are-kept)
-9. [Troubleshooting](#troubleshooting)
+9. [What MR Studio sends to the internet](#what-mr-studio-sends-to-the-internet)
+10. [Troubleshooting](#troubleshooting)
 
 ## Install
 
@@ -359,7 +360,9 @@ The Methods screen shows the methods of your study's question. Each card says wh
 hidden.
 
 Some methods also have an upper limit or need more columns. Heterogeneity-penalised model averaging takes at most 16 variants, because
-it weighs every subset of them. MR-cML, MRMix, CLR, PPMR, MVMR-cML and MVMR GMM need the sample sizes of all GWAS, and MRMix also needs allele frequencies. If you set a minimum F, the variants are
+it weighs every subset of them. MR-cML, MRMix, CLR, PPMR, MVMR-cML and MVMR GMM need the sample sizes of all GWAS, and MRMix also needs allele frequencies. PPMR assumes one pleiotropic effect
+per effect allele, so its result can change when some variants are coded for the other allele. The conditional F that MVMR GMM reports is calculated at its own final
+solution; it can differ a little from the one of MVMR-IVW and from that of the R package. If you set a minimum F, the variants are
 counted after it. MR Studio checks this again for each pair just before the run: a method the pair's data do not support is left out with
 the reason (in the Run log, in Results and in the report), and the other methods run. Variants are never dropped to make a method fit.
 
@@ -586,6 +589,27 @@ pairs not rerun are reported as not verified. A package needs the reproducibilit
   runs of a pair you ran again, and files that were changed outside MR Studio). Only `01_study_plan` and `03_pairs` are made with the study; the others appear when the analysis that uses them runs.
 - **Reference data** (1000 Genomes panel, LD scores, the OpenGWAS catalogue): the app's data folder, shared by all studies.
 - **Your OpenGWAS token**: in memory only, or in the macOS Keychain or the Windows Credential Manager if you chose **Remember on this computer**.
+
+## What MR Studio sends to the internet
+
+MR Studio has no account of its own, no usage statistics and no update check. Your data files are never uploaded. When you use an online source, it sends
+only what that source needs, as listed here. Each source also sees the internet address of your computer, as every website does. Your name, the name of
+your computer and your folders are not part of any request. With **Offline mode** on (Settings), MR Studio sends nothing to the internet.
+
+| Source | When | What is sent |
+|---|---|---|
+| OpenGWAS, api.opengwas.io | You update the catalogue, choose OpenGWAS datasets, download variants, clump on the server, look up traits of variants or test the token | Dataset IDs, variant names (rsIDs), the limits you set, and your OpenGWAS token. The token is sent to no other address |
+| The file store named by OpenGWAS | You download a complete GWAS | A download link that is valid for a short time; it is not saved |
+| Ensembl, rest.ensembl.org and grch37.rest.ensembl.org | Nearest genes, closest population, instrument screen, lookup of flagged variants | rsIDs, positions and gene names |
+| EBI, www.ebi.ac.uk | Other names for a trait, by itself when a search in the OpenGWAS window finds few datasets; GWAS Catalog in the instrument screen | The words you typed; rsIDs or a region |
+| LDlink, ldlink.nih.gov | The instrument screen, only if you ask for proxies | rsIDs, the population and your LDlink token, which this service wants inside the web address |
+| EpiGraphDB, api.epigraphdb.org, and PubMed, eutils.ncbi.nlm.nih.gov | Earlier studies, by itself once an exposure and an outcome are chosen; PubMed also when a package is built, for the references of your datasets | Names of your exposure and outcome; PubMed numbers |
+| fileserve.mrcieu.ac.uk | You download the 1000 Genomes panel | Nothing but the request. The address has no encryption; the file is compared with a fixed checksum |
+| Zenodo, zenodo.org | You download the LD scores, or compute your own | Nothing but the request |
+| Google Drive, drive.usercontent.google.com | You download the LHC-MR LD files of the authors | Nothing but the request |
+| CRAN, cloud.r-project.org | Only if you run VERIFY_IN_R.R in your own R and packages are missing | Nothing but the request |
+
+Links that you click, for example to PubMed, open in your browser.
 
 ## Troubleshooting
 

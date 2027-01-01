@@ -120,7 +120,8 @@ mediation_run <- function(h, pairs, ci_level = NULL, uni_method = "ivw_mre") {
   tot <- role("total"); if (!length(tot)) return(NULL); f0 <- tot[[1]]$med; ms <- unlist(f0$ms)
   mm <- lapply(ms, function(m) { a <- role("xm", m); d <- role("direct", m); if (!length(a) || !length(d)) return(NULL)
     xs <- strsplit(.mv_ids(h, d[[1]]$folder), "|", fixed = TRUE)[[1]]
-    list(id = xs[2], label = ds_label(ds_lib_id(xs[2]), (unlist(d[[1]]$exNames) %||% xs)[2]), xm = a[[1]]$folder, direct = d[[1]]$folder) })   # Round 119 (I-121): dataset trait and ID
+    lb <- if (startsWith(m, "lib:")) m else ds_lib_id(xs[2])   # Round 136 (A-490): the dataset that was used; two datasets made from files of the same name have the same source ID
+    list(id = xs[2], lib = lb, label = ds_label(lb, (unlist(d[[1]]$exNames) %||% xs)[2]), xm = a[[1]]$folder, direct = d[[1]]$folder) })   # Round 119 (I-121): dataset trait and ID
   if (any(vapply(mm, is.null, TRUE))) return(NULL)
   jt <- role("joint"); x_id <- strsplit(.mv_ids(h, mm[[1]]$direct), "|", fixed = TRUE)[[1]][1]
   te <- tryCatch(.est_df(pair_payload(h$dir, tot[[1]]$folder)), error = function(e) NULL); sc <- te$scale[1] %||% "beta"
@@ -130,9 +131,9 @@ mediation_run <- function(h, pairs, ci_level = NULL, uni_method = "ivw_mre") {
   # combine two scales, so the analysis stops and says which pairs to run again. Results from a scale changed since are marked.
   fo <- unique(c(vapply(c(tot, med), `[[`, "", "folder"))); st <- pairs_scale_state(h$dir, fo)
   if (length(st$mixed)) stop(sprintf("The pairs of this mediation ran on different scales of %s: it was converted to log odds ratios (or the conversion was undone) between their runs. Run all the pairs of the mediation again, then combine them.", paste(st$mixed, collapse = " and ")), call. = FALSE)
-  spec <- list(x_id = x_id, y_id = ds_run_side("", f0$y)$id, x_label = ds_label(tot[[1]]$ex, tot[[1]]$exName), y_label = ds_label(tot[[1]]$out, tot[[1]]$outName), scale = sc %||% "beta", ci_level = ci_level, uni_method = uni_method,
+  spec <- list(x_id = x_id, y_id = ds_run_side("", f0$y)$id, x_lib = as.character(unlist(tot[[1]]$ex))[1], y_lib = as.character(unlist(tot[[1]]$out))[1], x_label = ds_label(tot[[1]]$ex, tot[[1]]$exName), y_label = ds_label(tot[[1]]$out, tot[[1]]$outName), scale = sc %||% "beta", ci_level = ci_level, uni_method = uni_method,
                total = tot[[1]]$folder, mediators = mm, joint = if (length(jt) && length(ms) > 1) jt[[1]]$folder else NULL, scale_stale = st$stale,
-               bin_med = Filter(nzchar, vapply(mm, function(m) { r <- tryCatch(library_recipe(sub("^lib:", "", ds_lib_id(m$id) %||% "")), error = function(e) NULL); if (identical(r$facts$kind, "binary")) m$label else "" }, "")))   # Round 119 (I-296)
+               bin_med = Filter(nzchar, vapply(mm, function(m) { r <- tryCatch(library_recipe(sub("^lib:", "", m$lib %||% ds_lib_id(m$id) %||% "")), error = function(e) NULL); if (identical(r$facts$kind, "binary")) m$label else "" }, "")))   # Round 119 (I-296)
   rel <- file.path("04_across_pairs", "mediation"); dir.create(file.path(h$dir, rel), recursive = TRUE, showWarnings = FALSE)
   sf <- file.path(h$dir, rel, "mediation.R"); writeLines(mediation_script(spec), sf)
   old <- setwd(h$dir); on.exit(setwd(old), add = TRUE)
@@ -229,4 +230,4 @@ med_robust_flag <- function(res, m) {
 
 #' Round 118 (I-108): the unit of the exposure-on-mediator effect ("; SD of Body mass index (kg/m2) per year of Age at menarche").
 .med_unit <- function(spec, m) tryCatch({ k <- Filter(function(z) identical(z$label, m) || identical(.disp_id(z$id %||% "", z$label %||% ""), m), spec$mediators %||% list())
-  if (!length(k)) return(""); sprintf("; %s %s of %s", .out_units(k[[1]]$id, m), .ex_unit(spec$x_id), spec$x_label) }, error = function(e) "")
+  if (!length(k)) return(""); sprintf("; %s %s of %s", .out_units(k[[1]]$lib %||% k[[1]]$id, m), .ex_unit(spec$x_lib %||% spec$x_id), spec$x_label) }, error = function(e) "")
