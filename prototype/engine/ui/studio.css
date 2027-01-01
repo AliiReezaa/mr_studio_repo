@@ -2,6 +2,7 @@ html,body{overscroll-behavior:none}
 body{margin:0}
 button{font-family:inherit;cursor:pointer}
 button:disabled{cursor:not-allowed}
+button[data-busy]:disabled{opacity:.55}
 input,textarea{font-family:inherit}
 .nav:hover{background:var(--panel2)}
 .row:not(:disabled):hover{border-color:var(--mute)!important}

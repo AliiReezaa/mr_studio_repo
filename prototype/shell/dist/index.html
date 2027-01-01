@@ -30,7 +30,10 @@
     document.getElementById("bar").style.display = "none";
     document.getElementById("msg").textContent = "The analysis engine could not start.";
     const el = document.getElementById("err"); el.textContent = e; el.style.display = "block";
-  }
+  } else setTimeout(() => {   // Round 136 (A-477): a permission question of the system can hold up the start
+    const el = document.getElementById("err"); el.style.display = "block";
+    el.textContent = "This takes longer than usual. If your computer shows a question, for example about access to a folder, please answer it: MR Studio waits for up to 10 minutes. If there is no question and nothing happens, quit MR Studio and start it again.";
+  }, 25000);
 </script>
 </body>
 </html>
