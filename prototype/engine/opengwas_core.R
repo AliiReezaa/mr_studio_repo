@@ -528,7 +528,16 @@ dataset_searches_save <- function(study_dir, ids, root = studies_root()) {
 }
 
 # ---- downloads -------------------------------------------------------------------------------------------------------------------------
-.ogw_label <- function(trait, id, lim = 60L) { suffix <- paste0(" (", id, ")"); clean_study_name(paste0(substr(trait, 1L, max(8L, lim - nchar(suffix))), suffix)) }
+# Round 146 (A-735): a trait name that is too long ends at a whole word and never inside brackets ("Hair colour", not "Hair colour (natura").
+# whole = FALSE gives the names of earlier versions, which the datasets saved by them still have.
+.ogw_label <- function(trait, id, lim = 60L, whole = TRUE) {
+  suffix <- paste0(" (", id, ")"); k <- max(8L, lim - nchar(suffix)); x <- substr(trait, 1L, k)
+  if (whole && nchar(trait) > k) {
+    y <- if (grepl("^\\s", substring(trait, k + 1L))) x else sub("\\s+\\S*$", "", x)
+    if (lengths(regmatches(y, gregexpr("(", y, fixed = TRUE))) > lengths(regmatches(y, gregexpr(")", y, fixed = TRUE)))) y <- sub("\\s*\\([^()]*$", "", y)
+    y <- sub("[\\s,;:(-]+$", "", y, perl = TRUE); if (nchar(y) >= 4L) x <- y }
+  clean_study_name(paste0(x, suffix))
+}
 .ogw_build <- function(b) if (grepl("38", b %||% "")) "38" else "37"
 .ogw_n <- function(x) if (length(x) == 1L && is.finite(suppressWarnings(as.numeric(x)))) as.numeric(x) else ""
 .ogw_is_ukb <- function(meta) grepl("^ukb-", meta$id %||% "") || grepl("uk biobank|ukbiobank", paste(meta$consortium, meta$author, meta$note), ignore.case = TRUE)
@@ -803,7 +812,7 @@ ogw_get_outcome <- function(id, exposure_name, jwt, proxies = TRUE, rsq = 0.8, m
   # Short exposure tag (Round 25): the dataset ID, plus " live clump" or " clumped here" for those copies, or the first characters of
   # a name the user gave, so two copies of one exposure get different outcome names; names are cut at 60 characters.
   sid <- ex$recipe$source$id; suf <- NULL
-  if (!is.null(sid)) for (lim in c(60L, 48L)) { base <- .ogw_label(ex$recipe$source$trait %||% "", sid, lim); x <- if (startsWith(exposure_name, base)) substring(exposure_name, nchar(base) + 1L) else NULL; if (!is.null(x) && x %in% c("", " live clump", " clumped here")) { suf <- x; break } }
+  if (!is.null(sid)) for (wh in c(TRUE, FALSE)) for (lim in c(60L, 48L)) if (is.null(suf)) { base <- .ogw_label(ex$recipe$source$trait %||% "", sid, lim, wh); x <- if (startsWith(exposure_name, base)) substring(exposure_name, nchar(base) + 1L) else NULL; if (!is.null(x) && x %in% c("", " live clump", " clumped here")) { suf <- x; break } }
   ex_short <- clean_study_name(if (!is.null(suf) && suf %in% c("", " live clump", " clumped here")) paste0(substr(sid, 1L, 18L), suf) else substr(exposure_name, 1L, 22L))   # suf: NULL (user's own name) or a known suffix
   nm <- clean_study_name(if (is.null(name) || !nzchar(name)) paste0(.ogw_label(meta$trait, id, if (identical(suf, "")) 38L else max(24L, 55L - nchar(ex_short))), " for ", ex_short) else name); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   dest <- file.path(library_dir(root), nm)
