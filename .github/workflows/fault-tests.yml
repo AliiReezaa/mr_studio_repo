@@ -39,7 +39,7 @@ jobs:
           specs=$(awk '/^dependencies:/{f=1;next} f && /^[^ #]/{f=0} f && /^ *- /{sub(/^ *- */,""); sub(/ *#.*/,""); print}' prototype/ci/runtime.yml)
           micromamba create -y -p "$RT" -c conda-forge $specs r-mixtools compilers make pkg-config
           "$RT/bin/R" --version | head -1 | grep -F "R version 4.5."
-          python3 prototype/ci/faults/steps_from_build.py .github/workflows/prototype.yml "$RUNNER_TEMP/steps"
+          python3 prototype/ci/faults/steps_from_build.py prototype/ci/faults/build_steps.txt "$RUNNER_TEMP/steps"
           bash "$RUNNER_TEMP/steps/sources.sh"
           micromamba run -p "$RT" env RBIN="$RT/bin/R" bash "$RUNNER_TEMP/steps/packages.sh"
           bash "$RUNNER_TEMP/steps/plink.sh"
