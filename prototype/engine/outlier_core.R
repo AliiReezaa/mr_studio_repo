@@ -143,7 +143,7 @@ outlier_write <- function(study_dir, pair_folder, pay, sets, scen, sel, user_set
   sc <- data.frame(set = scen$set, label = scen$label, n_removed = scen$n_removed, eligible = scen$eligible, removed_ids = vapply(scen$ids, function(x) paste(x, collapse = ";"), ""),
                    pair_folder = vapply(scen$set, function(k) if (identical(k, "all")) pair_folder else as.character(folders[[k]] %||% ""), ""), stringsAsFactors = FALSE)
   utils::write.csv(sc, file.path(study_dir, rel, "02_scenarios", "scenarios.csv"), row.names = FALSE, na = "")
-  writeLines(c("Outlier analysis of this pair (MR Studio; requirements FR-90 to FR-106).", "",
+  writeLines(c("Outlier analysis of this pair (MR Studio).", "",
                "01_flagged/   flag ledger: one row per instrument with each detector's flag, strength and the removal decision; nearest genes and other-trait associations when looked up",
                "02_scenarios/ scenarios.csv: each candidate set and the pair folder (in 03_pairs) that holds its analysis data, scripts, console log and replay check",
                "03_tables/    comparison of all sets (CSV and Excel); P values after removal are descriptive only",
@@ -395,6 +395,9 @@ SCREEN_POPS <- c("AFR", "AMR", "EAS", "EUR", "SAS")
 SCREEN_METHQTL_NOTE <- "DNA methylation QTL (methQTL): no public methQTL source answers queries by variant today (GoDMC offers downloads only), so this catalogue was not searched."
 .ld_mem <- new.env()
 ldlink_token_set <- function(tok) { if (is.null(tok) || !nzchar(tok)) rm(list = intersect("tok", ls(.ld_mem)), envir = .ld_mem) else { if (!grepl("^[A-Za-z0-9]+$", tok)) stop("The LDlink token has characters a token cannot have."); assign("tok", tok, envir = .ld_mem) }; invisible(TRUE) }
+# Round 138 (A-585): the screen runs in a background process, which has its own memory: the token given on the screen was never used there, and
+# the result said that none was given. It now goes the way of the OpenGWAS token: in the environment of that one process, and out of it at once.
+ldlink_token_vars <- function() { tk <- ldlink_token_get(); if (is.null(tk)) list() else list(MRGUI_LDLINK_TOKEN = tk) }
 ldlink_token_get <- function() if (exists("tok", envir = .ld_mem, inherits = FALSE)) get("tok", envir = .ld_mem) else NULL
 screen_catalogue_of <- function(id) ifelse(grepl("^eqtl-", id), "eQTL", ifelse(grepl("^prot-", id), "pQTL", ifelse(grepl("^met-", id), "mQTL", "GWAS")))
 
@@ -483,7 +486,8 @@ screen_category <- function(labels) { l <- tolower(paste(labels, collapse = " | 
 screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, backend = screen_backend(), gene_backend = ogw_backend(), own = character(), qtraits = character(), say = function(...) NULL, offline = FALSE, gc_pause = 5) {
   if (!offline) try(httr::set_config(httr::config(connecttimeout = NET_CONNECT_S)), silent = TRUE)   # I-403: also for ieugwasr::phewas
   s <- screen_settings_clean(settings); notes <- character(); src_used <- list(); cover <- list(); day <- format(Sys.Date()); rf <- isTRUE(s$refresh)
-  note_err <- function(r, what) if (!is.null(r$error)) notes <<- c(notes, paste0(what, ": ", r$error))
+  note_err <- function(r, what) if (!is.null(r$error)) { er <- as.character(r$error); lt <- ldlink_token_get(); if (!is.null(lt)) er <- gsub(lt, "(token)", er, fixed = TRUE)   # Round 138 (A-585): it is part of the address of LDlink
+    notes <<- c(notes, paste0(what, ": ", er)) }
   # A. what to query
   q <- switch(s$query, instruments = variants[grepl("^rs[0-9]+$", variants)], list = s$items, gene = character(), region = character()); regions <- character()
   if (s$query == "list" && any(!grepl("^rs", q))) { cp <- q[!grepl("^rs", q)]

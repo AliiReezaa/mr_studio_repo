@@ -254,14 +254,15 @@ local({
   repo <- c(BWMR = "jiazhao97/BWMR", MRMix = "gqi/MRMix", TwoSampleMR = "MRCIEU/TwoSampleMR", MRPRESSO = "rondolab/MR-PRESSO", RadialMR = "WSpiller/RadialMR", mr.raps = "qingyuanzhao/mr.raps",
             gsmr2 = "JianYang-Lab/gsmr2", mrclust = "cnfoley/mrclust", GRAPPLE = "jingshuw/GRAPPLE", GenomicSEM = "GenomicSEM/GenomicSEM", MRcML = "xue-hr/MRcML", MRCD = "xue-hr/MRCD",
             BiDirectCausal = "xue-hr/BiDirectCausal", lhcMR = "LizaDarrous/lhcMR", MRlap = "n-mounier/MRlap", MRAPSS = "YangLabHKUST/MR-APSS", cause = "jean997/cause")
-  # readxl reads the data of every script (Round 134, A-305); any version of it will do
+  # readxl reads the data of every script; any version of it will do
   if (is.null(pins$readxl)) { pins$readxl <- "any"; cran$readxl <- "any" }
   absent <- names(pins)[!vapply(names(pins), requireNamespace, logical(1), quietly = TRUE)]
   if (length(absent)) {
+    say("Some packages are missing. Asking cloud.r-project.org for the current versions; only the request itself is sent.")
+    cur <- tryCatch(utils::available.packages(repos = "https://cloud.r-project.org")[, "Version"], error = function(e) character())   # CRAN's current versions
     say("These R packages are not installed in your R yet: ", paste(absent, collapse = ", "))
     say("Install them once by running these lines in the Console, then click Source again:")
     say("  install.packages(\"remotes\")")
-    cur <- tryCatch(utils::available.packages(repos = "https://cloud.r-project.org")[, "Version"], error = function(e) character())   # CRAN's current versions
     for (p in absent) if (p %in% names(cran)) {
       if (identical(cran[[p]], "any")) say("  install.packages(\"", p, "\")")
       else if (identical(unname(cur[p]), cran[[p]])) say("  install.packages(\"", p, "\")   # ", cran[[p]], " is CRAN's current version: a ready-made build, no compiler needed")
@@ -284,7 +285,7 @@ local({
   rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
   say("Running ", length(scripts), " method script(s) in a fresh R process. Slow methods can take a few minutes.")
   old <- setwd(run); on.exit(setwd(old), add = TRUE)
-  # RHOME: Rscript finds this R even when it was moved. Round 119 (I-181): MKL (the BLAS of the Windows runtime) threads through TBB,
+  # RHOME: Rscript finds this R even when it was moved. MKL (the BLAS of the Windows runtime) threads through TBB,
   # which OMP_NUM_THREADS does not limit (nor, per Intel, MKL_NUM_THREADS), so MKL is also switched to its sequential layer. Build-79:
   # even then a run and its replay differed on some Windows runners, because MKL picks its code path by CPU and by the alignment of
   # the data in memory; MKL_CBWR=COMPATIBLE fixes one path on every CPU and for any alignment
@@ -350,11 +351,11 @@ local({
     say("RESULT: ALL ", n, " NUMBERS MATCH THE RESULTS SAVED BY MR STUDIO.")
     say("Largest relative difference: ", format(worst, digits = 3), "  (0 means bit for bit identical; the allowed limit is ", format(tol), ")")
   } else {
-    # I-401: when every estimate matches, the headline says so first, so a small P or SE difference does not read as a wrong result
+    # when every estimate matches, the headline says so first, so a small P or SE difference does not read as a wrong result
     if (!any(badcol %in% c("estimate", "b", "beta"))) say("RESULT: THE ESTIMATES MATCH. MINOR DIFFERENCES FOUND in other numbers, which do not match the results saved by MR Studio:")
     else say("RESULT: DIFFERENCES FOUND. These do not match the results saved by MR Studio:")
     say(paste0("  - ", bad))
-    # Round 119 (I-354, Windows tester 21 Dec): the estimates matched but the SE, CI and P of the mode and radial methods did not, and the
+    # the estimates matched but the SE, CI and P of the mode and radial methods did not, and the
     # result gave no reason. The R and package versions of this R are now compared with the ones MR Studio used, and the cause is named.
     vd <- character()
     con <- list.files(file.path(here, "03_console"), pattern = "[.]txt$", full.names = TRUE)

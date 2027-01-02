@@ -63,7 +63,11 @@ diag_job_check <- function(timeout = 30, engine = getOption("mrgui.engine_dir", 
     x <- suppressWarnings(tryCatch(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid)), "/FO", "CSV", "/NH"), stdout = TRUE, stderr = FALSE), error = function(e) character()))
     x <- x[grepl(sprintf('^"[^"]*","%d"', pid), x)]
     length(x) > 0L && grepl('^"(r|rterm|rscript)[.]exe"', tolower(x[1]))
-  } else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L)
+  } else {   # Round 136 (A-448): here too only an R process counts
+    x <- suppressWarnings(tryCatch(system2("ps", c("-o", "comm=", "-p", pid), stdout = TRUE, stderr = FALSE), error = function(e) character())); x <- trimws(x[nzchar(trimws(x))])
+    if (length(x)) grepl("^[(]?(R|Rscript)([.]bin)?[)]?$", basename(x[1]))
+    else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L)   # no answer of ps (not installed on a small Linux server)
+  }
   if (!alive || is.null(started)) return(alive)
   st <- as.POSIXct(as.character(started), format = "%Y-%m-%d %H:%M:%S"); bt <- .bg_boot_time()
   !(length(st) == 1L && !is.na(st) && !is.na(bt) && bt > st)   # started before the last restart: that process is gone
@@ -115,7 +119,12 @@ bg_retry <- function(study_dir, job) {
 }
 .bg_status <- function(job) { f <- file.path(job, "status.json"); if (!file.exists(f)) return(list()); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) }
 .bg_write_status <- function(job, ...) { s <- .bg_status(job); s[names(list(...))] <- list(...); f <- file.path(job, "status.json"); tmp <- paste0(f, ".", Sys.getpid(), ".tmp")   # Round 119 (I-236): one temp name per writer
-  writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null"), tmp); file.rename(tmp, f); invisible(s) }
+  .status_swap(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null"), tmp, f); invisible(s) }
+#' Round 136 (A-456): a status text replaces the earlier one only when it was written whole; on a full disk the earlier one stays readable.
+.status_swap <- function(txt, tmp, f) { x <- charToRaw(paste0(enc2utf8(as.character(txt)), "\n"))
+  ok <- suppressWarnings(tryCatch({ writeBin(x, tmp); identical(as.numeric(file.size(tmp)), as.numeric(length(x))) }, error = function(e) FALSE))
+  if (!ok) { unlink(tmp); return(invisible(FALSE)) }
+  invisible(isTRUE(suppressWarnings(file.rename(tmp, f)))) }
 
 #' The jobs of a study that are still running (their process is alive).
 bg_running <- function(study_dir) {
@@ -172,7 +181,7 @@ bg_job_run <- function(engine, job) {
   # Round 119 (I-236): a job already marked failed (it took too long to start) does not run after all: the screen offered Retry instead
   # Round 119 (I-321): the session's OpenGWAS token arrives in the environment of this process only; it is taken into memory and removed
   # from the environment at once, so scripts this job starts do not inherit it
-  tk <- .bg_token_take()
+  tk <- .bg_token_take(); lk <- Sys.getenv("MRGUI_LDLINK_TOKEN", ""); Sys.unsetenv("MRGUI_LDLINK_TOKEN")   # Round 138 (A-585)
   if (!identical(.bg_status(job)$state, "running")) return(invisible(FALSE))
   .bg_write_status(job, pid = Sys.getpid())
   # Round 90: a UTF-8 locale before the engine is read, so its texts (arrows, Greek letters) reach the screen as written; a process started
@@ -190,11 +199,12 @@ bg_job_run <- function(engine, job) {
             mrstudio.say = function(msg, why = "") ev("live", msg = msg, why = why, act = getOption("mrstudio.act", "")),
             mrstudio.script_progress = function(dir, console_name) live_scripts(dir, console_name))
     if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)
+    if (nzchar(lk)) ldlink_token_set(lk)
     h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
     check_opts_use(check_opts_for(h, x$a))   # Round 121 (I-428, I-430): the study's instrument settings, or those the saved pair was run with
     get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
     TRUE
-  }, error = function(e) { ev("error", msg = conditionMessage(e), job_t = x$t %||% "", sid = .bg_sid(x)); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
+  }, error = function(e) { ev("error", msg = msg_clean(conditionMessage(e)), job_t = x$t %||% "", sid = .bg_sid(x)); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
   if (nzchar(x$act %||% "")) ev("live_end", act = x$act)
   .bg_write_status(job, state = if (isTRUE(ok)) "done" else "error", finished = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   invisible(ok)
@@ -216,4 +226,22 @@ bg_poll <- function(job, from = 0) {
                                                           retry = .bg_can_retry(job, s), sid = .bg_job_sid(job)), auto_unbox = TRUE)),
                if (nzchar(s$t %||% "")) as.character(jsonlite::toJSON(list(t = "live_end", act = s$t), auto_unbox = TRUE))) }
   list(lines = lines[nzchar(lines)], at = at, done = s$state %in% c("done", "error") || gone, ok = identical(s$state, "done"))
+}
+
+# Round 136 (A-510): which study each engine has open, one small file per engine in the settings folder. A run, a sensitivity analysis and a
+# package look for running tasks on disk, so two windows cannot mix results; but choices and notes of one window replaced those of the other.
+.open_dir <- function() file.path(settings_dir(), "open_studies")
+open_study_mark <- function(dir, pid = Sys.getpid()) {
+  d <- .open_dir(); dir.create(d, recursive = TRUE, showWarnings = FALSE)
+  writeLines(c(normalizePath(dir, "/", mustWork = FALSE), format(Sys.time(), "%Y-%m-%d %H:%M:%S")), file.path(d, paste0(pid, ".txt")), useBytes = TRUE); invisible(TRUE)
+}
+open_study_drop <- function(pid = Sys.getpid()) invisible(unlink(file.path(.open_dir(), paste0(pid, ".txt"))))
+#' TRUE when another running engine has this study open; the files of engines that are gone are removed.
+open_study_elsewhere <- function(dir, alive = .bg_alive) {
+  me <- normalizePath(dir, "/", mustWork = FALSE); hit <- FALSE
+  for (f in list.files(.open_dir(), "^[0-9]+[.]txt$", full.names = TRUE)) { pid <- as.integer(sub("[.]txt$", "", basename(f))); if (identical(pid, Sys.getpid())) next
+    x <- tryCatch(readLines(f, warn = FALSE, encoding = "UTF-8"), error = function(e) character())
+    if (!isTRUE(tryCatch(alive(pid, if (length(x) > 1L) x[2]), error = function(e) TRUE))) { unlink(f); next }
+    if (length(x) && identical(enc2utf8(x[1]), enc2utf8(me))) hit <- TRUE }
+  hit
 }
