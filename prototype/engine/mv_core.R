@@ -76,6 +76,12 @@ library_mv_input <- function(exp_ids, out_id, pthr = 5e-8, root = studies_root()
        input = list(kind = "multi_iv", data = d, exposure_id = paste(exp_ids, collapse = "|"), outcome_id = ps[[1]]$input$outcome_id, outcome_scale = ps[[1]]$input$outcome_scale, exposure_scale = "beta"))
 }
 
+#' How the joint instruments were chosen on the Check step, in words for the head of the scripts; nothing for a set that does not say it.
+.mv_noted <- function(p) {
+  m <- p$ledger$mv; w <- if (!is.null(m$main)) sprintf("those of %s only", if (length(m$main_id)) ds_identity(m$main_id)$trait else m$main) else if (!is.null(m$clump_r2)) sprintf("of all exposures, pooled and clumped together (%s)", mv_clump_words(m))
+  if (length(w)) p$input$instruments_note <- gsub("[\r\n]+", " ", w[1])
+  p
+}
 mv_pair_input <- function(exp_ids, out_id, pthr = 5e-8) {
   exp_ids <- unlist(exp_ids); lib <- startsWith(exp_ids, "lib:")
   if (length(exp_ids) < 2) stop("Multivariable MR needs at least two exposures.")
@@ -83,8 +89,8 @@ mv_pair_input <- function(exp_ids, out_id, pthr = 5e-8) {
   if (length(unique(c(lib, startsWith(out_id, "lib:")))) > 1) stop("Simulated traits cannot be mixed with imported ones. Choose only simulated or only imported datasets.")
   if (all(lib)) {   # Round 72c: OpenGWAS instrument downloads use their prepared multivariable set
     rs <- lapply(exp_ids, function(e) tryCatch(library_recipe(sub("^lib:", "", e)), error = function(z) NULL))
-    if (all(vapply(rs, function(r) !is.null(r) && .is_ogw_instruments(r), TRUE))) return(ogw_mv_input(exp_ids, out_id))
-    library_mv_input(exp_ids, out_id, pthr) } else demo_mv_input(exp_ids, out_id)
+    if (all(vapply(rs, function(r) !is.null(r) && .is_ogw_instruments(r), TRUE))) return(.mv_noted(ogw_mv_input(exp_ids, out_id)))
+    .mv_noted(library_mv_input(exp_ids, out_id, pthr)) } else demo_mv_input(exp_ids, out_id)
 }
 
 #' What the Check and Methods screens need before an MVMR run (the same fields as pair_facts where they apply).
