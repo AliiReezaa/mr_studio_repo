@@ -1,0 +1,40 @@
+name: heavy-ui-a
+on:
+  push:
+    branches: [heavy-ui-a]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        t: [t_actions_1, t_actions_2, t_boxes_1, t_boxes_2, t_keys_1, t_keys_2]
+        browser: [chromium]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Runtime, R and browsers
+        run: |
+          rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; rm "$RUNNER_TEMP/runtime.tar.zst"; RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "ENGINE=$PWD/prototype/engine"; echo "OUT=$RUNNER_TEMP/out"; echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; echo "BROWSER=${{ matrix.browser }}"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null; mkdir -p "$RUNNER_TEMP/out"; cp -R prototype/ci/ui "$RUNNER_TEMP/ui"; cd "$RUNNER_TEMP/ui"; npm init -y > /dev/null; npm i --silent playwright@1.56.1 pngjs@7.0.0; npx playwright install --with-deps ${{ matrix.browser }} > /dev/null
+      - name: ${{ matrix.t }}
+        run: |
+          cd "$RUNNER_TEMP/ui"; set -o pipefail; if [ -f seed.R ]; then R_HOME="$R_HOME" "$RBIN" --no-echo --no-restore --vanilla --file=seed.R --args "$ENGINE" "$RUNNER_TEMP/seeds" 2>&1 | tail -20; echo "SEEDS=$RUNNER_TEMP/seeds" >> "$GITHUB_ENV"; export SEEDS="$RUNNER_TEMP/seeds"; fi
+          node "${{ matrix.t }}.js" 2>&1 | tee "$RUNNER_TEMP/out/${{ matrix.t }}.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "ui-${{ matrix.t }}-${{ matrix.browser }}", path: "${{ runner.temp }}/out", retention-days: 7 }
