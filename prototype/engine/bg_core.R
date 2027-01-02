@@ -109,12 +109,12 @@ BG_GRACE_S <- 10
           if (identical(s$t, "run_pair")) "Run the study again to finish it." else if (.bg_can_retry(job, s)) "Use Retry to start it again." else "Start it again from its own button.") }
 #' Round 119 (I-236): Retry is offered only for a job of a study (bg_retry accepts no other); a check of another person's package
 #' (verify_run) keeps its job folder in the settings, so it is started again from its own button.
-.bg_can_retry <- function(job, s = .bg_status(job)) !identical(s$t, "run_pair") && nzchar(tryCatch(as.character(readRDS(file.path(job, "args.rds"))$study %||% ""), error = function(e) ""))
+.bg_can_retry <- function(job, s = .bg_status(job)) !identical(s$t, "run_pair") && nzchar(tryCatch(as.character(.bg_args(job)$study %||% ""), error = function(e) ""))
 #' Round 119 (I-225): start a failed job of the open study again with the same action and arguments. Only a job folder of that study.
 bg_retry <- function(study_dir, job) {
   d <- normalizePath(.bg_jobs_dir(study_dir), winslash = "/", mustWork = FALSE); job <- normalizePath(as.character(job %||% ""), winslash = "/", mustWork = FALSE)
   if (!nzchar(job) || !identical(dirname(job), d) || !file.exists(file.path(job, "args.rds"))) stop("That task cannot be started again from here; start it from its own button.", call. = FALSE)
-  x <- readRDS(file.path(job, "args.rds")); if (identical(x$t, "run_pair")) stop("Run the study again to finish it.", call. = FALSE)
+  x <- .bg_args(job); if (identical(x$t, "run_pair")) stop("Run the study again to finish it.", call. = FALSE)
   list(t = x$t, a = x$a)
 }
 .bg_status <- function(job) { f <- file.path(job, "status.json"); if (!file.exists(f)) return(list()); tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) }
@@ -164,13 +164,21 @@ bg_start <- function(study_dir, t, a, act = "", engine = getOption("mrgui.engine
   if (is.null(BG_ACTIONS[[t]])) stop("Not a background action: ", t)
   job <- file.path(.bg_jobs_dir(study_dir), sprintf("%s_%s_%04d", t, format(Sys.time(), "%Y%m%d-%H%M%S"), sample.int(9999, 1)))
   dir.create(job, recursive = TRUE, showWarnings = FALSE)
-  saveRDS(list(t = t, a = a, act = act, study = if (attach) normalizePath(study_dir, winslash = "/") else "", studies_root = studies_root()), file.path(job, "args.rds"))
+  st <- if (attach) normalizePath(study_dir, winslash = "/") else ""; if (nzchar(st) && identical(st, .bg_study_of(job))) st <- "."
+  saveRDS(list(t = t, a = a, act = act, study = st), file.path(job, "args.rds"))
   file.create(file.path(job, "events.jsonl"))
   .bg_write_status(job, state = "running", t = t, started = format(Sys.time(), "%Y-%m-%d %H:%M:%S"))
   code <- sprintf("source(file.path(%s, 'bg_core.R')); bg_job_run(%s, %s)", deparse(engine), deparse(engine), deparse(normalizePath(job, winslash = "/")))
-  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(job, "job.log"), vars = vars)
+  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(job, "job.log"), vars = c(vars, list(MRGUI_STUDIES_DIR = studies_root())))
   job
 }
+
+# Round 145 (I-555): the files of a job do not hold the full path of the study folder (it names the user when a study folder is passed on). "." stands for
+# the study the job folder lies in, and the mark in the events is replaced by the real folder when they are read.
+.BG_HERE <- "\"@study folder@\""
+.bg_study_of <- function(job) normalizePath(dirname(dirname(dirname(job))), winslash = "/", mustWork = FALSE)
+.bg_here_json <- function(dir) as.character(jsonlite::toJSON(dir, auto_unbox = TRUE))
+.bg_args <- function(job) { x <- readRDS(file.path(job, "args.rds")); if (identical(x$study, ".")) x$study <- .bg_study_of(job); x }
 
 #' The job itself, in the background process: loads the engine as main.R does, runs the action, writes its messages.
 .bg_token_take <- function() { tk <- Sys.getenv("MRGUI_OGW_JWT", ""); Sys.unsetenv("MRGUI_OGW_JWT"); tk }
@@ -187,8 +195,9 @@ bg_job_run <- function(engine, job) {
   # Round 90: a UTF-8 locale before the engine is read, so its texts (arrows, Greek letters) reach the screen as written; a process started
   # without one (no LANG) sent "LDL <e2><86><92> CHD" (Windows R uses UTF-8 already)
   if (.Platform$OS.type == "unix" && !isTRUE(l10n_info()[["UTF-8"]])) for (lc in c("en_US.UTF-8", "C.UTF-8", "UTF-8")) if (nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", lc)))) break
-  x <- readRDS(file.path(job, "args.rds")); Sys.setenv(MRGUI_STUDIES_DIR = x$studies_root)
+  x <- .bg_args(job); if (length(x$studies_root)) Sys.setenv(MRGUI_STUDIES_DIR = x$studies_root)   # a job written by an earlier version names the folder itself
   ev <- function(t, ...) { line <- as.character(shiny:::toJSON(c(list(t = t), list(...))))   # as Shiny would send it
+    if (nzchar(x$study %||% "")) line <- gsub(.bg_here_json(x$study), .BG_HERE, line, fixed = TRUE)
     cat(gsub("\n", " ", line), "\n", sep = "", file = file.path(job, "events.jsonl"), append = TRUE) }
   ok <- tryCatch({
     args_dir <- engine
@@ -225,6 +234,7 @@ bg_poll <- function(job, from = 0) {
     lines <- c(lines, as.character(jsonlite::toJSON(list(t = "error", msg = msg, job = normalizePath(job, winslash = "/", mustWork = FALSE), job_t = s$t %||% "", log = .bg_log_tail(job),
                                                           retry = .bg_can_retry(job, s), sid = .bg_job_sid(job)), auto_unbox = TRUE)),
                if (nzchar(s$t %||% "")) as.character(jsonlite::toJSON(list(t = "live_end", act = s$t), auto_unbox = TRUE))) }
+  lines <- gsub(.BG_HERE, .bg_here_json(.bg_study_of(job)), lines, fixed = TRUE)
   list(lines = lines[nzchar(lines)], at = at, done = s$state %in% c("done", "error") || gone, ok = identical(s$state, "done"))
 }
 
