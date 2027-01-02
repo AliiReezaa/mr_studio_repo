@@ -24,8 +24,14 @@ ldsc_ref_fetch <- function(what = c("hm3", "w_ld"), dir = ldsc_ref_dir(), files 
     r <- LDSC_REF[[w]]; f <- files[[w]] %||% file.path(dir, basename(dirname(r$url)))
     if (is.null(files[[w]]) && !(file.exists(f) && identical(.ldsc_md5(f), r$md5))) utils::download.file(r$url, f, mode = "wb", quiet = TRUE)
     if (!identical(.ldsc_md5(f), r$md5)) stop(sprintf("The downloaded %s is not the pinned file (MD5 differs).", r$what))
-    if (w == "hm3") { x <- utils::read.table(gzfile(f), header = TRUE, stringsAsFactors = FALSE); utils::write.table(x, file.path(dir, "w_hm3.snplist"), sep = "\t", quote = FALSE, row.names = FALSE) }
-    else utils::untar(f, exdir = dir)
+    if (w == "hm3") { x <- utils::read.table(gzfile(f), header = TRUE, stringsAsFactors = FALSE); pt <- file.path(dir, "w_hm3.snplist.part"); utils::write.table(x, pt, sep = "\t", quote = FALSE, row.names = FALSE); if (!file.rename(pt, file.path(dir, "w_hm3.snplist"))) stop("The HapMap3 variant list could not be put in its folder.") }
+    else {
+      up <- file.path(dir, "unpack_w_ld"); unlink(up, recursive = TRUE); dir.create(up); utils::untar(f, exdir = up)
+      if (!.ldsc_complete(file.path(up, "eur_w_ld_chr"))) { unlink(up, recursive = TRUE); stop("The LD scores could not be unpacked completely. Check the free space of the disk, then try again.") }
+      unlink(file.path(dir, "eur_w_ld_chr"), recursive = TRUE)
+      if (!file.rename(file.path(up, "eur_w_ld_chr"), file.path(dir, "eur_w_ld_chr"))) stop("The LD scores could not be put in their folder.")
+      unlink(up, recursive = TRUE)
+    }
     writeLines(c(paste("source:", r$url), paste("DOI:", r$doi), paste("MD5:", r$md5), "licence: CC BY 4.0", paste("installed:", format(Sys.Date()))), file.path(dir, paste0("SOURCE_", w, ".txt")))
   }
   ldsc_ref_status(dir)

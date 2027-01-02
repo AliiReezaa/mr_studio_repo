@@ -30,7 +30,7 @@ study_path_problem <- function(path) {
   p <- gsub("\\\\", "/", path)
   if (grepl("^//", p)) return("network drive (UNC path)")
   cloud <- c("Library/Mobile Documents", "iCloud", "OneDrive", "Dropbox", "Google Drive", "GoogleDrive",
-             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud")   # Round 134 (A-308): the last two, and any upper or lower case
+             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud", "Seafile", "MEGAsync", "Tresorit")   # Round 134 (A-308): the last two, and any upper or lower case
   hit <- cloud[vapply(cloud, function(k) grepl(paste0("(^|[^a-z0-9])", gsub(".", "[.]", tolower(k), fixed = TRUE)), tolower(p)), logical(1))]   # Round 134 (A-323): not inside another word (hpcloud, epicloud)
   if (length(hit)) return(paste("cloud-sync folder:", hit[[1]]))
   NULL
