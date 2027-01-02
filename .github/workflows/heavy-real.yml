@@ -30,7 +30,7 @@ jobs:
         run: |
           rm -rf prototype/runtime; tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; rm "$RUNNER_TEMP/runtime.tar.zst"; sudo locale-gen en_US.UTF-8 > /dev/null; df -h . | tail -1
           D="$RUNNER_TEMP/ref"; mkdir -p "$D/ld" "$D/ldsc" "$D/cache"
-          curl -fsSL --retry 5 -o "$RUNNER_TEMP/p.tgz" http://fileserve.mrcieu.ac.uk/ld/1kg.v3.tgz; echo "06125160770fc65adf0296fe9a461011a910338bd106b4e319add13e81ab3670  $RUNNER_TEMP/p.tgz" | sha256sum -c; tar -xzf "$RUNNER_TEMP/p.tgz" -C "$RUNNER_TEMP"; find "$RUNNER_TEMP" -name 'EUR.*' -not -path '*/ref/*' -exec mv {} "$D/ld/" \;; rm "$RUNNER_TEMP/p.tgz"; ls -l "$D/ld"
+          for i in $(seq 1 12); do curl -fsSL -C - -o "$RUNNER_TEMP/p.tgz" http://fileserve.mrcieu.ac.uk/ld/1kg.v3.tgz && break; echo "part $i: $(stat -c %s "$RUNNER_TEMP/p.tgz") bytes"; sleep 10; done; echo "06125160770fc65adf0296fe9a461011a910338bd106b4e319add13e81ab3670  $RUNNER_TEMP/p.tgz" | sha256sum -c; tar -xzf "$RUNNER_TEMP/p.tgz" -C "$RUNNER_TEMP"; find "$RUNNER_TEMP" -name 'EUR.*' -not -path '*/ref/*' -exec mv {} "$D/ld/" \;; rm "$RUNNER_TEMP/p.tgz"; ls -l "$D/ld"
       - name: The validation studies
         run: |
           set +e; export LANG=en_US.UTF-8 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2; RH="$PWD/prototype/runtime/lib/R"; export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" PATH="$PWD/prototype/runtime/bin:$PATH"
