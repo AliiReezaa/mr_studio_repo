@@ -1,0 +1,4 @@
+# tolerant.R <test_studio.R> <out>: every top-level statement in its own tryCatch, so that one setup error does not hide the rest (screening only, never for a release)
+a <- commandArgs(TRUE); p <- parse(a[1], keep.source = TRUE, encoding = "UTF-8"); s <- vapply(attr(p, "srcref"), function(x) paste(as.character(x), collapse = "\n"), ""); l <- vapply(attr(p, "srcref"), function(x) x[1], 1L)
+writeLines(sprintf("tryCatch({\n%s\n}, error = function(e) { SETUP_BAD <<- c(if (exists(\"SETUP_BAD\")) SETUP_BAD, %d); cat(\"SETUP ERROR | line %d |\", substr(gsub(\"[\\r\\n]+\", \" \", conditionMessage(e)), 1, 300), \"\\n\") })", s, l, l), a[2], useBytes = TRUE)
+cat("cat(\"statements in tryCatch:\", ", length(s), ", \"; setup errors:\", if (exists(\"SETUP_BAD\")) length(SETUP_BAD) else 0, \"\\n\"); if (exists(\"SETUP_BAD\")) quit(status = 1)\n", file = a[2], append = TRUE, sep = "")
