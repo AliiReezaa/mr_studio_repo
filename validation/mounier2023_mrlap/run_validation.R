@@ -34,7 +34,9 @@ add("A", "corrected effect SE (simulated)", sprintf("%.5f", ref$MRcorrection$cor
 lib <- library_dir(root); mk <- function(f, trait) { x <- as.data.frame(data.table::fread(f))
   d <- data.frame(snp = x$rsid, chr = x$chr, pos = x$pos, ea = x$alt, oa = x$ref, eaf = x$af, beta = x$beta, se = x$se, n = x$N, stringsAsFactors = FALSE)
   dd <- file.path(lib, trait); dir.create(dd, recursive = TRUE); lib_table_write(d, dd, "standardised")
-  atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = trait, role = "either", facts = list(ancestry = "EUR", kind = "continuous", name = trait), original = list(file = basename(f), sha256 = sha256_file(f)), rows_kept = nrow(d), usable_as_exposure = FALSE, usable_as_outcome = TRUE, usable_in_runs = TRUE), auto_unbox = TRUE)) }
+  atomic_write_text(file.path(dd, "recipe.json"), jsonlite::toJSON(list(trait = trait, role = "either", facts = list(ancestry = "EUR", kind = "continuous", name = trait, build = "37"), original = list(file = basename(f), sha256 = sha256_file(f)), rows_kept = nrow(d), usable_as_exposure = FALSE, usable_as_outcome = TRUE, usable_in_runs = TRUE), auto_unbox = TRUE)) }
+# The example is in GRCh37 (every variant that the 1000 Genomes panel also holds has the same position there). Without a stated build the app takes the
+# positions from the panel and leaves out the variants that the panel does not hold.
 mk(ex[1], "BMI"); mk(ex[2], "SBP")
 h <- studio_new("MRlap validation"); pair <- list(folder = "01_bmi_sbp", ex = "lib:BMI", out = "lib:SBP", exName = "BMI", outName = "SBP")
 sf <- mrlap_pair_prepare(h, pair, root); old <- setwd(h$dir); sys.source(sf, envir = new.env(parent = globalenv())); app <- utils::read.csv(file.path("04_across_pairs", "mrlap", "01_bmi_sbp_results.csv"))
