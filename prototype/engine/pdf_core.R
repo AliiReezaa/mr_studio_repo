@@ -60,7 +60,11 @@ pdf_write <- function(path, blocks) {
   image_block <- function(b, cap = 0) {   # Phase C speed: a native raster draws the same pixels about 10 times faster
     if (!file.exists(b$file) || !requireNamespace("png", quietly = TRUE)) { text_block("[Figure not available in this PDF; see the figures folder.]", .pdf_style$note); return(invisible()) }
     img <- png::readPNG(b$file, native = TRUE); wi <- min(W, (b$width_mm %||% 160) / 25.4); hi <- wi * dim(img)[1] / dim(img)[2]
-    if (hi > P$h - P$mt - P$mb) { hi <- P$h - P$mt - P$mb; wi <- hi * dim(img)[2] / dim(img)[1] }
+    # Round 136 (A-565): a tall figure is made smaller, down to 55% of its size, so that its caption (and a heading before it) stays on the same page
+    full <- P$h - P$mt - P$mb; fit <- function(h) { wi <<- wi * h / hi; hi <<- h }
+    if (hi > full) fit(full)
+    if (hi + 0.1 + cap > full && full - cap - 0.1 >= 0.55 * hi) fit(full - cap - 0.1)
+    left <- P$h - P$mb - y - cap - 0.1; if (hi > left && left >= 0.8 * hi) fit(left)
     room(if (hi + 0.1 + cap <= P$h - P$mt - P$mb) hi + 0.1 + cap else hi + 0.05); grid::grid.raster(img, x = grid::unit(P$ml + (W - wi) / 2, "inches"), y = grid::unit(P$h - y, "inches"), width = grid::unit(wi, "inches"), height = grid::unit(hi, "inches"), just = c("left", "top"))
     y <<- y + hi + 6 / 72
   }
