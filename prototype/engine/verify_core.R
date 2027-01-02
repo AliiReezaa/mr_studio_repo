@@ -69,7 +69,7 @@ verify_write <- function(src, files, est, vers, summ, out_root = file.path(setti
   esc <- function(s) gsub("<", "&lt;", gsub("&", "&amp;", as.character(s), fixed = TRUE), fixed = TRUE)
   tb <- function(x) paste0("<table><tr>", paste0("<th>", esc(names(x)), "</th>", collapse = ""), "</tr>", paste0(apply(x, 1, function(r) paste0("<tr>", paste0("<td>", esc(r), "</td>", collapse = ""), "</tr>")), collapse = ""), "</table>")
   html <- paste0("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Verification report</title><style>body{font-family:Helvetica,Arial,sans-serif;font-size:13px;margin:24px}table{border-collapse:collapse;margin:8px 0 18px}td,th{border:1px solid #ccc;padding:3px 8px;text-align:left}</style></head><body>",
-    "<h1>Verification report</h1><p>Checked: ", esc(src$path), " (", esc(src$kind), ") on ", esc(format(Sys.time(), "%Y-%m-%d %H:%M")), " with MR Studio ", esc(tryCatch(mrs_version_text(), error = function(e) "")), ".</p>",
+    "<h1>Verification report</h1><p>Checked: ", esc(basename(src$path)), " (", esc(src$kind), ") on ", esc(format(Sys.time(), "%Y-%m-%d %H:%M")), " with MR Studio ", esc(tryCatch(mrs_version_text(), error = function(e) "")), ".</p>",
     paste0("<p>", esc(summ), "</p>", collapse = ""), "<h2>Numbers</h2>", tb(est), "<h2>Versions</h2>", tb(vers), "<h2>Files</h2>", tb(files), "</body></html>")
   writeLines(html, file.path(d, "verification_report.html"), useBytes = TRUE)
   xlsx_write(file.path(d, "verification_report.xlsx"), list(Summary = data.frame(line = summ, stringsAsFactors = FALSE), Numbers = est, Versions = vers, Files = files))
