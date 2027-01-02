@@ -238,7 +238,7 @@ draw_outlier_comparison <- function(ol, unit, ratio = FALSE) {   # Round 134 (A-
     if (ylabs) for (z in seq_len(k)) graphics::axis(2, at = z, labels = lab[z], tick = FALSE, cex.axis = 0.9)   # one by one: axis() leaves out labels it finds too close
     if (is.finite(ref)) graphics::abline(v = ref, lty = 2, col = "grey55")
     ok <- is.finite(lo) & is.finite(hi); graphics::segments(lo[ok], which(ok), hi[ok], which(ok), col = col[ok], lwd = 1.3)
-    graphics::points(b, seq_len(k), pch = ifelse(rule, 1, 16), cex = 1.1, col = col, xpd = NA)
+    graphics::points(b, seq_len(k), pch = ifelse(vapply(r, function(x) identical(x$set, ol$chosen), TRUE), ifelse(rule, 0, 15), ifelse(rule, 1, 16)), cex = 1.1, col = col, xpd = NA)
   }
   panel(tr(g("ivw")), tr(g("ivw_lo")), tr(g("ivw_hi")), ref = if (ratio) 1 else 0, ylabs = TRUE, log = ratio)
   panel(100 * g("i2"), NA, NA, xlim = c(0, 100))
@@ -287,14 +287,14 @@ draw_outlier_radial <- function(pay, ol, unit) {   # Round 96: ol may be NULL (r
   graphics::plot(xr, yr, type = "n", xlim = c(0, max(xr) * 1.05), ylim = c(yr0[1] - diff(yr0) * hl / (1 - hl), yr0[2]), xlab = xt, ylab = "", bty = "l"); graphics::title(ylab = yt$text, line = 3.6)
   # Round 134 (A-347): smaller and lighter points above 100 variants, and the lines over them; 1,000 points covered the line
   dz <- .dense_scale(length(xr)); graphics::abline(h = 0, col = "grey75")
-  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1 * dz, col = if (dz < 1) "grey55" else "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = max(0.8, 1.3 * dz), col = "#d4874f")
+  f <- id %in% fl; graphics::points(xr[!f], yr[!f], pch = 16, cex = 1.1 * dz, col = if (dz < 1) "grey55" else "grey30"); graphics::points(xr[f], yr[f], pch = 16, cex = max(0.8, 1.3 * dz), col = "#c97a40")
   graphics::abline(a = 0, b = b, col = "#2b3fc7", lwd = 2); if (eg) graphics::abline(a = rk$egger[["a"]], b = rk$egger[["b"]], col = "#c2703a", lwd = 2, lty = 2)
     # Round 113: larger points
   r <- id %in% rm; if (any(r)) graphics::points(xr[r], yr[r], pch = 1, cex = 1.7, lwd = 1.3, col = "#2b3fc7")
   if (is.null(ol)) { k <- c(TRUE, eg, any(f))
     graphics::legend("bottomright", legend = lg$nm,
-                     col = c("#2b3fc7", "#c2703a", "#d4874f")[k], lty = c(1, 2, NA)[k], pch = c(NA, NA, 16)[k], lwd = c(2, 2, NA)[k], bty = "n", cex = lg$cex) } else
-  graphics::legend("bottomright", legend = lg$nm, col = c("#2b3fc7", "#d4874f", "#2b3fc7")[c(TRUE, any(f), any(r))],
+                     col = c("#2b3fc7", "#c2703a", "#c97a40")[k], lty = c(1, 2, NA)[k], pch = c(NA, NA, 16)[k], lwd = c(2, 2, NA)[k], bty = "n", cex = lg$cex) } else
+  graphics::legend("bottomright", legend = lg$nm, col = c("#2b3fc7", "#c97a40", "#2b3fc7")[c(TRUE, any(f), any(r))],
                    lty = c(1, NA, NA)[c(TRUE, any(f), any(r))], pch = c(NA, 16, 1)[c(TRUE, any(f), any(r))], lwd = c(2, NA, 1.3)[c(TRUE, any(f), any(r))], bty = "n", cex = lg$cex)
 }
 
@@ -314,7 +314,7 @@ draw_outlier_loo <- function(lb, la, fb, fa, unit, ratio = FALSE) {   # Round 13
 #' The legends (FR-98), numbered from s, named by figure: comparison, agreement, radial, loo (only those drawn).
 outlier_legends <- function(ol, cx, s, ag, loo = FALSE) {
   for (v in c("exName", "outName")) cx$p[[v]] <- gsub("%", "%%", as.character(cx$p[[v]] %||% ""), fixed = TRUE)   # Round 134 (A-136): the texts are formats until the figure numbers are filled in
-  out <- c(comparison = sprintf("Supplementary Figure S%%d. Outlier analysis of %s on %s: one row per analysed set of instruments (all instruments and every set that removed at most 20%%%% of them and left at least 5). Panels show the IVW estimate with its confidence interval, which the selection rule did not use; I squared; and the MR-Egger intercept with its confidence interval%s. The adopted set is in blue; an open marker shows the rule's choice. Heterogeneity and intercept values after removal are descriptive only.",
+  out <- c(comparison = sprintf("Supplementary Figure S%%d. Outlier analysis of %s on %s: one row per analysed set of instruments (all instruments and every set that removed at most 20%%%% of them and left at least 5). Panels show the IVW estimate with its confidence interval, which the selection rule did not use; I squared; and the MR-Egger intercept with its confidence interval%s. The adopted set is in blue with square markers; an open marker shows the rule's choice. Heterogeneity and intercept values after removal are descriptive only.",
             cx$p$exName, cx$p$outName, if (any(vapply(ol$scenarios, function(x) is.finite(.outl_num(x$presso_p)), TRUE))) ", and the MR-PRESSO global test (-log10 P; dashed line at P = 0.05)" else ""))
   if (!is.null(ag)) out["agreement"] <- sprintf("Supplementary Figure S%%d. Variants flagged by each outlier detector for %s on %s (filled square: flagged). The last column marks the variants removed in the adopted set.%s", cx$p$exName, cx$p$outName,
             if (ag$total > nrow(ag$m)) sprintf(" The %d variants flagged most often are shown; all %d are in outliers_flagged.csv.", nrow(ag$m), ag$total) else "")
@@ -572,8 +572,9 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
   annot$pos_grch37[grepl("^NA", annot$pos_grch37)] <- NA; annot$pos_grch38[grepl("^NA", annot$pos_grch38)] <- NA
   if (!length(src_used) && !identical(s$catalogues, "None")) notes <- c(notes, "No association source could be searched.")
   # I-398: per source, how many of the variants asked were answered; the result says the screen is incomplete when one fell short
+  cat_by <- paste(c(if (length(src_used$gwascatalog)) "EFO ancestors from OLS4 for GWAS Catalog traits", if (length(src_used$opengwas)) "OpenGWAS category or trait words"), collapse = "; ")
   list(settings = s, p_used = thr, date = day, variants = q, regions = regions, regions_by_build = rb, proxies = prx, hits = hits, annot = annot, notes = unique(notes), coverage = unname(cover),
-       sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)", categories = "EFO ancestors from OLS4 for GWAS Catalog traits; OpenGWAS category or trait words otherwise")))
+       sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)"), if (nzchar(cat_by)) list(categories = paste("trait categories:", cat_by))))
 }
 #' K, N. A saved choice: drop every variant with a hit on a ticked trait or category (in the chosen catalogues, at or below its P, proxies
 #' counted or not), plus variants ticked one by one; never a hit on the exposure or outcome or a close relative.
