@@ -13,7 +13,7 @@ options(mrgui.engine_dir = args_dir); tmp <- tempfile("apssval-"); root <- file.
 cache <- Sys.getenv("MRSTUDIO_VALIDATION_CACHE", file.path(tmp, "cache")); dir.create(cache, recursive = TRUE, showWarnings = FALSE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"), MRGUI_LDSC_DIR = file.path(cache, "ldsc"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "mrlap_core.R", "mrapss_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "mrlap_core.R", "mrapss_core.R")) source(file.path(args_dir, f)) })
 if (is.na(plink_bin()) && nzchar(Sys.which("plink"))) Sys.setenv(MRGUI_PLINK = Sys.which("plink"))
 fetch <- function(url, f, md5) { p <- file.path(cache, f); if (!(file.exists(p) && identical(unname(tools::md5sum(p)), md5))) utils::download.file(url, p, mode = "wb", quiet = TRUE)
   if (!identical(unname(tools::md5sum(p)), md5)) stop("MD5 differs for ", f); p }

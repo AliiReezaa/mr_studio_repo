@@ -25,7 +25,7 @@ PLINK <- file.path(eng, "tools", "plink", "plink"); stopifnot(file.exists(PLINK)
 tmp <- tempfile("hemani-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"), MRGUI_LD_DIR = LD_DIR, MRGUI_PLINK = PLINK)
 suppressMessages({ source(file.path(eng, "studio_core.R")); load_contracts(find_contracts_dir(eng))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R")) source(file.path(eng, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "mv_core.R", "resource_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R")) source(file.path(eng, f)) })
 out_tag <- if (dry) "_dryrun" else ""; vout <- if (dry) tempdir() else vdir   # a dry run writes nothing into the repository
 
 # ---- the reference half: TwoSampleMR and ieugwasr called directly (replaced by the same fake as the engine in a dry run) -------------
