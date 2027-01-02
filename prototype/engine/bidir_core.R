@@ -64,7 +64,17 @@ bidir_cml_script <- function(fwd, rev, xl, yl, seed, pthr, min_f = c(0, 0)) {   
   o <- utils::read.csv(f, stringsAsFactors = FALSE); g <- function(d, w) { x <- d[d$method == "BiDirMRcML" & d$version == "S.DP" & d$direction == w, ]; sprintf("%s (SE %s)", .fnum(x$estimate[1]), .fnum(x$se[1])) }
   sprintf("The earlier result of this study was OUTDATED: the likelihood was searched from one starting point only, so a wrong maximum could be reported. It has been calculated again (BiDirMRcML, forward: before %s, now %s; reverse: before %s, now %s).%s", g(o, "XtoY"), g(res, "XtoY"), g(o, "YtoX"), g(res, "YtoX"),
     if (length(k)) " The packages built before still have the old numbers: build the package again and do not use the old ones." else "") }, error = function(e) NULL)
-bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = FALSE) {
+# Round 146 (A-733): how long the joint fit of one couple takes. Measured on a Mac with an Intel processor: 25 and 81 instruments 18 min,
+# 67 and 198 instruments 50 min. Above BIDIR_CML_AUTO_S it starts only when the person asks for it.
+BIDIR_CML_AUTO_S <- 600
+bidir_cml_secs <- function(dir, folders) {
+  n <- vapply(folders, function(f) { d <- file.path(dir, "03_pairs", f, "01_data"); wb <- file.path(d, "analysis_data.xlsx")
+    x <- tryCatch(if (file.exists(wb)) as.data.frame(suppressMessages(readxl::read_excel(wb, sheet = 1L))) else utils::read.csv(Sys.glob(file.path(d, "analysis_data_*.csv"))[1]), error = function(e) NULL)
+    if (is.null(x)) 0 else sum(x$mr_keep %in% c(TRUE, "TRUE")) }, 0)
+  2.7 * sum(n^1.3)
+}
+bidir_cml_time <- function(s) if (s < 5400) sprintf("%d minutes", max(1L, as.integer(round(s / 60)))) else sprintf("%s hours", format(round(s / 1800) / 2))
+bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = FALSE, max_s = Inf) {
   pr <- Filter(function(p) !is.null(p$folder) && !isTRUE(p$mv), pairs); out <- list(); tk <- function(id) .bidir_trait(id, root)
   for (p in Filter(function(p) !isTRUE(p$rev), pr)) {
     r <- Filter(function(q) isTRUE(q$rev) && identical(tk(q$ex), tk(p$out)) && identical(tk(q$out), tk(p$ex)), pr)
@@ -82,6 +92,8 @@ bidir_cml_run <- function(h, pairs, pthr = 5e-8, root = studies_root(), reuse = 
     # Round 95: the package reuses the saved result when the script is unchanged (the joint fit takes minutes on real data)
     if (reuse && file.exists(rf) && file.exists(sf) && identical(readLines(sf, warn = FALSE), unlist(strsplit(paste(code, collapse = "\n"), "\n", fixed = TRUE)))) {
       res <- utils::read.csv(rf, stringsAsFactors = FALSE); attr(res, "was") <- .bidir_was(h$dir, p$folder, res); attr(res, "labels") <- c(x = p$exName, y = p$outName); out[[p$folder]] <- res; next }
+    if (is.finite(max_s) && (secs <- bidir_cml_secs(h$dir, c(p$folder, r[[1]]$folder))) > max_s) {   # Round 146 (A-733)
+      out[[p$folder]] <- structure(list(error = sprintf("not calculated yet. With these instruments it takes about %s on this kind of computer.", bidir_cml_time(secs)), wait = secs), class = "bidir_cml_error"); next }
     # Round 134 (A-182): a result of the search from one starting point is calculated again here; the study says so while its last package still has the old number
     was <- if (file.exists(sf) && file.exists(rf) && !any(grepl("^STARTS <- ", readLines(sf, warn = FALSE)))) tryCatch(utils::read.csv(rf, stringsAsFactors = FALSE), error = function(e) NULL)
     # Round 134 (A-183): the script gets its name only when its result is there. Written first, it stood beside the result of the run before when a calculation was cut off, and a package took that old result for the new one
