@@ -19,7 +19,7 @@ fetch <- function(url, f, md5) { p <- file.path(cache, f); if (!(file.exists(p) 
   if (!identical(unname(tools::md5sum(p)), md5)) stop("MD5 differs for ", f); p }
 z <- lapply(c("hm3", "w_ld"), function(w) fetch(LDSC_REF[[w]]$url, basename(dirname(LDSC_REF[[w]]$url)), LDSC_REF[[w]]$md5)); invisible(ldsc_ref_fetch(files = list(hm3 = z[[1]], w_ld = z[[2]])))
 LD <- ldsc_ld_folder("official"); HM3 <- file.path(ldsc_ref_dir(), "w_hm3.snplist"); invisible(loadNamespace("ieugwasr"))
-ex <- system.file("data", c("BMI_Data.tsv.gz", "SBP_Data.tsv.gz"), package = "MRlap"); ref <- readRDS(system.file("data", "A.RDS", package = "MRlap"))
+ex <- system.file("Data", c("BMI_Data.tsv.gz", "SBP_Data.tsv.gz"), package = "MRlap"); ref <- readRDS(system.file("Data", "A.RDS", package = "MRlap"))
 run_direct <- function(f1, f2, seed) { set.seed(seed); invisible(utils::capture.output(r <- MRlap::MRlap(exposure = f1, exposure_name = "exposure", outcome = f2, outcome_name = "outcome", ld = LD, hm3 = HM3, verbose = FALSE))); r }
 out <- list(); add <- function(part, quantity, reference, mr_studio, criterion, pass) out[[length(out) + 1L]] <<- data.frame(part, quantity, reference, mr_studio, criterion, pass, stringsAsFactors = FALSE)
 det <- function(r) c(observed_effect = r$MRcorrection$observed_effect, observed_effect_se = r$MRcorrection$observed_effect_se, m_IVs = r$MRcorrection$m_IVs, corrected_effect = r$MRcorrection$corrected_effect,
