@@ -211,7 +211,7 @@ bg_job_run <- function(engine, job) {
     if (nzchar(lk)) ldlink_token_set(lk)
     h <- if (nzchar(x$study %||% "")) studio_attach(x$study) else NULL; if (!is.null(h)) on.exit(try(DBI::dbDisconnect(h$con), silent = TRUE), add = TRUE)
     check_opts_use(check_opts_for(h, x$a))   # Round 121 (I-428, I-430): the study's instrument settings, or those the saved pair was run with
-    get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev)
+    io_watch(get("BG_ACTIONS", globalenv())[[x$t]](h, x$a, ev))   # Round 146 (A-751)
     TRUE
   }, error = function(e) { ev("error", msg = msg_clean(conditionMessage(e)), job_t = x$t %||% "", sid = .bg_sid(x)); FALSE })   # Round 119 (I-389): which task failed, so the screen ends only its own wait
   if (nzchar(x$act %||% "")) ev("live_end", act = x$act)
