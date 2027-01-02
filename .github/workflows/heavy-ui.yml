@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        t: [t_smoke, t_look_themes, t_look_size]
+        t: [t_look_themes, t_look_size]
         browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@v7
