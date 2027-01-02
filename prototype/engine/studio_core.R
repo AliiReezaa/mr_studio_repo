@@ -76,6 +76,10 @@ settings_set <- function(key, value) {
   if (identical(key, "studies_root") && nzchar(value)) {
     prob <- study_path_problem(value); if (!is.null(prob)) stop("SYS_STUDY_FOLDER_REFUSED: ", prob, ". Choose a folder on this computer that is not synchronised.")
     check_path_length(value)
+    # a folder that is not there is refused, because a typing error would make an empty studies folder; only the default folder may be made later
+    full <- function(x) normalizePath(x, winslash = "/", mustWork = FALSE)
+    if (!dir.exists(value) && !identical(full(value), full(file.path(path.expand("~"), "MR Studio")))) stop("SYS_FOLDER_MISSING: There is no folder at this place. Make it first, or press Choose folder.")
+    if (dir.exists(value)) { tf <- tempfile(".write_test", value); ok <- suppressWarnings(file.create(tf)); unlink(tf); if (!isTRUE(ok)) stop("SYS_FOLDER_NOT_WRITABLE: MR Studio cannot write in this folder. Choose another folder, or change its permissions.") }
   }
   f <- file.path(settings_dir(), "settings.json"); bad <- function() file.exists(f) && is.null(.settings_file(f))
   for (i in 1:5) if (bad()) Sys.sleep(0.2)   # Round 134 (A-322): another program can hold the file for a moment
@@ -253,7 +257,8 @@ studio_new <- function(name, root = studies_root(), project = "") {
   if (dir.exists(dir)) stop("A folder named \"", nm, "\" already exists in ", root, ". Choose another name, or open that study.")
   study <- study_create(dir)
   try(writeLines(format(floor(as.numeric(Sys.time())), scientific = FALSE), file.path(study, ".engine", "created.txt")), silent = TRUE)
-  list(dir = study, con = db_open(file.path(study, ".engine")))
+  con <- tryCatch(db_open(file.path(study, ".engine")), error = function(e) { unlink(study, recursive = TRUE); stop(e) })
+  list(dir = study, con = con)
 }
 
 #' Round 134 (A-317): the studies folder is not there although it should be. Only the standard folder of a first start is made without a word.
@@ -628,6 +633,7 @@ library_pair_input <- function(exp_id, out_id, pthr = 5e-8, root = studies_root(
       led$clump <- c(attr(sel, "settings"), list(clumped = sum(sel$status == "clumped"), not_in_panel = sum(sel$status == "not_in_panel"), kept = sum(sel$status == "index"), at_download = TRUE))
     }
   }
+  if (is.null(sel) && is.null(ex$recipe$source$type) && identical(ex$recipe$facts$independent, "yes")) led$declared_independent <- TRUE
   if (is.null(sel) && identical(ex$recipe$source$type, "opengwas") && !identical(ex$recipe$source$params$where, "list")) {   # Round 28: clumped on the server; the ties cannot be checked here
     pt <- X$p[is.finite(X$p)]   # Round 31: floor_tied says whether the smallest P itself is shared (a storage floor such as 0 or 1e-200)
     led$ties <- list(server = TRUE, tied = .n_tied(pt), floor = if (length(pt)) min(pt) else NA_real_, floor_tied = length(pt) > 0 && sum(pt == min(pt)) > 1L)
@@ -809,10 +815,12 @@ library_fill_eaf_panel <- function(trait, root = studies_root()) {
   fwd <- identical(rec$facts$strand, "forward") || isTRUE(rec$source$type %in% c("opengwas", "opengwas_vcf"))
   pal <- (ea == "A" & oa == "T") | (ea == "T" & oa == "A") | (ea == "C" & oa == "G") | (ea == "G" & oa == "C")
   if (!fwd) f[pal] <- NA_real_
-  d$eaf <- f; lib_table_write(d, ds$dir, "standardised")
+  d$eaf <- f
   note <- sprintf("Effect allele frequencies taken from the 1000 Genomes %s panel for %s of %s variants (matched by rsID and alleles%s), because the source has none.", pop, format(sum(!is.na(f)), big.mark = ","), format(nrow(d), big.mark = ","), if (fwd) "; palindromic variants included, the file being on the forward strand" else "; palindromic variants left without a frequency")
   rec$facts$eaf_fill <- "panel"; rec$eaf_panel <- list(pop = pop, filled = sum(!is.na(f)), rows = nrow(d), palindromic = fwd); rec$changes <- c(rec$changes, note)
-  atomic_write_text(file.path(ds$dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  rf <- file.path(ds$dir, "recipe.json"); was <- paste(readLines(rf, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+  atomic_write_text(rf, jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null"))
+  tryCatch(lib_table_write(d, ds$dir, "standardised"), error = function(e) { atomic_write_text(rf, was); stop(e) })
   list(trait = trait, filled = sum(!is.na(f)), rows = nrow(d), pop = pop, note = note)
 }
 #' Round 122 (I-436): an OpenGWAS outcome is kept once per exposure it was looked up for, so the choice covers every copy of that GWAS
@@ -2571,8 +2579,8 @@ msg_clean <- function(x) {
 # Round 138 (A-577): a power is never exactly 100 % or 0 %, so the rounding does not say so
 .power_pct <- function(x) if (x > .995) "above 99%" else if (x < .005) "below 1%" else sprintf("%.0f%%", 100 * x)
 power_text <- function(pw, alpha, effect_txt) if (!is.finite(pw$power %||% NA_real_) || !is.finite(pw$ncp %||% NA_real_)) sprintf("Statistical power was not reported: the calculation for %s did not give a valid result (the hypothesised effect is outside the range the formula of Brion et al. allows).", effect_txt) else sprintf("Statistical power was calculated as by %s (%s) for %s at alpha %s: with N = %s and the variance of the exposure explained by the instruments R2 = %s, power was %s (non-centrality parameter %s)%s.",
-  if (isTRUE(pw$logistic)) "Burgess (Int J Epidemiol 2014;43:922-929)" else "Brion et al.", if (isTRUE(pw$logistic)) pw$calculator else paste0("mRnd; ", pw$calculator), effect_txt, format(alpha), format(pw$N, big.mark = ","), trimws(formatC(pw$r2xz %||% NA_real_, digits = 3, format = "g")), .power_pct(pw$power), trimws(formatC(pw$ncp, digits = 3, format = "g")),
-  paste0(if (!is.null(pw$n_needed)) sprintf("; %s participants would give the target power%s", format(pw$n_needed, big.mark = ","), if (isTRUE(is.finite(pw$power_target))) sprintf(" of %s%%", format(100 * pw$power_target)) else "") else "", if (isTRUE(is.finite(pw$power_mrnd))) sprintf("; the mRnd formula of Brion et al., which uses the difference in risk one SD above the mean, gives %s", .power_pct(pw$power_mrnd)) else ""))
+  if (isTRUE(pw$logistic)) "Burgess (Int J Epidemiol 2014;43:922-929)" else "Brion et al.", if (isTRUE(pw$logistic)) pw$calculator else paste0("mRnd; ", pw$calculator), effect_txt, format(alpha), format(pw$N, big.mark = ",", scientific = FALSE), trimws(formatC(pw$r2xz %||% NA_real_, digits = 3, format = "g")), .power_pct(pw$power), trimws(formatC(pw$ncp, digits = 3, format = "g")),
+  paste0(if (!is.null(pw$n_needed)) sprintf("; %s participants would give the target power%s", format(pw$n_needed, big.mark = ",", scientific = FALSE), if (isTRUE(is.finite(pw$power_target))) sprintf(" of %s%%", format(100 * pw$power_target)) else "") else "", if (isTRUE(is.finite(pw$power_mrnd))) sprintf("; the mRnd formula of Brion et al., which uses the difference in risk one SD above the mean, gives %s", .power_pct(pw$power_mrnd)) else ""))
 #' Power of one pair, with N, R2xz and K filled from the pair; only the hypothesised effect (and for 2SLS beta_OLS) is asked.
 #' effect: beta per SD of the exposure (continuous outcome) or the odds ratio per SD (binary outcome).
 pair_power <- function(exp_id, out_id, effect, alpha = 0.05, power_target = 0.8, bOLS = NA_real_, pthr = 5e-8, p = NULL) {

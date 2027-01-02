@@ -572,8 +572,9 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
   annot$pos_grch37[grepl("^NA", annot$pos_grch37)] <- NA; annot$pos_grch38[grepl("^NA", annot$pos_grch38)] <- NA
   if (!length(src_used) && !identical(s$catalogues, "None")) notes <- c(notes, "No association source could be searched.")
   # I-398: per source, how many of the variants asked were answered; the result says the screen is incomplete when one fell short
+  cat_by <- paste(c(if (length(src_used$gwascatalog)) "EFO ancestors from OLS4 for GWAS Catalog traits", if (length(src_used$opengwas)) "OpenGWAS category or trait words"), collapse = "; ")
   list(settings = s, p_used = thr, date = day, variants = q, regions = regions, regions_by_build = rb, proxies = prx, hits = hits, annot = annot, notes = unique(notes), coverage = unname(cover),
-       sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)", categories = "EFO ancestors from OLS4 for GWAS Catalog traits; OpenGWAS category or trait words otherwise")))
+       sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)"), if (nzchar(cat_by)) list(categories = paste("trait categories:", cat_by))))
 }
 #' K, N. A saved choice: drop every variant with a hit on a ticked trait or category (in the chosen catalogues, at or below its P, proxies
 #' counted or not), plus variants ticked one by one; never a hit on the exposure or outcome or a close relative.
