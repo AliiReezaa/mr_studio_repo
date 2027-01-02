@@ -1,0 +1,12 @@
+'use strict';
+// t_p8_net_2.js: Phase 8, A3 (the connection is lost and comes back: stand-in for OpenGWAS). Needs P8FILES and python3.
+const O = require('./p8_standin.js'), P = require('./p8_base.js'), { st } = P, G = O.steps(P);
+const LOST = 'Cannot reach OpenGWAS. Check the internet connection (it may be slow or unstable, or a firewall or proxy may block it) and try again. Imported files and saved studies still work. Technical detail: Could not resolve host: api.opengwas.io';
+P.B.run('t_p8_net_2', { 'T-0920': 10 }, async (t) => {
+  let a = await P.begin(t), p = a.page; const part = P.guard(t, () => a, async () => { O.answer('ok'); O.slow(0); a = await P.again(t, a); p = a.page; });
+  for (const side of ['exposure', 'outcome']) await part('T-0920', async () => {
+    O.answer('ok'); await G.sign(t, p); await G.catalogue(t, p); if (side === 'outcome' && P.libDirs(a).indexOf('Stand-in exposure') < 0) await G.get(t, p, 'exposure'); const old = P.libDirs(a); await G.panel(t, p, side); const fields = () => p.locator('[id^="og_"]:visible').evaluateAll((l) => l.map((e) => e.id + '=' + (e.type === 'checkbox' ? e.checked : e.value)).join('; ')); const F = side === 'exposure' ? '#og_p' : '#og_maf'; if (await p.locator(F + ':visible').count()) await P.type(p, F, side === 'exposure' ? '1e-9' : '0.35'); const was = await fields();
+    O.answer('dns'); const r = await G.check(t, p); t.ok('T-0920', side + ', the check: the text with the technical detail', r !== true && await P.sees(p, LOST), await st(p, 'S.ogw.panel.check.msg')); t.ok('T-0920', side + ': the fields are kept', was.split(';').length > 1 && (await fields()) === was, was + ' | ' + await fields());
+    O.answer('ok'); const ok = await G.check(t, p); t.ok('T-0920', side + ': the same button works after the connection is back', ok === true, await st(p, 'S.ogw.panel.check.msg')); O.answer('dns'); await G.save(t, p); t.ok('T-0920', side + ', lost again at the download: the text, and nothing half in the library', (await P.sees(p, LOST)) && P.libDirs(a).join() === old.join(), P.libDirs(a).join() + ' | ' + await P.say(p)); O.answer('ok'); if (!(await st(p, '!!S.ogw.panel'))) await G.panel(t, p, side); if ((await st(p, '(S.ogw.panel.check || {}).ok')) !== true) await G.check(t, p); await G.save(t, p); t.ok('T-0920', side + ': then the dataset is saved', P.libDirs(a).length === old.length + 1, P.libDirs(a).join());
+  });
+});
