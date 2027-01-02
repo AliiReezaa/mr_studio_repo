@@ -1,0 +1,43 @@
+name: heavy-ui-s
+on:
+  push:
+    branches: [heavy-ui-s]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        t: [t_p8_a_1,t_p8_c_1,t_p8_c_2,t_p8_c_3,t_p8_d_1,t_p8_d_2,t_p8_f_1,t_p8_f_2,t_p8_f_3,t_p8_f_4,t_p8_f_5,t_p8_f_6,t_p8_f_7,t_p8_f_8,t_p8_f_9,t_p8_f_10,t_p8_h_1,t_p8_i_1,t_p8_k_1,t_p8_k_3,t_p8_k_4,t_p8_net_1,t_p8_net_2,t_p8_net_3]
+        browser: [chromium]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Runtime, R and browsers
+        run: |
+          rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; rm "$RUNNER_TEMP/runtime.tar.zst"; RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "ENGINE=$PWD/prototype/engine"; echo "OUT=$RUNNER_TEMP/out"; echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; echo "BROWSER=${{ matrix.browser }}"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null; mkdir -p "$RUNNER_TEMP/out"; cp -R prototype/ci/ui "$RUNNER_TEMP/ui"; if [ -d prototype/ci/p8 ]; then mkdir -p "$RUNNER_TEMP/phases"; cp -R prototype/ci/p8 "$RUNNER_TEMP/phases/phase8_files"; { echo "P8FILES=$RUNNER_TEMP/phases/phase8_files"; echo "CONTRACTS=$PWD/contracts"; } >> "$GITHUB_ENV"; fi; cd "$RUNNER_TEMP/ui"; npm init -y > /dev/null; npm i --silent playwright@1.56.1 pngjs@7.0.0; npx playwright install --with-deps ${{ matrix.browser }} > /dev/null
+      - name: ${{ matrix.t }}
+        run: |
+          cd "$RUNNER_TEMP/ui"; set -o pipefail; if [ -f seed.R ]; then R_HOME="$R_HOME" "$RBIN" --no-echo --no-restore --vanilla --file=seed.R --args "$ENGINE" "$RUNNER_TEMP/seeds" 2>&1 | tail -20; echo "SEEDS=$RUNNER_TEMP/seeds" >> "$GITHUB_ENV"; export SEEDS="$RUNNER_TEMP/seeds"; fi
+          case "${{ matrix.t }}" in t_p8_c_*) cd "$RUNNER_TEMP"; mkdir m; truncate -s 1800M d.img; mkfs.ext4 -q -m 0 d.img; sudo mount -o loop d.img m; sudo chown "$USER" m; export P8DISK="$RUNNER_TEMP/m" P8IMAGE="$RUNNER_TEMP/d.img"; df -h m; cd ui;; esac
+          if [ "${{ matrix.t }}" = t_p8_net_1 ]; then env | grep -E '^(R_|RBIN|ENGINE|OUT|OMP|OPENBLAS|MKL|LANG|BROWSER|PATH|HOME|RUNNER_TEMP|P8|CONTRACTS|SEEDS|PLAYWRIGHT)' | sed "s/'/'\\\\''/; s/=/='/; s/$/'/; s/^/export /" > ../env.sh; echo ". '$RUNNER_TEMP/env.sh'; cd '$RUNNER_TEMP/ui'; node t_p8_net_1.js" > ../net.sh
+            sudo unshare -n sh -c "ip link set lo up; exec sudo -u $USER bash '$RUNNER_TEMP/net.sh'" 2>&1 | tee "$RUNNER_TEMP/out/${{ matrix.t }}.log"; else
+          node "${{ matrix.t }}.js" 2>&1 | tee "$RUNNER_TEMP/out/${{ matrix.t }}.log"; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "ui-${{ matrix.t }}-${{ matrix.browser }}", path: "${{ runner.temp }}/out", retention-days: 7 }

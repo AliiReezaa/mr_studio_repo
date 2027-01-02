@@ -31,7 +31,8 @@ LHCMR_RUNNER_SRC <- r"--(lhcmr_schedule <- function(X, FUN, stage = 1L, ck = "un
     st("running", sprintf("LHC-MR %s: %d of %d done, %d worker%s.", lab, n - length(todo), n, k, if (k == 1L) "" else "s"))
     batch <- utils::head(todo, k)
     if (!fork) { for (i in batch) saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); next }
-    jobs <- lapply(batch, function(i) parallel::mcparallel({ saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); TRUE }, silent = TRUE)); left <- jobs; low <- FALSE
+    me <- Sys.getpid()   # A-631: R keeps a finished worker waiting for its main process for ever; when that one is gone (a crash), the worker ends itself
+    jobs <- lapply(batch, function(i) parallel::mcparallel({ saveRDS(list(key = key[i], value = FUN(X[[i]])), f[i]); if (!isTRUE(tools::pskill(me, 0L))) tools::pskill(Sys.getpid(), tools::SIGKILL); TRUE }, silent = TRUE)); left <- jobs; low <- FALSE
     while (length(left)) {
       done <- parallel::mccollect(left, wait = FALSE, timeout = poll)
       for (p in names(done)) if (inherits(done[[p]], "try-error")) { b <- batch[vapply(jobs, function(j) identical(as.character(j$pid), p), TRUE)]; if (length(b)) why[b] <- trimws(as.character(done[[p]])) }

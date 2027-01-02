@@ -1,0 +1,18 @@
+'use strict';
+// t_p8_d_1.js: Phase 8, D1 and D2: studies folders with difficult names (spaces, brackets, accents, Chinese, Persian, signs, a letter with a separate accent). Clumping on this computer, the run, the replay check, the package, and the
+// scripts run by hand in such a folder. The LD panel is in a folder with the same kind of name. Linux or macOS. Needs PLINK.
+const P = require('./p8_base.js'), H = require('./help_boxes.js'), L = require('./place_base.js'), { fs, path, st } = P;
+const NAMES = ['Gr\u00f6\u00dfe', '\u9ad4\u91cd', '\u0648\u0632\u0646', "Ali's data", 'a&b', '100%', '#1', '[x]', 'e\u0301 decomposed'];
+const LEAD = P.gwas({ n: 16, seed: 91 }), LIKE = {}, ALL = LEAD.flatMap((r, i) => [r].concat([1, 2].map((k) => { const x = Object.assign({}, r, { snp: 'rs' + (5100000 + 10 * i + k), pos: r.pos + 2000 * k, bx: 0.9 * r.bx, by: 0.9 * r.by }); x.px = P.pOf(x.bx, x.sx); x.py = P.pOf(x.by, x.sy); LIKE[x.snp] = [r.snp, 0.97]; return x; })));
+P.B.run('t_p8_d_1', { 'T-0957': 7, 'T-0958': 5 * NAMES.length }, async (t) => {
+  let a = await P.begin(t), p = a.page, base = null; const box = P.mk(path.join(a.act.dir, 'places')), first = a.studies, go = async (ROOT, ld) => { a = await L.on(t, a, ROOT, { env: { MRGUI_LD_DIR: ld || a.act.ld } }); p = a.page; }, part = P.guard(t, () => a, async () => { a = await L.on(t, a, first); p = a.page; });
+  // one studies folder: clumping, the run with its replay check, the package, and the scripts by hand
+  const place = async (id, n, what) => {
+    const ROOT = P.mk(path.join(box, n)), ld = path.join(box, 'panel ' + n); H.panel(ld, ALL, LIKE); await go(ROOT, ld); if (base) { fs.cpSync(base, P.libDir(a), { recursive: true }); await go(ROOT, ld); } else { await P.importFile(t, p, P.write(path.join(a.act.files, 'x.csv'), ALL, 'x'), P.facts('exposure', 'Clump me', { independent: 'clump' })); await P.importFile(t, p, P.write(path.join(a.act.files, 'y.csv'), ALL, 'y'), P.facts('outcome', 'Any outcome')); base = path.join(a.act.dir, 'library'); fs.cpSync(P.libDir(a), base, { recursive: true }); }
+    await P.newStudy(t, p, 'Study ' + n.replace(/[#%&'[\]]/g, '')); await P.pick(p, 'lib:Clump me', 'lib:Any outcome'); await P.toCheck(t, p, 400000); const k = await st(p, '(((S.facts[0] || {}).ledger || {}).clump || {}).kept'); t.ok(id, what + ': PLINK clumps to the 16 lead variants', k === 16, k + ' | ' + await st(p, 'S.factErr.join(" ")')); await P.toMethods(t, p); await P.setMethods(p, ['ivw_mre', 'egger', 'wm']); await P.runAll(t, p); await P.right(t, p, id, what + ': the result is the one worked out by hand', LEAD);
+    const rp = await st(p, '(S.payloads[S.pairs[0].folder].replay || {}).status'); t.ok(id, what + ': the replay gives the same numbers', rp === 'identical', rp); const d = await P.pack(t, p, a, ['scripts', 'report', 'tables', 'capsule', 'figs'], 900000), w = L.whole(d); t.ok(id, what + ': the package is complete', w === '', w); const h = L.byHand(await P.pairDir(a, p), path.join(box, 'by hand ' + n)); t.ok(id, what + ': the scripts run by hand give the same tables', h === '', h);
+  };
+  await part('T-0957', () => place('T-0957', 'My MR studies (2026)', 'My MR studies (2026)'));
+  await part('T-0957', async () => { await go(path.join(box, 'My MR studies (2026)')); const r = await L.sample(t, p); t.ok('T-0957', 'the sample study gives its known numbers', r.state === 'passed', JSON.stringify(r).slice(0, 300)); const d = await P.pack(t, p, a, ['scripts', 'report', 'tables', 'text', 'capsule', 'figs'], 1200000), w = L.whole(d); t.ok('T-0957', 'the package of the sample study is complete', w === '', w); });
+  for (const n of NAMES) await part('T-0958', () => place('T-0958', n, n));
+});
