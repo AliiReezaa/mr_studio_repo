@@ -1309,11 +1309,17 @@ ADAPTER_EGGER_SIMEX_V11 <- mrgui_adapter(
     "  Qs <- function(b, tau2) sum((by - as.vector(bx %*% b))^2 / (sy^2 + vq(b, rows) + tau2))",
     "  b0 <- stats::lm.wfit(bx, by, 1 / sy^2)$coefficients   # start at MVMR-IVW",
     "  step <- 1 / sqrt(colSums(bx^2 / sy^2))   # the optimiser works in units of about one standard error, so the unit of a trait does not matter",
-    "  qm <- function(tau2) stats::optim(b0, Qs, tau2 = tau2, method = \"BFGS\", control = list(reltol = 1e-12, parscale = step))",
+    "  gr <- function(b, tau2) { r <- by - as.vector(bx %*% b); v <- sy^2 + vq(b, rows) + tau2   # the exact slope of Q_A, so that the minimum is found to many more digits",
+    "    dv <- 2 * vapply(seq_len(K), function(k) as.vector(matrix(C[rows, k, ], length(rows)) %*% b), numeric(length(rows)))",
+    "    as.vector(-2 * crossprod(bx, r / v)) - colSums((r / v)^2 * matrix(dv, length(rows))) }",
+    "  qm <- function(tau2) stats::optim(b0, Qs, gr, tau2 = tau2, method = \"BFGS\", control = list(reltol = 1e-12, parscale = step))",
     "  target <- nrow(bx) - ncol(bx); tau2 <- 0",
     "  if (qm(0)$value > target) { up <- stats::median(sy^2); while (qm(up)$value > target) up <- up * 10",
-    "    tau2 <- stats::uniroot(function(t) qm(t)$value - target, interval = c(0, up), tol = up * 1e-8)$root }",
-    "  f <- qm(tau2); list(b = unname(f$par), tau2 = tau2, q = f$value) }",
+    "    tau2 <- stats::uniroot(function(t) qm(t)$value - target, interval = c(0, up), tol = up * 1e-13)$root }",
+    "  b <- qm(tau2)$par   # three Newton steps take the last digits; a step is used only when it is far smaller than a standard error",
+    "  for (i in 1:3) { H <- vapply(seq_len(K), function(k) { e <- replace(numeric(K), k, step[k] * 1e-3); (gr(b + e, tau2) - gr(b - e, tau2)) / (2 * e[k]) }, numeric(K))",
+    "    s <- tryCatch(solve(H, gr(b, tau2)), error = function(e) NA); if (all(is.finite(s)) && max(abs(s) / step) < 0.01) b <- b - s }",
+    "  list(b = unname(b), tau2 = tau2, q = Qs(b, tau2)) }",
     "est <- qfit(seq_len(J)); z <- stats::qnorm(1 - (1 - ci_level) / 2)",
     "if (mv_qhet_ci == \"jackknife\") {   # leave one variant out at a time; deterministic",
     "  jk <- matrix(vapply(seq_len(J), function(l) qfit(seq_len(J)[-l])$b, numeric(K)), nrow = K)",
@@ -1391,7 +1397,7 @@ PIN_BOOT <- "1.3-32"   # Round 54: boot, for the bootstrap BCa interval of the Q
   d[d$mr_keep & is.finite(d$beta_y) & is.finite(d$se_y) & d$se_y > 0 & stats::complete.cases(d[, c(bxn, sxn)]), , drop = FALSE] }
 .mv_adapter <- function(id, label, extra_k, params, stochastic, body_id) {
   a <- NULL
-  a <- mrgui_adapter(id = id, adapter_version = if (id == "mvgmm") "1.1.3" else if (id %in% c("mvcml", "mvlasso", "mvqhet")) "1.1.2" else "1.1.1", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
+  a <- mrgui_adapter(id = id, adapter_version = if (id %in% c("mvgmm", "mvqhet")) "1.1.3" else if (id %in% c("mvcml", "mvlasso")) "1.1.2" else "1.1.1", label = label, input_kind = "multi_iv", estimands = c("direct_effect", if (id == "mvegger") "pleiotropy_intercept"),
     requires = list(min_ivs = 3, needs_ld = "none", needs_eaf = FALSE, needs_n = FALSE, needs_full_sumstats = FALSE, min_exposures = 2, max_exposures = 6),
     packages = c(list(MendelianRandomization = PIN_MENDELIANRANDOMIZATION), if (id == "mvqhet") list(boot = PIN_BOOT)), stochastic = stochastic, supports_checkpoint = FALSE,
     runtime_class = if (id == "mvqhet") "moderate" else "fast",
@@ -1462,6 +1468,8 @@ ADAPTER_MVLASSO_V11 <- .mv_adapter("mvlasso", "MVMR-Lasso", 2L, .mv_orient_param
   "if (ux != 1 || uy != 1) { dat$beta_x <- dat$beta_x / ux; dat$se_x <- dat$se_x / ux; dat$beta_y <- dat$beta_y / uy; dat$se_y <- dat$se_y / uy",
   "  mri <- if (is.null(mri)) NULL else MendelianRandomization::mr_input(bx = dat$beta_x, bxse = dat$se_x, by = dat$beta_y, byse = dat$se_y)",
   "  est_unit <- est1; est1 <- function(b, se, lo, hi, p, n, method = \"wald\") est_unit(b * uy / ux, se * uy / ux, lo * uy / ux, hi * uy / ux, p, n, method) }")
+# A method that does not use the input object of MendelianRandomization does not build it, so its script names every package that it uses
+.mr_lines <- function(body) { l <- c(.mr_body_common, body); made <- grepl("^ *mri <- ", l); if (any(grepl("(^|[^A-Za-z0-9_.])mri([^A-Za-z0-9_.]|$)", l[!made]))) l else l[!made] }
 .mrpkg_adapter <- function(id, label, min_ivs, params, stochastic, body, needs_n = FALSE, check_extra = NULL, pkg = "MendelianRandomization", estimands = "causal_effect", version = "1.1.1") {   # Round 119 (I-397): 1.1.1, the scripts read the workbook
   a <- NULL
   a <- mrgui_adapter(id = id, adapter_version = version, label = label, input_kind = "pair_iv", estimands = estimands,
@@ -1479,13 +1487,13 @@ ADAPTER_MVLASSO_V11 <- .mv_adapter("mvlasso", "MVMR-Lasso", 2L, .mv_orient_param
       d <- .usable_f(input$data, params)
       e$dat <- d; e$seed <- as.integer(ctx$seed); e$EXPOSURE_ID <- input$exposure_id; e$OUTCOME_ID <- input$outcome_id; e$SCALE <- input$outcome_scale; e$XSCALE <- input$exposure_scale %||% "beta"
       RNGkind("Mersenne-Twister", "Inversion", "Rejection"); set.seed(e$seed)
-      eval(parse(text = c(.mr_body_common, body)), envir = e)
+      eval(parse(text = .mr_lines(body)), envir = e)
       list(estimates = e$estimates, diagnostics = e$diagnostics)
     },
     emit_script = function(spec, params, seed) .detector_emit(a, spec, params, seed, pkg, c(
       sprintf("EXPOSURE_ID <- %s; OUTCOME_ID <- %s; SCALE <- %s; XSCALE <- %s", .q(spec$exposure_id), .q(spec$outcome_id), .q(spec$outcome_scale), .q(spec$exposure_scale %||% "beta")),
       sprintf("# ---- 5. Analysis: %s (%s) ----", label, pkg), "RNGkind(\"Mersenne-Twister\", \"Inversion\", \"Rejection\"); set.seed(seed)",
-      .mr_body_common, body),
+      .mr_lines(body)),
       if (stochastic) "fixed seed: the method draws random numbers with this seed" else "fixed seed (this method is deterministic; kept for the record)"),
     column_requirements = .colreq_basic)
   a
