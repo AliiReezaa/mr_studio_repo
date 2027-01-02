@@ -16,7 +16,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("bwmrval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
 eval(parse(text = BWMR_MRS_SRC))   # the function every study script contains
 if (!requireNamespace("BWMR", quietly = TRUE)) stop("Part C compares with the package BWMR (GitHub jiazhao97/BWMR, commit c00e818); install it to run this validation.")
 e0 <- new.env(); utils::data("ExampleData", package = "BWMR", envir = e0); x <- e0$ExampleData

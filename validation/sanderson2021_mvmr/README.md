@@ -62,7 +62,8 @@ script seed and 50 iterations to keep the run short):
 | Jackknife SE | 0.01407 / 0.00941 / 0.01506 | 0.01407 / 0.00941 / 0.01506 |
 | Bootstrap BCa interval (50 draws only) | (-0.051, 0.010) / (-0.003, 0.025) / (-0.018, 0.054) | identical |
 
-Estimates and SEs agree to a relative 1e-9 (the minimisation is an optimisation, so the criterion is 1e-6); the BCa limits, which
+Estimates and SEs agree to a relative 5e-6. Both programs stop a little beside the exact minimum, which an independent Newton search
+finds: the package up to 1.5e-08 and MR Studio up to 3.5e-08, less than 0.00001 of a standard error; the criterion is 1e-5. The BCa limits, which
 the package rounds to 3 decimals, are identical at that precision. The jackknife takes 13 s in MR Studio against 94 s in the
 package, because the Q function is computed for all variants at once. MR Studio defaults to the jackknife: the bootstrap needs one
 full minimisation per iteration (several minutes for 1000). The package marks qhet_mvmr as under development; MR Studio follows

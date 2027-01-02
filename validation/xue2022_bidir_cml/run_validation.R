@@ -7,7 +7,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("bdval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R", "mediation_core.R", "bidir_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R", "mediation_core.R", "bidir_core.R")) source(file.path(args_dir, f)) })
 h <- studio_new("BiDir"); a <- pair_input("expB", "outB"); b <- pair_input("outB", "expB")
 f1 <- studio_run(h, a$exposure_label, a$outcome_label, a$input, "ivw_mre", idx = 1L)$pair_folder; f2 <- studio_run(h, b$exposure_label, b$outcome_label, b$input, "ivw_mre", idx = 2L)$pair_folder
 pr <- list(list(ex = "expB", out = "outB", folder = f1, exName = "B", outName = "outcome B", rev = FALSE), list(ex = "outB", out = "expB", folder = f2, exName = "outcome B", outName = "B", rev = TRUE))

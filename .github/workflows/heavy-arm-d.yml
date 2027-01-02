@@ -1,0 +1,57 @@
+name: heavy-arm-d
+on:
+  push:
+    branches: [heavy-arm-d]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, asset: MR-Studio-macos-arm64.dmg, bi: "" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.asset == ''
+        uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: The runtime of an installer that passed
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          A="${{ matrix.asset }}"; rm -rf prototype/runtime
+          if [[ -z "$A" ]]; then tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; sudo locale-gen en_US.UTF-8 > /dev/null; else
+          cd "$RUNNER_TEMP"; gh release download build-118 -R "$GITHUB_REPOSITORY" -p "$A"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then 7z x -y -oapp "$A" > /dev/null; R="$(find app -type d -name runtime | head -n 1)"; mv "$R" "$GITHUB_WORKSPACE/prototype/runtime"; P="$(find app -type f -name plink.exe | head -n 1)"; mkdir -p "$GITHUB_WORKSPACE/prototype/engine/tools/plink"; cp "$(dirname "$P")"/* "$GITHUB_WORKSPACE/prototype/engine/tools/plink/"
+          else hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/m" "$A" > /dev/null; ditto "$RUNNER_TEMP/m/MR Studio.app/Contents/Resources/runtime" "$GITHUB_WORKSPACE/prototype/runtime"; mkdir -p "$GITHUB_WORKSPACE/prototype/engine/tools"; ditto "$RUNNER_TEMP/m/MR Studio.app/Contents/Resources/engine/tools/plink" "$GITHUB_WORKSPACE/prototype/engine/tools/plink"; fi; fi
+          ls "$GITHUB_WORKSPACE/prototype/runtime" | head
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: The tests
+        run: |
+          set +e; export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MKL_THREADING_LAYER=SEQUENTIAL MKL_CBWR=COMPATIBLE
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            RT="$PWD/prototype/runtime"; T="$(find "$RT" -iname Rterm.exe | grep -i x64 | head -n 1)"; RBIN="$(cygpath -m "$T")"; RH="$(dirname "$(dirname "$(dirname "$RBIN")")")"
+            export PATH="$RT:$RT/Library/bin:$RT/Library/mingw-w64/bin:$RT/Library/usr/bin:$(dirname "$T"):$PATH"; C="$(cygpath -m "$RUNNER_TEMP/cfg")"
+          else export LANG=en_US.UTF-8; RH="$PWD/prototype/runtime/lib/R"; RBIN="$RH/bin/exec/R"; C="$RUNNER_TEMP/cfg"; fi
+          export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" MRGUI_CONFIG_DIR="$C"; BAD=0
+          X="$PWD"; cd "$RUNNER_TEMP"; curl -fsSL --retry 5 -o g.tar.gz https://codeload.github.com/JianYang-Lab/gsmr2/tar.gz/e7953cc136ad1cfae14674facde21e90caddea5f; tar -xzf g.tar.gz; XM="$(ls "$PWD"/gsmr2-*/gsmr_example.xmat.gz)"; cd "$X"; rm -f prototype/engine/tools/gsmr2.tar.gz
+          if [[ "$RUNNER_OS" == "Windows" ]]; then XM="$(cygpath -m "$XM")"; fi; export MRGUI_GSMR_XMAT="$XM"; mkdir -p "$RUNNER_TEMP/cfg" "$RUNNER_TEMP/out"; ls prototype/engine/tools/plink; echo "$XM"
+          rm -f .github/workflows/heavy-*.yml; git status --short | head
+          if [[ "${{ matrix.bi }}" == "yes" ]]; then echo '{"build": "build-123", "commit": "0000000000000000000000000000000000000000"}' > prototype/engine/BUILD_INFO.json
+          else for t in test_contracts test_scripts test_study; do cd contracts; D="$RUNNER_TEMP/d_$t"; mkdir -p "$D"; if [[ "$RUNNER_OS" == "Windows" ]]; then D="$(cygpath -m "$D")"; fi
+            "$RBIN" --no-echo --no-restore --vanilla --file=r/tests/$t.R --args "$D" > "$RUNNER_TEMP/out/$t.log" 2>&1; r=$?; echo "$t rc $r pass $(grep -c '^PASS' "$RUNNER_TEMP/out/$t.log") fail $(grep -c '^FAIL' "$RUNNER_TEMP/out/$t.log")"; [ $r -eq 0 ] || BAD=1; cd ..; done; fi
+          T0=$(date +%s); "$RBIN" --no-echo --no-restore --vanilla --file=prototype/engine/test_studio.R > "$RUNNER_TEMP/out/engine.log" 2>&1; RC=$?; echo "exit code $RC, $(( $(date +%s) - T0 )) seconds"
+          grep -E "^(FAIL|SKIP)|^[0-9]+ (passed|groups)|^Error|halted" "$RUNNER_TEMP/out/engine.log"; grep -c "^PASS" "$RUNNER_TEMP/out/engine.log"; [ $RC -eq 0 ] && [ $BAD -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "suite-${{ matrix.os }}${{ matrix.bi }}", path: "${{ runner.temp }}/out", retention-days: 5 }
