@@ -10,7 +10,7 @@ cache <- Sys.getenv("MRSTUDIO_VALIDATION_CACHE"); if (!nzchar(cache) || !length(
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("mixval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
 ie <- readRDS(Sys.glob(file.path(cache, "carter2019_ins_ieu-a-1239_r2_0.001.rds")))
 h <- studio_new("MRMix"); out <- list(); k <- 0L
 for (oc in c("ieu-b-40", "ieu-a-7")) { k <- k + 1L
