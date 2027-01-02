@@ -14,12 +14,12 @@
 "conditional F, HDL-c",70.5246850634721,70.5246850634721,"tutorial correlation matrix",0,0
 "conditional F, Triglycerides",40.3295301113335,40.3295301113335,"tutorial correlation matrix",7.105427357601e-15,1.76184233686477e-16
 "Q_A",682.843045156779,682.843045156779,"tutorial correlation matrix",0,0
-"Q-min estimate, LDL-c",-0.0243130706972972,-0.0243130706972972,"tutorial correlation matrix",5.89805981832114e-17,2.42588025665422e-15
-"Q-min estimate, HDL-c",0.0089734796447104,0.00897347964471023,"tutorial correlation matrix",1.64798730217797e-16,1.83650865375218e-14
-"Q-min estimate, Triglycerides",0.00737536883665779,0.00737536883665265,"tutorial correlation matrix",5.14345510627123e-15,6.973827641957e-13
-"Q-min jackknife SE, LDL-c",0.014065701143066,0.0140657011408511,"tutorial correlation matrix",2.21493483276713e-12,1.57470630879929e-10
-"Q-min jackknife SE, HDL-c",0.00940791763162429,0.00940791764000753,"tutorial correlation matrix",8.38324375196375e-12,8.91083880643667e-10
-"Q-min jackknife SE, Triglycerides",0.0150597644396818,0.0150597644409075,"tutorial correlation matrix",1.22565325944013e-12,8.13859515764128e-11
+"Q-min estimate, LDL-c",-0.0243130706972972,-0.0243130806876665,"tutorial correlation matrix",9.9903693408232e-09,4.10905288978319e-07
+"Q-min estimate, HDL-c",0.0089734796447104,0.00897346425584981,"tutorial correlation matrix",1.53888605920749e-08,1.71492678441035e-06
+"Q-min estimate, Triglycerides",0.00737536883665779,0.00737535839255151,"tutorial correlation matrix",1.04441062820718e-08,1.4160791837503e-06
+"Q-min jackknife SE, LDL-c",0.014065701143066,0.014065714250204,"tutorial correlation matrix",1.31071380225084e-08,9.31851024644431e-07
+"Q-min jackknife SE, HDL-c",0.00940791763162429,0.00940787831998773,"tutorial correlation matrix",3.93116365623308e-08,4.17856938183499e-06
+"Q-min jackknife SE, Triglycerides",0.0150597644396818,0.0150597527345776,"tutorial correlation matrix",1.17051042070743e-08,7.77243512271136e-07
 "Q-min bootstrap BCa lower, LDL-c",-0.051,-0.051,"tutorial correlation matrix",0,0
 "Q-min bootstrap BCa lower, HDL-c",-0.003,-0.003,"tutorial correlation matrix",0,0
 "Q-min bootstrap BCa lower, Triglycerides",-0.018,-0.018,"tutorial correlation matrix",0,0
