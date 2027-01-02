@@ -1792,6 +1792,14 @@ method_notes <- function(est, dg, v = NULL, st = list(), con = character()) {
     else if (any(is.finite(se) & se <= 1e-10 * abs(b), na.rm = TRUE)) add(m, nm, "its standard error is 0 to the precision of the computer, because the variants agree exactly or have no effect. Real data do not behave so; check the data.")
   }
   cw <- .console_warnings(con); for (m in setdiff(intersect(names(cw), names(est)), c("raps", "presso"))) add(m, est[[m]][[1]]$method_name %||% m, paste0("its R package warned: ", paste(sub("[. ]+$", "", cw[[m]]), collapse = "; "), "."))
+  # Round 143 (A-613): with equal exposure effects the slope of Radial MR-Egger comes from the standard errors of the outcome alone
+  if ("radegger" %in% names(est) && !is.null(v)) { z <- est$radegger[[1]]; w <- v; if (!is.null(w$mr_keep)) w <- w[w$mr_keep %in% c(TRUE, "TRUE"), , drop = FALSE]; x <- abs(suppressWarnings(as.numeric(w$beta_x))); x <- x[is.finite(x)]
+    if (is.finite(num(z$estimate)) && length(x) > 2L && diff(range(x)) <= 1e-8 * max(x)) add("radegger", z$method_name %||% "Radial MR-Egger", "every variant has the same exposure effect, so its slope comes only from the differences between the standard errors of the outcome and not from the exposure; do not use this estimate as evidence. MR-Egger itself cannot be computed for such data.") }
+  # Round 143 (I-547, I-548): said in the report or nowhere, but not beside the result
+  if (length(est$mrmix)) { z <- est$mrmix[[1]]; k <- num(z$n_ivs_used); if (is.finite(num(z$estimate)) && is.finite(k) && k < 100) add("mrmix", z$method_name %||% "MRMix", sprintf("it was developed for about 100 or more variants and had %d here, so its estimate may be unstable.", as.integer(k))) }
+  eb <- Filter(function(e) !grepl("intercept", e$estimand %||% ""), est$egger_boot %||% list())
+  if (length(eb)) { z <- eb[[1]]; a <- 1 - num(z$ci_level %||% .95); zero <- num(z$ci_lower) <= 0 && num(z$ci_upper) >= 0
+    if (is.finite(num(z$p)) && !is.na(zero) && (num(z$p) < a) == zero) add("egger_boot", z$method_name %||% "MR-Egger (bootstrap)", "its P value and its interval point to different conclusions. The interval comes from the bootstrap standard error, the P value from the share of bootstrap samples beyond 0; near the limit the two can differ, so call the result borderline.") }
   # Round 140 (A-605): these packages do not keep the residual standard error at 1 or above, so with very little scatter the interval becomes narrower than a fixed-effect one
   nk <- list(); for (m in intersect(c("presso", "radial", "radegger"), names(est))) { z <- est[[m]][[1]]; if (isTRUE(num(z$se) <= 1e-10 * abs(num(z$estimate)))) next
     k <- if (identical(m, "presso")) { if (is.null(v)) NA_real_ else { w <- v[!as.character(v$variant_id) %in% strsplit(dn(m, "presso_outliers")$note %||% "", ";", fixed = TRUE)[[1]], , drop = FALSE]; if (!is.null(w$mr_keep)) w <- w[w$mr_keep %in% c(TRUE, "TRUE"), , drop = FALSE]
@@ -1880,6 +1888,9 @@ method_failure_text <- function(method, msg = "", n = NA_integer_) {
   if (!nzchar(msg) && file.exists(fm)) { l <- grep(paste0("^[0-9]+_", m, "\\.R\t"), readLines(fm, warn = FALSE), value = TRUE); if (length(l)) msg <- trimws(sub("^[^\t]*\t", "", l[1])) }
   n <- tryCatch({ d <- read_analysis_data(pd, m); if (is.null(d)) NA_integer_ else if ("mr_keep" %in% names(d)) nrow(.used_data(d, pair_settings(dirname(dirname(pd)), basename(pd))$min_f)) else nrow(d) }, error = function(e) NA_integer_)   # Round 119 (I-397): the workbook sheet, or the CSV of an older pair
   ft <- method_failure_text(m, msg, n)
+  # Round 143 (A-612): equal exposure effects also end in "subscript out of bounds"; the reason of variants on one line was given for them
+  flat <- "every variant has the same exposure effect"; if (identical(m, "egger_rob") && grepl("on one line", ft$reason, fixed = TRUE)) { w <- tryCatch(.degenerate_reason(read_analysis_data(pd, m)), error = function(e) "")
+    if (startsWith(w, flat)) ft <- list(reason = w, remedy = "No setting changes this; methods without an intercept, such as IVW, are not affected.") }
   if (startsWith(ft$reason, "it stopped with an error")) { w <- tryCatch(.degenerate_reason(read_analysis_data(pd, m)), error = function(e) ""); if (nzchar(w)) ft$reason <- paste0(w, " (", ft$reason, ")") }   # Round 131 (A-038)
   c(list(msg = msg), ft)
 }
