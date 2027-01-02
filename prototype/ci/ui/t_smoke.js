@@ -1,6 +1,6 @@
 'use strict'; const B = require('./ui_base.js');
 B.run('smoke', { start: 3, sample: 2, clean: 1 }, async (t) => {
-  const a = await t.start(), p = await t.open(a); t.ok('start', 'Home is open', await t.state(p, 'S.screen') === 'home', await t.state(p, 'S.screen')); await t.shot(p, 'home');
+  const a = await t.start(), p = await t.open(a); t.ok('start', 'a first start opens the setup', await t.state(p, 'S.screen') === 'setup', await t.state(p, 'S.screen')); await t.shot(p, 'home');
   t.ok('start', 'the page says MR Studio', /MR Studio/.test(await t.text(p))); t.ok('start', 'the studies folder is the temporary one', require('fs').existsSync(a.studies));
   console.log('BUTTONS ' + JSON.stringify(await p.evaluate(() => [...document.querySelectorAll('button,[role=button]')].map((b) => (b.getAttribute('aria-label') || b.innerText).trim().slice(0, 50)))));
   for (const s of ['studies', 'library', 'settings', 'setup']) { await t.go(p, s); console.log('SCREEN ' + s + ' -> ' + await t.state(p, 'S.screen')); await t.shot(p, s); }

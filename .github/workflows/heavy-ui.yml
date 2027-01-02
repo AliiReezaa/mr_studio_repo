@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        t: [t_smoke]
+        t: [t_smoke, t_look_themes, t_look_size]
         browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@v7
@@ -30,7 +30,7 @@ jobs:
         run: |
           rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; rm "$RUNNER_TEMP/runtime.tar.zst"; RH="$PWD/prototype/runtime/lib/R"
           { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "ENGINE=$PWD/prototype/engine"; echo "OUT=$RUNNER_TEMP/out"; echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; echo "BROWSER=${{ matrix.browser }}"; } >> "$GITHUB_ENV"
-          sudo locale-gen en_US.UTF-8 > /dev/null; mkdir -p "$RUNNER_TEMP/out"; cp -R prototype/ci/ui "$RUNNER_TEMP/ui"; cd "$RUNNER_TEMP/ui"; npm init -y > /dev/null; npm i --silent playwright@1.56.1; npx playwright install --with-deps ${{ matrix.browser }} > /dev/null
+          sudo locale-gen en_US.UTF-8 > /dev/null; mkdir -p "$RUNNER_TEMP/out"; cp -R prototype/ci/ui "$RUNNER_TEMP/ui"; cd "$RUNNER_TEMP/ui"; npm init -y > /dev/null; npm i --silent playwright@1.56.1 pngjs@7.0.0; npx playwright install --with-deps ${{ matrix.browser }} > /dev/null
       - name: ${{ matrix.t }}
         run: |
           cd "$RUNNER_TEMP/ui"; set -o pipefail; if [ -f seed.R ]; then R_HOME="$R_HOME" "$RBIN" --no-echo --no-restore --vanilla --file=seed.R --args "$ENGINE" "$RUNNER_TEMP/seeds" 2>&1 | tail -20; echo "SEEDS=$RUNNER_TEMP/seeds" >> "$GITHUB_ENV"; export SEEDS="$RUNNER_TEMP/seeds"; fi
