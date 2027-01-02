@@ -1,0 +1,4 @@
+# runs single tests with the setup lines of the suite, from the root of a code copy: runset.R <tests.R> <expected number>
+RUNARG <- commandArgs(TRUE); for (x in parse(text = readLines("prototype/engine/test_studio.R", encoding = "UTF-8")[3:10])) eval(x, globalenv())
+.N0_RUNNER <- c(0L, 0L); expect <- function(w, e) { q <- substitute(e); if (exists(".run_block") && identical(parent.frame(), globalenv()) && .has_exit(q)) { q2 <- q; delayedAssign("e", .run_block(q2)) }; ok <- isTRUE(suppressWarnings(tryCatch(local(e), error = function(z) { cat("   stop:", conditionMessage(z), "\n"); FALSE }))); .N0_RUNNER[2L - ok] <<- .N0_RUNNER[2L - ok] + 1L; cat(if (ok) "PASS " else "FAIL ", w, "\n") }
+for (x in parse(RUNARG[1], encoding = "UTF-8")) tryCatch(eval(x, globalenv()), error = function(z) cat("SETUP", conditionMessage(z), "\n")); cat(sprintf("EXPECTED %s, run %d, passed %d, failed %d\n", RUNARG[2], sum(.N0_RUNNER), .N0_RUNNER[1], .N0_RUNNER[2]))
