@@ -8,6 +8,7 @@ Sys.setenv(MRGUI_PUBMED = "off")   # Round 117 (I-63): no PubMed calls from the 
 
 n_pass <- 0L; n_fail <- 0L; n_skip <- 0L; skip <- function(...) { n_skip <<- n_skip + 1L; cat(...) }; n_away <- 0L; away <- function(n, why) { n_away <<- n_away + n; cat(sprintf("NOT HERE  %d %s: %s\n", n, if (n == 1L) "test" else "tests", why)) }   # Round 136 (A-476): tests that cannot run on this system are counted and named
 .has_exit <- function(e) { if (!is.call(e)) return(FALSE); h <- e[[1]]; if (identical(h, quote(`function`)) || identical(h, quote(local))) return(FALSE); if (identical(h, quote(on.exit))) return(TRUE); any(vapply(as.list(e), function(z) if (missing(z)) FALSE else .has_exit(z), TRUE)) }; .run_block <- function(q) { fr <- NULL; keep <- function(e) fr <<- e; f <- eval(call("function", NULL, call("{", call(".keep_frame"), q)), globalenv()); assign(".keep_frame", function() keep(parent.frame()), envir = globalenv()); v <- f(); for (n in ls(fr, all.names = TRUE)) assign(n, get(n, fr), envir = globalenv()); v }; expect <- function(desc, ok) { q <- substitute(ok); if (identical(parent.frame(), globalenv()) && .has_exit(q)) ok <- .run_block(q); if (isTRUE(ok)) { n_pass <<- n_pass + 1L; cat("PASS ", desc, "\n") } else { n_fail <<- n_fail + 1L; cat("FAIL ", desc, "\n") } }
+text_from <- function(s, i) substr(s, i, nchar(s))   # substring() stops at 1,000,000 characters, and studio.js is longer
 err_of <- function(expr) tryCatch({ force(expr); NA_character_ }, error = function(e) conditionMessage(e))
 
 bidir_script_full <- bidir_cml_script; bidir_script_quick <- function(...) gsub("num_pert = 100", "num_pert = 5", bidir_script_full(...), fixed = TRUE); bidir_cml_script <- bidir_script_quick
@@ -2859,8 +2860,8 @@ local({
 local({
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 108: the forest plot number column fits a full line with a P value, the card wraps below the scatter plot before it is squeezed, and a very narrow window scrolls instead of hiding numbers",
-    grepl("flex:none;width:480px;white-space:nowrap;text-align:right", js, fixed = TRUE) && grepl("margin:6px 492px 0 132px", js, fixed = TRUE) &&   # Round 116 (I-6): 50 px wider; Round 119 (I-329, I-335): 100 more for SE and n
-    grepl("<div style=\"overflow-x:auto\"><div style=\"min-width:764px\">' + body + ax", js, fixed = TRUE) &&
+    grepl("const W = Math.max(480, ", js, fixed = TRUE) && grepl("flex:none;width:' + W + 'px;white-space:nowrap;text-align:right", js, fixed = TRUE) && grepl("margin:6px ' + (W + 12) + 'px 0 132px", js, fixed = TRUE) &&   # Round 116 (I-6): 50 px wider; Round 119 (I-329, I-335): 100 more for SE and n
+    grepl("<div style=\"overflow-x:auto\"><div style=\"min-width:' + (W + 284) + 'px\">' + body + ax", js, fixed = TRUE) &&
     grepl("<section style=\"flex:1 1 820px;min-width:0", js, fixed = TRUE) && !grepl("width:236px", js, fixed = TRUE))
   ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n")
   expect("Round 108: the pairs of a run are kept with the study when the run starts and come back when the study is reopened before they all finished",
@@ -4929,7 +4930,7 @@ local({
   expect("Round 119 I-149: a folder that is not a package or capsule, and a missing path, are refused with a plain reason", grepl("not an MR Studio package or capsule", err_of(verify_source(tempdir()))) && grepl("was not found", err_of(verify_source(file.path(tempdir(), "nope")))))
 })
 expect("Round 119 I-149 wiring: the check runs as a background job without a study (bg_start attach = FALSE), with progress and a stop file in MR Studio's folder; the Home card lists numbers, versions and files and opens only a report inside verification_reports; the engine file is loaded by main.R",
-  grepl("bg_start(jd, \"verify_run\", a, act = \"verify_run\", attach = FALSE)", app119, fixed = TRUE) && grepl("study = if (attach) normalizePath(study_dir, winslash = \"/\") else \"\"", paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE) &&
+  grepl("bg_start(jd, \"verify_run\", a, act = \"verify_run\", attach = FALSE)", app119, fixed = TRUE) && all(vapply(c("st <- if (attach) normalizePath(study_dir, winslash = \"/\") else \"\"", "act = act, study = st)"), grepl, TRUE, x = paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"), fixed = TRUE)) &&
   grepl("file.path(settings_dir(), \"verification_reports\", basename(", app119, fixed = TRUE) && grepl("studyGrid(st.slice(0, 8), 'Recent studies') + newerBlock() + verifyBlock() +", js119, fixed = TRUE) && grepl("if (m.purpose === 'verify')", js119, fixed = TRUE) &&
   grepl("source(file.path(args_dir, \"verify_core.R\"))", paste(readLines(file.path(args_dir, "main.R"), warn = FALSE), collapse = "\n"), fixed = TRUE))
 local({
@@ -5793,7 +5794,7 @@ expect("Round 119: the harmonisation sentence's palindromic clause is rewritten 
 expect("Round 119 I-170 and I-174: a study created while the user moved to another screen keeps that screen (the sample takes a moment); without a move it opens at the Data step; a preparation result that reenters its screen is not a move",
   local({
     js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
-    a <- regexpr("case 'study_created':", js, fixed = TRUE); b <- regexpr("go('data'); } break;", substring(js, a), fixed = TRUE)
+    a <- regexpr("case 'study_created':", js, fixed = TRUE); b <- regexpr("go('data'); } break;", text_from(js, a), fixed = TRUE)
     body <- substring(js, a + nchar("case 'study_created':"), a + b - 2L + nchar("go('data'); }"))
     ok <- a > 0 && b > 0 && grepl("S.createNav = S._nav || 0; send('study_create'", js, fixed = TRUE) && grepl("case 'sample_study': S.createNav = S._nav || 0; send('sample_create'", js, fixed = TRUE) &&
       grepl("if (!internal) S._nav = (S._nav || 0) + 1;", js, fixed = TRUE) && lengths(regmatches(js, gregexpr("go(S.screen, true)", js, fixed = TRUE))) == 6L && !grepl("go(S.screen)", js, fixed = TRUE)
@@ -7239,7 +7240,7 @@ local({
   bg <- paste(readLines(file.path(args_dir, "bg_core.R"), warn = FALSE), collapse = "\n"); app <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE), collapse = "\n")
   expect("Round 119 I-321: the screen job gets the session's OpenGWAS token in its own environment only (taken into memory and removed at once, never in a file, the engine's environment unchanged); the form says before Screen when PheWAS will be skipped",
     identical(tk, "aaa.bbb.ccc") && gone && identical(Sys.getenv("MRGUI_OGW_JWT", ""), "") && identical(out, "TRUE") &&
-      grepl("if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)", bg, fixed = TRUE) && grepl('log = file.path(job, "job.log"), vars = vars)', bg, fixed = TRUE) &&
+      grepl("if (nzchar(tk)) ogw_token_set(tk) else tryCatch(ogw_token_restore(), error = function(e) NULL)", bg, fixed = TRUE) && grepl('log = file.path(job, "job.log"), vars = c(vars, list(MRGUI_STUDIES_DIR = studies_root())))', bg, fixed = TRUE) &&
       !grepl("saveRDS\\([^)]*jwt|saveRDS\\([^)]*tok", bg) && grepl('BG_TOKEN_JOBS <- c("screen_run", "facts", "med_prepare", "mv_prepare", "out_prepare", "bidir_prepare", "outlier_lookup")', app, fixed = TRUE) && grepl("list(MRGUI_OGW_JWT = tok)", app, fixed = TRUE) &&
       grepl("No OpenGWAS token in this session, so OpenGWAS PheWAS will be skipped.", js, fixed = TRUE))
 })
@@ -10341,7 +10342,7 @@ local({
   li <- if (exists(".line_intercept")) .line_intercept else function(cx, m) 0
   expect("Round 134 A-252: the lines of SIMEX, robust and bootstrap MR-Egger have their own intercept; IVW goes through the origin, and a missing intercept is not taken as 0", identical(vapply(c("egger", "egger_boot", "egger_simex", "egger_rob", "ivw_mre"), function(m) li(cx, m), 0, USE.NAMES = FALSE), c(.01, .02, .03, -.04, 0)) && is.na(li(list(est = cx$est[0, ], pay = list()), "egger_rob")))
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); nd <- Sys.which("node"); nd <- if (nzchar(nd)) nd else "/usr/local/bin/node"
-  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); i <- regexpr("const lineIc = ", js, fixed = TRUE); b <- if (i > 0) sub("\nconst fcol.*$", "", substring(js, i)) else "const lineIc = () => 0;"
+  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); i <- regexpr("const lineIc = ", js, fixed = TRUE); b <- if (i > 0) sub("\nconst fcol.*$", "", text_from(js, i)) else "const lineIc = () => 0;"
     writeLines(c(b, "const p = { estimates: [{ method: 'egger_boot', estimand: 'pleiotropy_intercept', estimate: 0.02 }], diagnostics: [{ method: 'egger_simex', name: 'simex_intercept', value: 0.03 }] };", "console.log([lineIc(p, 'egger_simex'), lineIc(p, 'egger_boot'), lineIc(p, 'egger_rob'), lineIc(p, 'wm')].join('|'));"), f)
     expect("Round 134 A-252: the scatter plot of the Results screen reads the same intercepts", identical(system2(nd, shQuote(f), stdout = TRUE), "0.03|0.02||0")) } else skip("SKIP  a group of Round 134 tests needs node\n")
   o <- function(sp) .scatter_overlap(list(list(name = "A", lty = 3, a = 0, b = 1), list(name = "B", lty = 3, a = 0, b = 1.025)), sp)[[2]]$name
@@ -10408,8 +10409,8 @@ local({
   expect("Round 134 A-269: the plot of the choices for palindromic variants has the number 1 on its axis", "1" %in% pa)
   # screen
   if (file.exists(nd)) { ln <- function(n) { l <- grep(paste0("^(const|function) ?", n, "\\b"), strsplit(js, "\n", fixed = TRUE)[[1]], value = TRUE); if (length(l)) l[1] else "" }; j <- strsplit(js, "\n", fixed = TRUE)[[1]]; ic <- grep("^const CI = ", j)
-    q <- list(estimate = log(.00247), ci_lower = log(.00208), ci_upper = log(.00297), se = .095, scale = "log_or", method = "ivw_mre", p = .01, ci_level = .95); f <- tempfile(fileext = ".js"); fo <- sub("\nfunction shortNm.*$", "", substring(js, regexpr("function forest(pay)", js, fixed = TRUE)))
-    writeLines(c(ln("fxDig"), ln("fx"), j[ic + 0:3], ln("fp"), ln("ciN"), ln("yRange"), "const causal = (p) => p.estimates, esc = (s) => s, MSHORT = (s) => s, MCOL = {}, ciL = () => '95% CI', fpr = (p) => fp(p);", ln("tabDig"), sub("\n// Round 118 \\(I-103\\): one number.*$", "", substring(js, regexpr("function niceTicks", js, fixed = TRUE))), fo,
+    q <- list(estimate = log(.00247), ci_lower = log(.00208), ci_upper = log(.00297), se = .095, scale = "log_or", method = "ivw_mre", p = .01, ci_level = .95); f <- tempfile(fileext = ".js"); fo <- sub("\nfunction shortNm.*$", "", text_from(js, regexpr("function forest(pay)", js, fixed = TRUE)))
+    writeLines(c(ln("fxDig"), ln("fx"), j[ic + 0:3], ln("fp"), ln("ciN"), ln("yRange"), "const causal = (p) => p.estimates, esc = (s) => s, MSHORT = (s) => s, MCOL = {}, ciL = () => '95% CI', fpr = (p) => fp(p);", ln("tabDig"), sub("\n// Round 118 \\(I-103\\): one number.*$", "", text_from(js, regexpr("function niceTicks", js, fixed = TRUE))), fo,
       sprintf("const h = forest({ estimates: [%s] }); console.log(h.indexOf('0.0025</span> (0.0021 to 0.0030)') > 0 ? 'yes' : 'no');", jsonlite::toJSON(q, auto_unbox = TRUE, digits = 12)), "console.log(typeof yRange === 'function' ? [yRange([0.02, 0.03], [-0.02, null])[0] < 0, yRange([0.02, 0.03], [-0.004, 0])[0], yRange([-0.01, 0.03], [])[1].toFixed(4)].join('|') : 'none');"), f)
     o <- suppressWarnings(system2(nd, shQuote(f), stdout = TRUE, stderr = FALSE)); expect("Round 134 A-267: the table of the Results screen gives small effects with the digits of the report", identical(o[1], "yes"))
     expect("Round 134 A-272: the scatter plot of the Results screen has room for the intercept of every line", identical(o[2], "true|-0.004|0.0345")) } else skip("SKIP  a group of Round 134 tests needs node\n")
@@ -10451,7 +10452,7 @@ local({
   s <- ifelse(bx < 0, -1, 1); a0 <- unname(stats::coef(stats::lm(I(s * by - g$b * s * bx) ~ 1, weights = 1 / se^2))); kp <- data.frame(id = sprintf("rs%d", 1:k), bx = bx, sx = .004, by = by, sy = se)
   cx <- list(kept = kp, ce = data.frame(method = "grip", estimate = g$b), est = data.frame(method = "grip", estimand = "pleiotropy_intercept", estimate = g$b_i), pay = list(diagnostics = list()))
   expect("Round 134 A-274: the line of MR-GRIP stands where TwoSampleMR draws it, not at the origin and not at its own intercept, which is on another scale", abs(a0) > .01 && isTRUE(all.equal(.line_intercept(cx, "grip"), a0, tolerance = 1e-8)))
-  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", substring(js, i), perl = TRUE) }
+  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", text_from(js, i), perl = TRUE) }
     run <- function(x) { writeLines(x, f, useBytes = TRUE); suppressWarnings(system2(nd, shQuote(f), stdout = TRUE, stderr = FALSE)) }; pay <- list(estimates = list(list(method = "grip", estimand = "pleiotropy_intercept", estimate = g$b_i), list(method = "grip", estimand = "causal_effect", estimate = g$b)), variants = lapply(seq_len(k), function(i) list(keep = TRUE, bx = bx[i], by = by[i], sy = se[i])),
       diagnostics = list(list(method = "rucker", name = "rucker_intercept", value = .04)))
     o <- run(c(part("const lineIc = ", "\nconst fcol "), sprintf("const p = %s; console.log(lineIc(p, 'grip')); console.log(lineIc(p, 'rucker')); console.log(lineIc({ diagnostics: [] }, 'rucker'));", jsonlite::toJSON(pay, auto_unbox = TRUE, digits = NA))))
@@ -10480,7 +10481,7 @@ local({
 # ---- Round 134 (A-279 to A-281): numbers typed with a comma, values left out without a word, a download whose folder is gone ----
 local({
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); nd <- Sys.which("node"); nd <- if (nzchar(nd)) nd else "/usr/local/bin/node"
-  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", substring(js, i), perl = TRUE) }
+  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", text_from(js, i), perl = TRUE) }
     run <- function(x) { writeLines(x, f, useBytes = TRUE); tryCatch(jsonlite::fromJSON(suppressWarnings(system2(nd, shQuote(f), stdout = TRUE, stderr = FALSE))[1], simplifyVector = FALSE), error = function(e) list()) }
     head <- c(part("const numIn = ", "\nconst fcol "), "let V = {}, sent = []; const document = { getElementById: (id) => id in V ? { value: V[id] } : null }, render = () => {}, send = (t, o) => { sent.push(Object.assign({ t: t }, o)); }, S = { ld: { plink_version: 'x', installed: { EUR: true } } };")
     z <- run(c(head, "const w = ['10,000', '10000', '10 000', '10.000', '1,234,567', '250', '0,5', '12,34', 'abc', ''].map((x) => numIn(x, true)), d = ['0,05', '0.05', '1,234', '5e-8', '5x10-8', '5*10^-8', '-0,2', '1,2,3', '5 %', ''].map((x) => numIn(x)); console.log(JSON.stringify([w, d]));"))
@@ -10503,13 +10504,13 @@ local({
 # ---- Round 134 (A-282 to A-288): values that were changed, cut or left out without a word ----
 local({
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); nd <- Sys.which("node"); nd <- if (nzchar(nd)) nd else "/usr/local/bin/node"
-  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", substring(js, i), perl = TRUE) }
+  if (file.exists(nd)) { f <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else sub(paste0("(?s)", to, ".*$"), "", text_from(js, i), perl = TRUE) }
     run <- function(x) { writeLines(x, f, useBytes = TRUE); tryCatch(jsonlite::fromJSON(suppressWarnings(system2(nd, shQuote(f), stdout = TRUE, stderr = FALSE))[1], simplifyVector = FALSE), error = function(e) list()) }
     head <- c(part("const numIn = ", "\nconst fcol "), "let V = {}, sent = []; const document = { getElementById: (id) => id in V ? { value: V[id] } : null }, render = () => {}, send = (t, o) => { sent.push(Object.assign({ t: t }, o)); }, S = { params: {} }, esc = (x) => x;")
     cs <- function(k, sig = "v") { b <- part(sprintf("    case '%s': {", k), "\n    case '"); sprintf("const run_%s = (%s) => { %s };", k, sig, if (nzchar(b)) sprintf("switch ('%s') {\n%s\n}", k, b) else "") }
     z <- run(c(head, part("function mvoKeep", "\n"), "const mvoPairs = () => [{ k: 'k1', a: 'A', b: 'B' }];", cs("mvo_known"), "const ex = (x) => { V = { mvo_r_k1: x, mvo_rn_k1: '' }; sent = []; S.mvoMsg = {}; run_mvo_known('k1'); return [sent.length ? sent[0].items[0].r : 'none', S.mvoMsg.k1 || '']; }; console.log(JSON.stringify([ex(''), ex(' '), ex('0,3'), ex('0')]));"))
     expect("Round 134 A-282: an empty box for a known correlation is asked for and not saved as r = 0; a typed 0 is", length(z) == 4L && identical(z[[1]][[1]], "none") && identical(z[[2]][[1]], "none") && grepl("Type the correlation", z[[1]][[2]]) && identical(as.numeric(z[[3]][[1]]), .3) && identical(as.numeric(z[[4]][[1]]), 0))
-    inp <- part("  else if (t.getAttribute && t.getAttribute('data-param')) {", "\n"); inp <- sub("^  else ", "", inp); chg <- { u <- gregexpr("if (t.getAttribute && t.getAttribute('data-param')) {", js, fixed = TRUE)[[1]]; x <- substring(js, max(u)); sub("(?s) \\}\n.*$", "", x, perl = TRUE) }
+    inp <- part("  else if (t.getAttribute && t.getAttribute('data-param')) {", "\n"); inp <- sub("^  else ", "", inp); chg <- { u <- gregexpr("if (t.getAttribute && t.getAttribute('data-param')) {", js, fixed = TRUE)[[1]]; x <- text_from(js, max(u)); sub("(?s) \\}\n.*$", "", x, perl = TRUE) }
     z <- run(c(head, part("function paramVal(", "\nfunction onChange"), "const SCH = { nboot: { label: 'Iterations', type: 'integer', min: 100, max: 10000 }, min_f: { label: 'Minimum F', type: 'double', min: 0, max: 1000 }, ci_level: { label: 'Level', type: 'double', min: 0.5, max: 0.999 } }, schOf = (k) => SCH[k];",
       "const el = (k, v) => ({ value: v, getAttribute: (a) => a === 'data-param' ? k : a === 'data-pct' ? (k === 'ci_level' ? '1' : null) : null });", sprintf("const typ = (t) => { %s }; const chg = (t) => { %s };", inp, chg),
       "const go = (k, from, keys) => { S.params = from === null ? {} : { [k]: from }; S.notice = null; keys.forEach((x) => typ(el(k, x))); chg(el(k, keys[keys.length - 1])); return [k in S.params ? S.params[k] : 'default', S.notice ? S.notice.msg : '']; };",
@@ -10522,7 +10523,7 @@ local({
     expect("Round 134 A-284: the screen writes the level as it is", identical(unlist(z), c("95% CI", "98.33% CI", "99.5% CI", "99.9% CI", "95% CI")))
     z <- run(c(head, "S.ogw = {}; const ogwH = () => {};", part("function ogwSearch(", "\n"), "const ex = (n) => { S.ogw = { q: 'a', pop: '', minN: n, mr: true, kind: 'any' }; sent = []; ogwSearch(); return sent[0].min_n; }; console.log(JSON.stringify([ex('50 000'), ex('10.000'), ex('50,000'), ex(''), ex('abc'), numIn('2*100'), numIn('2x1000'), numIn('5x10-8'), numIn('5 x 10^-8'), numIn('2x10^3')]));"))
     expect("Round 134 A-285: the minimum N of the search is read in full with a space, a point or a comma; 2*100 is not read as 2", length(z) == 10L && identical(as.numeric(unlist(z[1:5])), c(50000, 10000, 50000, 0, 0)) && is.null(z[[6]]) && is.null(z[[7]]) && identical(as.numeric(unlist(z[8:10])), c(5e-8, 5e-8, 2000)))
-    i <- regexpr("      V.name = g('vcf_name');", js, fixed = TRUE); vb <- sub("(?s)\n    case '.*$", "", substring(js, i), perl = TRUE)
+    i <- regexpr("      V.name = g('vcf_name');", js, fixed = TRUE); vb <- sub("(?s)\n    case '.*$", "", text_from(js, i), perl = TRUE)
     z <- run(c(head, "const g = (id) => id in V0 ? V0[id] : ''; let V0 = {};", sprintf("const imp = (V) => { switch (1) { case 1: {\n%s\n } };", sub("break; }\\s*$", "break; }", vb)), "const ex = (kind, nc, nn, n) => { V0 = { vcf_name: 'x', vcf_kind: kind, vcf_nc: nc, vcf_nn: nn, vcf_n: n }; V = { vcf_n: n }; sent = []; const q = { kind: kind }; imp(q); return [sent.length ? sent[0].n : 'none', q.msg || '']; }; console.log(JSON.stringify([ex('binary', '60801', '123504', '184,305'), ex('continuous', '', '', '10.5'), ex('binary', '60801', '123504', 'many')]));"))
     expect("Round 134 A-285: the total sample size of a yes-or-no trait in a GWAS-VCF is read and checked, and it is a whole number", length(z) == 3L && identical(z[[1]][[1]], "184305") && identical(z[[2]][[1]], "none") && identical(z[[3]][[1]], "none") && grepl("whole number", z[[3]][[2]]))
     b <- part("        const nw = ", "S\\.jpRename"); z <- if (nzchar(b)) run(c(head, sprintf("const jp = (e) => { S.jpErr = ''; for (const x of [1]) {\n%s } return [S.jpErr, e.width_mm, e.main_words]; }; console.log(JSON.stringify([jp({ width_mm: '82.5' }), jp({ main_words: '-3500' }), jp({ width_mm: '85', main_words: '3,500' })]));", b))) else list()
@@ -10628,7 +10629,7 @@ local({
   # screen code
   js <- paste(readLines(file.path(args_dir, "ui", "studio.js"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"); nd <- Sys.which("node"); nd <- if (nzchar(nd)) nd else "/usr/local/bin/node"
   if (!file.exists(nd)) return(skip("SKIP: node is not on this computer; the tests of A-301 to A-307 need it\n"))
-  jf <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else { x <- substring(js, i); j <- regexpr(to, substring(x, 2), fixed = TRUE); if (j < 1) "" else substr(x, 1, j) } }
+  jf <- tempfile(fileext = ".js"); part <- function(from, to) { i <- regexpr(from, js, fixed = TRUE); if (i < 1) "" else { x <- text_from(js, i); j <- regexpr(to, text_from(x, 2), fixed = TRUE); if (j < 1) "" else substr(x, 1, j) } }
   run <- function(x) { writeLines(x, jf, useBytes = TRUE); tryCatch(jsonlite::fromJSON(suppressWarnings(system2(nd, shQuote(jf), stdout = TRUE, stderr = FALSE))[1], simplifyVector = FALSE), error = function(e) list()) }
   one <- function(k, w = "") sprintf("const run_%s = (v, e, t) => { const a = '%s'; switch (a) {\n%s\n} };", k, k, part(sprintf("    case '%s':", k), "\n    case '"))
   base <- c("let sent = [], V = {}; const S = {}, render = () => {}, send = (t, o) => { sent.push(Object.assign({ t: t }, o)); }, document = { getElementById: (id) => id in V ? { value: V[id] } : null };", part("const numIn = ", "\nconst fcol "))
@@ -12738,4 +12739,23 @@ console.log(JSON.stringify([/>DONE</.test(before), />WORKING</.test(after), />DO
 if (nzchar(Sys.which("node"))) expect("Round 145 I-554: the waiting note of the instrument screen does not name OpenGWAS when another service is asked", {
   o554 <- r118_node(r"---(eval(grab('quietTxt')); console.log(JSON.stringify([/a busy online service;/.test(quietTxt(2, 'other')), /OpenGWAS/.test(quietTxt(2, 'other')), /a busy OpenGWAS;/.test(quietTxt(2, 'run'))]));)---")
   identical(utils::tail(o554, 1), "[true,false,true]") })
+expect("Round 145 I-555: the files of a background job hold no full path of the study folder, and the screen still gets it", {
+  d555 <- normalizePath(tempfile("st555"), winslash = "/", mustWork = FALSE); dir.create(d555); d555 <- normalizePath(d555, winslash = "/"); j555 <- file.path(.bg_jobs_dir(d555), "screen_run_x_1"); dir.create(j555, recursive = TRUE)
+  rs555 <- rscript_background; rscript_background <<- function(args, log = NULL, vars = list()) { v555 <<- vars; invisible() }
+  b555 <- tryCatch(bg_start(d555, "diag_ping", list(folder = "P01"), engine = "x"), finally = rscript_background <<- rs555)
+  raw555 <- paste(deparse(readRDS(file.path(b555, "args.rds"))), collapse = "")
+  saveRDS(list(t = "screen_run", a = list(), act = "", study = d555, studies_root = "r"), file.path(j555, "args.rds"))
+  writeLines(c('{"t":"screen","ok":true,"dir":"@study folder@"}', '{"t":"live","msg":"a"}'), file.path(j555, "events.jsonl")); writeLines('{"state":"done"}', file.path(j555, "status.json"))
+  !grepl(basename(d555), raw555, fixed = TRUE) && !grepl(studies_root(), raw555, fixed = TRUE) && identical(.bg_args(b555)$study, d555) && identical(v555$MRGUI_STUDIES_DIR, studies_root()) &&
+    identical(.bg_args(j555)$study, d555) && identical(jsonlite::fromJSON(bg_poll(j555, 0)$lines[1])$dir, d555) })
+expect("Round 145 I-555: a job that really runs writes no study path into its events", {
+  f555 <- list.files(studies_root(), pattern = "^events[.]jsonl$", recursive = TRUE, all.files = TRUE, full.names = TRUE); bad555 <- f555[vapply(f555, function(f) any(grepl(.bg_here_json(.bg_study_of(dirname(f))), readLines(f, warn = FALSE), fixed = TRUE)), TRUE)]
+  !length(bad555) })
+if (nzchar(Sys.which("node"))) expect("Round 145 I-556: variants found by a gene search that are not in the analysis are counted in the heading and found by the search", {
+  o556 <- r118_node(r"---(globalThis.S = { vg: {}, vgDefs: {}, genes: {} }; globalThis.curPair = () => null; globalThis.curPay = () => null; const _vgRsMemo = new WeakMap(), _vgInMemo = new WeakMap();
+    globalThis.esc = String; ['vgInGroups', 'vgWhy', 'vgFlags', 'vGroups'].forEach((f) => { globalThis[f] = eval('(' + grab(f) + ')'); }); globalThis.vgRows = (p, ids) => (p.variants || []).filter((v) => !ids || ids.indexOf(v.id) >= 0); globalThis.fcol = String; globalThis.pairLevel = () => 0.95; globalThis.quickIvw = () => null; globalThis.seP = () => '';
+    const g = [{ name: 'Proteins (2 traits)', ids: ['rs1', 'rs2'], why: { rs1: 'sortilin' } }], V = { id: 'rs9', keep: true, F: 30, wshare: 1, full: { b: 1 } }, o = { pick: true, pay: { variants: [V] } };
+    const a = vGroups('k', g, o); S.vg.k.q = 'sortilin'; const b = vGroups('k', g, o); S.vg.k.q = ''; const c = vGroups('k', [{ name: 'Mixed', ids: ['rs9', 'rs1'], why: {} }], o);
+    console.log(JSON.stringify([/2 variants, none of them in this analysis/.test(a), !/0 variants/.test(a), / disabled/.test(a), /1 variant, none of them in this analysis/.test(b), /1 variant,.*; 1 more not in this analysis/.test(c)]));)---")
+  identical(utils::tail(o556, 1), "[true,true,true,true,true]") })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); cat(sprintf("%d groups of tests skipped\n", n_skip)); cat(sprintf("%d tests cannot run on this system\n", n_away)); if (n_fail) quit(status = 1)

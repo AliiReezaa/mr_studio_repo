@@ -1,13 +1,13 @@
 # Puts known faults into a copy of the code, one at a time, and checks that the tests notice each of them.
-# Runs on its own branch only (heavy-faults-c). It makes no release and does not touch the build workflow.
-name: heavy-faults-c
+# Runs on its own branch only (heavy-faults-e). It makes no release and does not touch the build workflow.
+name: heavy-faults-e
 on:
   push:
-    branches: [heavy-faults-c]
+    branches: [heavy-faults-e]
 permissions:
   contents: read
 concurrency:
-  group: heavy-faults-c
+  group: heavy-faults-e
   cancel-in-progress: false
 env:
   FAULT_REPO: ${{ github.workspace }}
