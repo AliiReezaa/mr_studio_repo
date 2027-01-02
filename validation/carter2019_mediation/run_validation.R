@@ -10,7 +10,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("medval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R", "mediation_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R", "mediation_core.R")) source(file.path(args_dir, f)) })
 jwt <- Sys.getenv("OPENGWAS_JWT")
 if (!identical(Sys.getenv("MRSTUDIO_VALIDATE_OPENGWAS"), "1") || !nzchar(jwt)) { cat("Skipped: set MRSTUDIO_VALIDATE_OPENGWAS=1 and OPENGWAS_JWT (a valid OpenGWAS token).\n"); quit(status = 0) }
 options(ieugwasr_api = "https://api.opengwas.io/api/"); Sys.setenv(OPENGWAS_JWT = jwt)

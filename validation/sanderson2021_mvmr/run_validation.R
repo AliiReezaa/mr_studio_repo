@@ -7,7 +7,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("mvval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "pdf_core.R", "outlier_core.R", "mv_core.R")) source(file.path(args_dir, f)) })
 if (!requireNamespace("MVMR", quietly = TRUE)) stop("install the MVMR package (remotes::install_github(\"WSpiller/MVMR\")) to run this validation")
 suppressMessages(library(MVMR)); raw <- MVMR::rawdat_mvmr; ex <- c("LDL-c", "HDL-c", "Triglycerides")
 
@@ -60,8 +60,10 @@ res$abs_diff <- abs(res$mr_studio - res$mvmr_package); res$rel_diff <- res$abs_d
 # Criterion: the same formulas on the same data, so agreement to numerical precision (relative difference below 1e-8). The MVMR-IVW
 # standard errors are compared with the package's ivw_mvmr, which uses the multiplicative random-effects (residual-scaled) SEs, the
 # same as mr_mvivw's default model for this heterogeneous fit.
-# Q-minimisation is an optimisation (BFGS, tolerance 1e-12): estimates and SEs are compared at relative 1e-6, the rounded BCa limits exactly.
-qm <- grepl("^Q-min", res$quantity); ok <- all(res$rel_diff[!qm] < 1e-8) && all(res$rel_diff[qm & !grepl("BCa", res$quantity)] < 1e-6) && all(res$abs_diff[grepl("BCa", res$quantity)] < 1e-9) &&
+# Q-minimisation is an optimisation (BFGS, tolerance 1e-12), and both programs stop a little beside the exact minimum. An own Newton search
+# on these data finds it: the package stops up to 1.5e-08 beside it and MR Studio up to 3.5e-08, which is at most 3.7e-06 of a standard error.
+# Estimates and SEs are therefore compared at relative 1e-5, the rounded BCa limits exactly.
+qm <- grepl("^Q-min", res$quantity); ok <- all(res$rel_diff[!qm] < 1e-8) && all(res$rel_diff[qm & !grepl("BCa", res$quantity)] < 1e-5) && all(res$abs_diff[grepl("BCa", res$quantity)] < 1e-9) &&
   identical(pl3$replay$status, "identical") && identical(pl4$replay$status, "identical")
 cat(sprintf("Q-minimisation with jackknife: %.0f s in MR Studio\n", t3))
 ok <- ok && all(res$rel_diff[!qm] < 1e-8) && blocked && identical(pl$replay$status, "identical") && identical(pl2$replay$status, "identical") && all(vapply(r$results, function(x) identical(x$status, "ok"), TRUE))

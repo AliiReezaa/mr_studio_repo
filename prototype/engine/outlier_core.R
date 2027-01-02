@@ -421,6 +421,10 @@ screen_settings_clean <- function(s) {
 # I-403: requests wait NET_CONNECT_S (studio_core.R) for a connection; httr's default of 10 s failed on a weak connection
 .jget <- function(url, query = list(), timeout = 60) { r <- httr::GET(url, query = query, httr::add_headers(Accept = "application/json"), httr::timeout(timeout), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r); httr::content(r, as = "parsed", simplifyVector = FALSE) }
 .num1_ol <- function(x) { x <- suppressWarnings(as.numeric(x)); if (length(x)) x[1] else NA_real_ }
+# Round 144 (A-615): R writes 500000 as 5e+05 and 54000000 as 5.4e+07 into an address, and the services refuse that; positions are written in full
+.whole_txt <- function(x) if (is.numeric(x)) sprintf("%.0f", x) else as.character(x)
+# Round 144 (A-616): only variants whose own position lies in the region asked for; the GWAS Catalog answers with its whole list when it cannot read a position
+.in_region <- function(loc, chr, s, e) any(vapply(loc %||% list(), function(l) identical(as.character(l$chromosome_name %||% ""), as.character(chr)) && isTRUE(as.numeric(l$chromosome_position %||% NA) >= as.numeric(s)) && isTRUE(as.numeric(l$chromosome_position) <= as.numeric(e)), TRUE))
 screen_backend <- function() list(
   gc_assoc = function(rs) { out <- list(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/associations", list(rs_id = rs, size = 200, page = pg)); a <- d$`_embedded`$associations %||% list()
       out <- c(out, lapply(a, function(x) { b <- as.character(x$beta %||% ""); bn <- .num1_ol(sub("^\\s*([0-9.eE+-]+).*$", "\\1", b)); if (grepl("decrease", b)) bn <- -bn
@@ -428,17 +432,21 @@ screen_backend <- function() list(
         list(query_snp = rs, trait = paste(unlist(x$reported_trait %||% list()), collapse = "; "), efo = paste(vapply(ef, function(e) e$efo_trait %||% "", ""), collapse = "; "), efo_id = paste(vapply(ef, function(e) e$efo_id %||% "", ""), collapse = ";"),
              study = x$accession_id %||% NA_character_, pmid = x$pubmed_id %||% NA_character_, author = x$first_author %||% NA_character_, ea = if (is.na(ea) || ea == "?") NA_character_ else ea, beta = bn, se = NA_real_, p = .num1_ol(x$p_value), dataset_id = x$accession_id %||% NA_character_, gene = paste(unlist(x$mapped_genes %||% list()), collapse = ";"), catalogue = "GWAS", source = "GWAS Catalog") }))
       pg <- pg + 1; if (pg >= (d$page$totalPages %||% 1) || pg >= 25) break; Sys.sleep(0.1) }; out },
-  gc_region = function(chr, s, e) { out <- character(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/single-nucleotide-polymorphisms", list(chromosome = chr, bp_start = s, bp_end = e, size = 500, page = pg))
-      out <- c(out, vapply(d$`_embedded`$snps %||% list(), function(x) as.character(x$rs_id %||% ""), "")); pg <- pg + 1; if (pg >= (d$page$totalPages %||% 1) || pg >= 20) break }; unique(out[grepl("^rs[0-9]+$", out)]) },
+  gc_region = function(chr, s, e) { out <- character(); pg <- 0; repeat { d <- .jget("https://www.ebi.ac.uk/gwas/rest/api/v2/single-nucleotide-polymorphisms", list(chromosome = chr, bp_start = .whole_txt(s), bp_end = .whole_txt(e), size = 500, page = pg), timeout = 180)   # Round 145 (A-618): one region took up to 51 seconds on a busy day
+      out <- c(out, vapply(Filter(function(x) .in_region(x$locations, chr, s, e), d$`_embedded`$snps %||% list()), function(x) as.character(x$rs_id %||% ""), "")); pg <- pg + 1; if (pg >= (d$page$totalPages %||% 1) || pg >= 20) break }; unique(out[grepl("^rs[0-9]+$", out)]) },
   phewas = function(variants, p, jwt) as.data.frame(ieugwasr::phewas(variants, pval = p, opengwas_jwt = jwt), stringsAsFactors = FALSE),
-  ens_rsid = function(chr, pos, build) { g <- .jget(sprintf("%s/overlap/region/human/%s:%s-%s", .ens_base(build), chr, pos, pos), list(feature = "variation")); ids <- vapply(g, function(x) as.character(x$id %||% ""), ""); ids <- ids[grepl("^rs[0-9]+$", ids)]; if (length(ids)) ids[1] else NA_character_ },
+  ens_rsid = function(chr, pos, build) { g <- .jget(sprintf("%s/overlap/region/human/%s:%s-%s", .ens_base(build), chr, .whole_txt(pos), .whole_txt(pos)), list(feature = "variation")); ids <- vapply(g, function(x) as.character(x$id %||% ""), ""); ids <- ids[grepl("^rs[0-9]+$", ids)]; if (length(ids)) ids[1] else NA_character_ },
   ens_gene = function(g, build) { x <- if (grepl("^ENSG", g)) .jget(sprintf("%s/lookup/id/%s", .ens_base(build), g)) else .jget(sprintf("%s/lookup/symbol/homo_sapiens/%s", .ens_base(build), g)); list(chr = as.character(x$seq_region_name), start = as.numeric(x$start), end = as.numeric(x$end), symbol = x$display_name %||% g, id = x$id %||% g) },
+  # Round 144 (A-616): the same region in the other genome build (Ensembl assembly map); pieces of a split region are put together
+  ens_map = function(region, from, to) { a <- strsplit(sub("^.*:", "", region), "-")[[1]]; chr <- sub(":.*$", "", region); d <- .jget(sprintf("%s/map/human/%s/%s:%s..%s:1/%s", .ens_base(from), from, chr, a[1], a[2], to))
+    m <- Filter(function(z) identical(as.character(z$seq_region_name), chr), lapply(d$mappings %||% list(), function(z) z$mapped)); if (!length(m)) stop(sprintf("the region %s has no counterpart in %s", region, to))
+    lo <- min(vapply(m, function(z) as.numeric(z$start), 0)); hi <- max(vapply(m, function(z) as.numeric(z$end), 0)); w <- diff(as.numeric(a)); if (hi - lo > 2 * w + 1e5) stop(sprintf("the region %s lies in several places in %s", region, to)); sprintf("%s:%.0f-%.0f", chr, lo, hi) },
   ens_var = function(ids, build) { r <- httr::POST(sprintf("%s/variation/homo_sapiens", .ens_base(build)), body = list(ids = as.list(ids)), encode = "json", query = list(pops = 1), httr::add_headers(Accept = "application/json"), httr::timeout(90), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r)
       x <- httr::content(r, as = "parsed", simplifyVector = FALSE)
       lapply(x, function(v) { m <- Filter(function(z) grepl("^([0-9]{1,2}|X|Y)$", z$seq_region_name %||% ""), v$mappings %||% list()); m1 <- if (length(m)) m[[1]] else list(); fr <- list()
         for (pp in SCREEN_POPS) { z <- Filter(function(y) identical(y$population, paste0("1000GENOMES:phase_3:", pp)), v$populations %||% list()); fr[[pp]] <- if (length(z)) paste(vapply(z, function(y) sprintf("%s=%.3f", y$allele, as.numeric(y$frequency)), ""), collapse = ",") else NA_character_ }
         c(list(chr = m1$seq_region_name %||% NA_character_, pos = .num1_ol(m1$start), alleles = m1$allele_string %||% NA_character_, consequence = v$most_severe_consequence %||% NA_character_, maf = .num1_ol(v$MAF), minor = v$minor_allele %||% NA_character_), fr) }) },
-  ldproxy = function(rs, pop, r2, tok, build) { r <- httr::GET("https://ldlink.nih.gov/LDlinkRest/ldproxy", query = list(var = rs, pop = pop, r2_d = "r2", window = 500000, genome_build = if (identical(build, "GRCh38")) "grch38" else "grch37", token = tok), httr::timeout(120), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r)
+  ldproxy = function(rs, pop, r2, tok, build) { r <- httr::GET("https://ldlink.nih.gov/LDlinkRest/ldproxy", query = list(var = rs, pop = pop, r2_d = "r2", window = "500000", genome_build = if (identical(build, "GRCh38")) "grch38" else "grch37", token = tok), httr::timeout(120), httr::config(connecttimeout = NET_CONNECT_S)); httr::stop_for_status(r)
       tx <- httr::content(r, as = "text", encoding = "UTF-8"); if (grepl("\"error\"", tx)) stop(sub('.*"error"\\s*:\\s*"([^"]*)".*', "\\1", tx)); d <- utils::read.delim(text = tx, stringsAsFactors = FALSE)
       d <- d[is.finite(d$R2) & d$R2 >= r2 & d$RS_Number != rs & grepl("^rs", d$RS_Number), , drop = FALSE]; lapply(seq_len(nrow(d)), function(i) list(proxy = d$RS_Number[i], r2 = d$R2[i], alleles = d$Correlated_Alleles[i])) },
   ols_anc = function(efo) { pre <- sub("_.*$", "", efo); iri <- if (pre == "EFO") paste0("http://www.ebi.ac.uk/efo/", efo) else paste0("http://purl.obolibrary.org/obo/", efo)
@@ -493,12 +501,19 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
   if (s$query == "list" && any(!grepl("^rs", q))) { cp <- q[!grepl("^rs", q)]
     r <- lookup_map(study_dir, paste0("screen_rsid_", s$build), cp, function(k) stats::setNames(lapply(k, function(x) { a <- strsplit(sub("^chr", "", x), ":")[[1]]; list(rsid = backend$ens_rsid(a[1], a[2], s$build)) }), k), version = paste("Ensembl REST overlap", s$build), offline = offline, refresh = rf); note_err(r, "Positions to rsIDs (Ensembl)")
     q <- c(q[grepl("^rs", q)], unlist(lapply(r$items, function(z) z$rsid))); q <- q[!is.na(q)] }
-  if (s$query == "gene") { r <- lookup_map(study_dir, paste0("screen_gene_", s$build), s$items, function(k) stats::setNames(lapply(k, function(g) backend$ens_gene(g, s$build)), k), version = paste("Ensembl REST lookup", s$build), offline = offline, refresh = rf); note_err(r, "Gene positions (Ensembl)")
-    regions <- unname(vapply(r$items, function(z) sprintf("%s:%.0f-%.0f", z$chr, z$start, z$end), "")) }
-  if (s$query == "region") regions <- sub("^chr", "", s$items)
-  if (length(regions)) { r <- lookup_map(study_dir, "screen_region_gwascatalog", regions, function(k) stats::setNames(lapply(k, function(x) { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); list(rsids = as.list(backend$gc_region(sub(":.*$", "", x), a[1], a[2]))) }), k), version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
-    note_err(r, "Variants in the region (GWAS Catalog)"); q <- unique(c(q, unlist(lapply(r$items, function(z) unlist(z$rsids))))); src_used$region <- "GWAS Catalog REST API v2 (variants with a reported association in the region)" }
-  q <- unique(q); if (!length(q)) stop("No variant with an rsID to look up.")
+  # Round 144 (A-616): the GWAS Catalog holds GRCh38 positions and OpenGWAS GRCh37 positions, so each is asked in its own build, whatever build was chosen
+  rb <- list(GRCh37 = character(), GRCh38 = character()); ot <- setdiff(names(rb), s$build)
+  if (s$query == "gene") { for (b in names(rb)) { r <- lookup_map(study_dir, paste0("screen_gene_", b), s$items, function(k) stats::setNames(lapply(k, function(g) backend$ens_gene(g, b)), k), version = paste("Ensembl REST lookup", b), offline = offline, refresh = rf); note_err(r, sprintf("Gene positions in %s (Ensembl)", b))
+      rb[[b]] <- unlist(lapply(unname(r$items), function(z) if (length(z$chr) == 1L && isTRUE(is.finite(z$start)) && isTRUE(is.finite(z$end))) sprintf("%s:%.0f-%.0f", z$chr, z$start, z$end))) }
+    regions <- rb[[s$build]] %||% character() }
+  if (s$query == "region") { regions <- sub("^chr", "", s$items); rb[[s$build]] <- regions
+    r <- lookup_map(study_dir, paste0("screen_region_to_", ot), regions, function(k) .screen_each(k, function(x) list(region = backend$ens_map(x, s$build, ot)), sprintf("Converting the region to %s (Ensembl)", ot), say, pause = gc_pause), version = "Ensembl REST assembly map", offline = offline, refresh = rf); note_err(r, sprintf("The region in %s (Ensembl)", ot))
+    rb[[ot]] <- unlist(lapply(unname(r$items), function(z) z$region)) }
+  if (length(regions) && !length(rb$GRCh38)) notes <- c(notes, "The position in GRCh38 is not known, so the GWAS Catalog could not be asked for the variants of the region.")
+  if (length(rb$GRCh38)) { r <- lookup_map(study_dir, "screen_region_gwascatalog_GRCh38", rb$GRCh38, function(k) .screen_each(k, function(x) { a <- as.numeric(strsplit(sub("^.*:", "", x), "-")[[1]]); list(rsids = as.list(backend$gc_region(sub(":.*$", "", x), a[1], a[2]))) }, "Asking the GWAS Catalog for the variants of the region; this can take a few minutes", say, pause = gc_pause), version = "GWAS Catalog REST API v2", offline = offline, refresh = rf)
+    note_err(r, "Variants in the region (GWAS Catalog)"); q <- unique(c(q, unlist(lapply(r$items, function(z) unlist(z$rsids))))); src_used$region <- sprintf("GWAS Catalog REST API v2 (variants with a reported association in the region; GRCh38 %s)", paste(rb$GRCh38, collapse = ", ")) }
+  # Round 145 (A-618): the reason was lost here, so a source that did not answer looked like a gene without variants
+  q <- unique(q); if (!length(q)) stop(if (length(notes)) paste(c("No variant could be looked up.", unique(notes)), collapse = " ") else if (s$query %in% c("gene", "region")) sprintf("The GWAS Catalog lists no variant with a reported association in %s (GRCh38).", paste(rb$GRCh38, collapse = ", ")) else "No variant with an rsID to look up.", call. = FALSE)
   thr <- if (s$p_mode == "bonferroni") 0.05 / length(q) else s$p
   # D. proxies (LDlink LDproxy)
   prx <- data.frame(query_snp = character(), proxy_snp = character(), r2 = numeric(), alleles = character(), stringsAsFactors = FALSE)
@@ -515,7 +530,7 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
     if (length(r$items)) src_used$gwascatalog <- sprintf("GWAS Catalog REST API v2 (accessed %s)", paste(sort(unique(vapply(r$items, function(z) z$accessed %||% day, ""))), collapse = ", ")) }
   ogc <- intersect(s$catalogues, c("GWAS", "eQTL", "pQTL", "mQTL"))
   if (length(ogc) && "opengwas" %in% s$sources) { if (is.null(jwt)) notes <- c(notes, "OpenGWAS PheWAS needs an OpenGWAS token (Settings); it was not searched.") else {
-    keys <- c(allq, regions); pq <- format(thr, scientific = TRUE)
+    keys <- c(allq, rb$GRCh37); pq <- format(thr, scientific = TRUE)   # OpenGWAS holds GRCh37 positions
     # I-398: batches of 50 (100 timed out on a slow connection); a batch that fails is split (10, then one by one), and after 3 failures
     # in a row the rest is left for the next run; what arrived is kept
     r <- lookup_map(study_dir, paste0("screen_opengwas_p", pq), keys, function(k) { o <- list()
@@ -549,7 +564,7 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
       if (!length(B$parts) && length(B$failed)) stop(B$err %||% "no answer"); for (v in B$parts) for (x in names(v)) o[[x]] <- v[[x]]; attr(o, "failed") <- B$failed; attr(o, "err") <- B$err; o }, version = paste("Ensembl REST variation", b), offline = offline, refresh = rf); note_err(r, paste("Variant annotation (Ensembl", b, ")")); an[[b]] <- r$items }
   gl <- tryCatch(genes_lookup(study_dir, q, s$build, gene_backend, offline = offline, refresh = rf), error = function(e) list(items = list(), error = conditionMessage(e))); note_err(gl, "Genes (Ensembl VEP)")
   f1 <- function(L, x, k) { v <- L[[x]][[k]]; if (is.null(v)) NA else v }
-  annot <- data.frame(variant = q, pos_grch37 = vapply(q, function(x) paste0(f1(an$GRCh37, x, "chr"), ":", f1(an$GRCh37, x, "pos")), "", USE.NAMES = FALSE), pos_grch38 = vapply(q, function(x) paste0(f1(an$GRCh38, x, "chr"), ":", f1(an$GRCh38, x, "pos")), "", USE.NAMES = FALSE),
+  annot <- data.frame(variant = q, pos_grch37 = vapply(q, function(x) paste0(f1(an$GRCh37, x, "chr"), ":", .whole_txt(f1(an$GRCh37, x, "pos"))), "", USE.NAMES = FALSE), pos_grch38 = vapply(q, function(x) paste0(f1(an$GRCh38, x, "chr"), ":", .whole_txt(f1(an$GRCh38, x, "pos"))), "", USE.NAMES = FALSE),
     alleles = vapply(q, function(x) as.character(f1(an$GRCh37, x, "alleles")), "", USE.NAMES = FALSE), maf = vapply(q, function(x) as.numeric(f1(an$GRCh37, x, "maf")), 0, USE.NAMES = FALSE),
     stats::setNames(as.data.frame(lapply(SCREEN_POPS, function(pp) vapply(q, function(x) as.character(f1(an$GRCh37, x, pp)), "", USE.NAMES = FALSE)), stringsAsFactors = FALSE), paste0("freq_", SCREEN_POPS)),
     consequence = vapply(q, function(x) as.character(f1(an$GRCh37, x, "consequence")), "", USE.NAMES = FALSE), gene = vapply(q, function(x) as.character(gl$items[[x]]$gene %||% NA), "", USE.NAMES = FALSE),
@@ -557,7 +572,7 @@ screen_run <- function(study_dir, settings, variants = character(), jwt = NULL, 
   annot$pos_grch37[grepl("^NA", annot$pos_grch37)] <- NA; annot$pos_grch38[grepl("^NA", annot$pos_grch38)] <- NA
   if (!length(src_used) && !identical(s$catalogues, "None")) notes <- c(notes, "No association source could be searched.")
   # I-398: per source, how many of the variants asked were answered; the result says the screen is incomplete when one fell short
-  list(settings = s, p_used = thr, date = day, variants = q, regions = regions, proxies = prx, hits = hits, annot = annot, notes = unique(notes), coverage = unname(cover),
+  list(settings = s, p_used = thr, date = day, variants = q, regions = regions, regions_by_build = rb, proxies = prx, hits = hits, annot = annot, notes = unique(notes), coverage = unname(cover),
        sources = c(src_used, list(annotation = "Ensembl REST (variation, GRCh37 and GRCh38; VEP for genes)", categories = "EFO ancestors from OLS4 for GWAS Catalog traits; OpenGWAS category or trait words otherwise")))
 }
 #' K, N. A saved choice: drop every variant with a hit on a ticked trait or category (in the chosen catalogues, at or below its P, proxies
@@ -573,6 +588,8 @@ screen_choice_drop <- function(res, ch) {
   ids <- unique(intersect(ids, res$variants)); list(ids = ids, why = why[ids])
 }
 #' P. Files of the screen in the pair folder (so the capsule and the replay check carry them) and the decisions table.
+#' Round 144 (A-616): a region or gene screened before the builds were kept apart may list variants of another region; "" otherwise
+screen_region_old <- function(r) if (isTRUE(r$settings$query %in% c("gene", "region")) && is.null(r$regions_by_build)) "This gene or region was looked up with an earlier version of MR Studio, which did not convert positions between the genome builds GRCh37 and GRCh38, so variants of another region may be listed. Screen it again before you use the result. " else ""
 # I-398: NULL when every source answered every variant it was asked; otherwise one sentence naming each source that fell short
 # I-409: a source whose "Query the sources again" did not get through (stale) is said too: the answers saved before are shown
 screen_coverage_text <- function(r) { st <- Filter(function(z) isTRUE(z$stale), r$coverage %||% list())
