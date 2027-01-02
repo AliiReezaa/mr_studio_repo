@@ -1,0 +1,57 @@
+name: heavy-known
+on:
+  push:
+    branches: [heavy-known]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  failures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        t: [cause, mrapss]
+    env:
+      T: prototype/ci/failures
+      E: prototype/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: ${{ matrix.t }}
+        run: |
+          W="$RUNNER_TEMP/work"; T="$PWD/$T"; E="$PWD/$E"; X="${{ matrix.t }}"; mkdir -p "$RUNNER_TEMP/files" "$RUNNER_TEMP/out" "$RUNNER_TEMP/here"
+          if [[ "$X" == damage_121 ]]; then mkdir -p old/prototype; git archive origin/main contracts prototype/engine 2>/dev/null | tar -x -C old || { git fetch -q --depth 1 origin main; git archive FETCH_HEAD contracts prototype/engine | tar -x -C old; }; E="$PWD/old/prototype/engine"; fi
+          export MRGUI_PLINK="$(find "$PWD/prototype" -type f -name plink | head -n 1)"; [ -n "$MRGUI_PLINK" ] || export MRGUI_PLINK="$PWD/prototype/runtime/bin/plink"; ls -l "$MRGUI_PLINK"; cd "$RUNNER_TEMP/here"; df -h "$RUNNER_TEMP" | tail -1; free -g | head -2
+          r() { f="$1"; shift; /usr/bin/time -v -o "$RUNNER_TEMP/out/time.txt" "$RBIN" --no-echo --no-restore --vanilla --file="$T/$f" --args "$@" 2>&1 | tee "$RUNNER_TEMP/out/$X.log"; }
+          P="$RUNNER_TEMP/files"; set +e; set -o pipefail; RC=9
+          case "$X" in
+            cause|mrapss)  export MRGUI_LDSC_DIR="$RUNNER_TEMP/ldsc" MRGUI_STUDIES_DIR="$RUNNER_TEMP/s0" MRGUI_CONFIG_DIR="$RUNNER_TEMP/c0"; mkdir -p "$MRGUI_STUDIES_DIR" "$MRGUI_CONFIG_DIR"
+                         "$RBIN" --no-echo --no-restore --vanilla -e "args_dir <- '$E'; source(file.path(args_dir, 'studio_core.R')); load_contracts(find_contracts_dir(args_dir)); source(file.path(args_dir, 'import_core.R')); source(file.path(args_dir, 'ldsc_core.R')); print(ldsc_ref_fetch())"
+                         export MRGUI_LD_DIR="$RUNNER_TEMP/panel"; mkdir -p "$MRGUI_LD_DIR"; for i in $(seq 1 12); do curl -fsSL -C - -o "$RUNNER_TEMP/p.tgz" http://fileserve.mrcieu.ac.uk/ld/1kg.v3.tgz && break; sleep 10; done; echo "06125160770fc65adf0296fe9a461011a910338bd106b4e319add13e81ab3670  $RUNNER_TEMP/p.tgz" | sha256sum -c; tar -xzf "$RUNNER_TEMP/p.tgz" -C "$MRGUI_LD_DIR"; find "$MRGUI_LD_DIR" -mindepth 2 -name "EUR.*" -exec mv {} "$MRGUI_LD_DIR/" \;; rm "$RUNNER_TEMP/p.tgz"; ls "$MRGUI_LD_DIR"
+                         python3 -I $T/sim_genomewide.py "$P" --ldsc "$MRGUI_LDSC_DIR"; r run_genomewide.R $E "$P" "$W" "$X"; RC=$? ;;
+          esac
+          grep -E "Elapsed|Maximum resident" "$RUNNER_TEMP/out/time.txt"; [ $RC -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "p8-${{ matrix.t }}", path: "${{ runner.temp }}/out", retention-days: 5 }
