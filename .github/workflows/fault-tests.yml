@@ -12,7 +12,7 @@ concurrency:
 env:
   FAULT_REPO: ${{ github.workspace }}
   FAULT_RSCRIPT: ${{ github.workspace }}/prototype/runtime/bin/Rscript
-  FAULT_EXTRA: ${{ github.workspace }}/prototype/ci/faults/tests_missing.R
+  FAULT_EXTRA: ""
   # Empty on a build that has the new tests in its suite (build-122 and later), so that the suite alone is judged.
   # "--full": a fault that the related tests miss is given to the whole suites. Empty: related tests only.
   FAULT_MORE: ""
