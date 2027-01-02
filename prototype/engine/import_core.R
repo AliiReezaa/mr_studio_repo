@@ -904,6 +904,31 @@ prep_current <- function(study_dir, f, rec) {
   if (is.null(j)) return(is.null(rec$scale_conversion))
   identical(as.character(j$dataset_key %||% j$dataset_sha256 %||% ""), ds_key(rec))
 }
+#' Round 146 (A-619): what the preparation for a method that reads the complete GWAS left out. The counts were only in a file of the study;
+#' now they stand beside the result and in the Methods text. `folders` are pairs with a result; the datasets are those its script names.
+PREP_METHODS <- c(ldsc = "LD score regression", mrlap = "MRlap", mrapss = "MR-APSS", cause = "CAUSE", lhcmr = "LHC-MR")
+prep_note <- function(study_dir, folders, method) {
+  out <- character(); moved <- character(); nm <- PREP_METHODS[[method]]; fm <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+  for (fo in folders) { sf <- file.path(study_dir, "04_across_pairs", method, paste0(fo, ".R")); if (!file.exists(sf)) next
+    tx <- paste(readLines(sf, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+    fs <- unique(regmatches(tx, gregexpr(sprintf("02_datasets/%s/[^\"]+[.](tsv|sumstats)[.]gz", method), tx))[[1]])
+    for (f in fs) { jf <- file.path(study_dir, sub("\\.(tsv|sumstats)\\.gz$", "_preparation.json", f))
+      j <- if (file.exists(jf)) tryCatch(jsonlite::fromJSON(jf), error = function(e) NULL) else NULL
+      n <- function(k) { v <- suppressWarnings(as.numeric(j[[k]] %||% NA))[1]; if (length(v)) v else NA_real_ }
+      tr <- as.character(j$trait %||% "")[1]; if (is.null(j) || !nzchar(tr) || tr %in% names(out) || !is.finite(n("rows")) || !is.finite(n("kept"))) next
+      w <- switch(method,
+        ldsc = c("not in the HapMap3 list" = n("rows") - n("hapmap3"), "with alleles that differ from that list" = n("hapmap3") - n("alleles_match"),
+                 "with a minor allele frequency below 1%" = n("alleles_match") - n("maf"), "with a low or missing sample size or a missing effect" = n("maf") - n("kept")),
+        mrlap = c("without a GRCh37 position" = n("no_position"), "with another missing value" = n("rows") - n("no_position") - n("kept")),
+        lhcmr = c("not in the LD file of its authors" = n("rows") - n("in_ld_file"), "in the HLA region" = n("hla_removed"), "with a missing value" = n("in_ld_file") - n("hla_removed") - n("kept")),
+        cause = c("with a missing value or a repeated rsID" = n("rows") - n("kept")), mrapss = c("with a missing value" = n("rows") - n("kept")))
+      w <- w[is.finite(w) & w > 0]; lost <- n("rows") - n("kept")
+      out[tr] <- if (lost <= 0) sprintf("%s, all %s", tr, fm(n("rows"))) else sprintf("%s, %s of %s (left out: %s)", tr, fm(n("kept")), fm(n("rows")), if (length(w)) paste(fm(w), names(w), collapse = ", ") else fm(lost))
+      if (method == "mrlap" && startsWith(as.character(j$positions %||% "")[1], "from the 1000 Genomes")) moved <- c(moved, tr) } }
+  if (!length(out)) return(character())
+  paste0("Variants prepared for ", nm, ": ", paste(out, collapse = "; "), ".",
+         if (length(moved)) sprintf(" The positions for %s were taken from the 1000 Genomes panel (GRCh37) by rsID, because the genome build of the data was not GRCh37 or was not stated.", paste(moved, collapse = " and ")) else "")
+}
 .scale_recipe_write <- function(dir, rec) atomic_write_text(file.path(dir, "recipe.json"), jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA))
 #' Round 135 (A-442): a conversion writes the description of the dataset and swaps its tables one after the other. A run that read the dataset
 #' in between had the old numbers under the new scale, without a message. While the swap runs a mark is in the folder and readers wait for

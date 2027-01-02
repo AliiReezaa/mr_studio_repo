@@ -462,7 +462,7 @@ Build your publication package. Choose any of:
 | Item | What it is |
 |---|---|
 | Full report | Summary table, methods, results, figures, limitations and references |
-| Figures | The study design diagram (Figure 1), then forest and scatter plots for every pair, at your journal's column width |
+| Figures | The study design diagram (Figure 1), then forest and scatter plots for every pair, at your journal's column width. Diagrams (study design, graphical abstract, SNP flow, instrument map, robustness grid) are drawn for two columns, at most 174 mm wide, or the width you choose if that is larger, because their text would be too small in one column |
 | Supplement workbook | Estimates, settings and the instruments of every pair |
 | Draft Methods, Results and Limitations | Filled with your numbers and settings, ready to edit |
 | STROBE-MR checklist | All 20 items, each marked as filled from your study, partly filled, or for you to write |

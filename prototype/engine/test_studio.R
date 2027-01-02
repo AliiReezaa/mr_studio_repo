@@ -12758,4 +12758,52 @@ if (nzchar(Sys.which("node"))) expect("Round 145 I-556: variants found by a gene
     const a = vGroups('k', g, o); S.vg.k.q = 'sortilin'; const b = vGroups('k', g, o); S.vg.k.q = ''; const c = vGroups('k', [{ name: 'Mixed', ids: ['rs9', 'rs1'], why: {} }], o);
     console.log(JSON.stringify([/2 variants, none of them in this analysis/.test(a), !/0 variants/.test(a), / disabled/.test(a), /1 variant, none of them in this analysis/.test(b), /1 variant,.*; 1 more not in this analysis/.test(c)]));)---")
   identical(utils::tail(o556, 1), "[true,true,true,true,true]") })
+expect("Round 146 A-619: every method that reads the complete GWAS says how many variants it got and why the others were left out", {
+  sd <- tempfile("r146"); ok <- logical()
+  d <- data.frame(snp = paste0("rs", 1:6), chr = c(1, 1, 6, 1, NA, 1), pos = c(10, 20, 30000000, 40, NA, 60), ea = "A", oa = "G", eaf = 0.3, beta = c(0.1, 0.2, 0.1, NA, 0.1, 0.1), se = 0.01, n = 1000, stringsAsFactors = FALSE)
+  put <- function(m, led, ext = "tsv", tr = "BMI") { rel <- file.path("02_datasets", m); dir.create(file.path(sd, rel), recursive = TRUE, showWarnings = FALSE); dir.create(file.path(sd, "04_across_pairs", m), recursive = TRUE, showWarnings = FALSE)
+    writeLines(jsonlite::toJSON(c(list(trait = tr, dataset_sha256 = "x"), led), auto_unbox = TRUE), file.path(sd, rel, "bmi_preparation.json"))
+    writeLines(sprintf("TRAITS <- c(\"02_datasets/%s/bmi.%s.gz\", \"02_datasets/%s/gone.%s.gz\")", m, ext, m, ext), file.path(sd, "04_across_pairs", m, "p1.R")) }
+  m1 <- suppressWarnings(mrlap_prepare(d, NULL)); put("mrlap", attr(m1, "ledger")); a <- prep_note(sd, "p1", "mrlap")
+  m2 <- mrlap_prepare(d, data.frame(chr = 1, pos = 11:14, snp = paste0("rs", 1:4)), use_file_pos = FALSE); put("mrlap", attr(m2, "ledger")); b <- prep_note(sd, "p1", "mrlap")
+  put("cause", attr(cause_prepare(rbind(d, d[1, ])), "ledger")); cc <- prep_note(sd, "p1", "cause")
+  put("mrapss", attr(mrapss_prepare(d), "ledger")); ap <- prep_note(sd, "p1", "mrapss")
+  put("ldsc", attr(ldsc_munge(d, data.frame(SNP = paste0("rs", 1:5), A1 = c("A", "C", "A", "A", "A"), A2 = c("G", "T", "G", "G", "G"), stringsAsFactors = FALSE)), "ledger"), "sumstats"); ld <- prep_note(sd, c("p1", "p1"), "ldsc")
+  put("lhcmr", attr(lhcmr_prepare(d, data.frame(RSID = paste0("rs", 1:5), CHR = c(1, 1, 6, 1, 1), POS = c(10, 20, 30000000, 40, 50), stringsAsFactors = FALSE)), "ledger")); lh <- prep_note(sd, "p1", "lhcmr")
+  put("mrapss", attr(mrapss_prepare(d[1:3, ]), "ledger")); al <- prep_note(sd, "p1", "mrapss")
+  got <- c(a, b, cc, ap, ld, lh, al)
+  want <- c("Variants prepared for MRlap: BMI, 4 of 6 (left out: 1 without a GRCh37 position, 1 with another missing value).",
+    "Variants prepared for MRlap: BMI, 3 of 6 (left out: 2 without a GRCh37 position, 1 with another missing value). The positions for BMI were taken from the 1000 Genomes panel (GRCh37) by rsID, because the genome build of the data was not GRCh37 or was not stated.",
+    "Variants prepared for CAUSE: BMI, 5 of 7 (left out: 2 with a missing value or a repeated rsID).",
+    "Variants prepared for MR-APSS: BMI, 5 of 6 (left out: 1 with a missing value).",
+    "Variants prepared for LD score regression: BMI, 3 of 6 (left out: 1 not in the HapMap3 list, 1 with alleles that differ from that list, 1 with a low or missing sample size or a missing effect).",
+    "Variants prepared for LHC-MR: BMI, 3 of 6 (left out: 1 not in the LD file of its authors, 1 in the HLA region, 1 with a missing value).",
+    "Variants prepared for MR-APSS: BMI, all 3.")
+  if (!identical(got, want)) print(setdiff(got, want))
+  none <- length(prep_note(sd, "p9", "mrlap")) == 0L && length(prep_note(tempfile("r146n"), "p1", "cause")) == 0L
+  file.create(file.path(sd, "04_across_pairs", "mrapss", "p1_results.csv")); pr <- list(list(folder = "p1"), list(folder = "p2"), list(folder = "mv", mv = TRUE))
+  rep <- identical(.prep_notes(list(dir = sd), pr, "mrapss"), want[7]) && length(.prep_notes(list(dir = sd), pr, "cause")) == 0L
+  unlink(sd, recursive = TRUE); identical(got, want) && none && rep })
+expect("Round 146 A-619: the report and the five answers of the engine carry the note", {
+  rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n"); ap <- paste(readLines(file.path(args_dir, "app.R"), warn = FALSE), collapse = "\n"); cnt <- function(x, s) lengths(regmatches(s, gregexpr(x, s, fixed = TRUE)))
+  all(vapply(c("LDSC", "LHCMR", "MRLAP", "MRAPSS", "CAUSE"), function(k) cnt(sprintf("%s_METHODS_TEXT, .prep_notes(h, pairs, \"%s\"))", k, tolower(k)), rc) == 1L, TRUE)) &&
+    identical(vapply(c("ldsc", "lhcmr", "mrlap", "mrapss", "cause"), function(k) cnt(sprintf("a$folder, \"%s\"), collapse", k), ap), 1L), c(ldsc = 2L, lhcmr = 1L, mrlap = 1L, mrapss = 1L, cause = 1L)) })
+if (nzchar(Sys.which("node"))) expect("Round 146 A-619: the note stands beside the result of all five methods, with and without an LD reference, and is absent when nothing was prepared", {
+  o619 <- r118_node("const R = { prep: 'Variants <prepared>' };
+    eval(grab('prepNote') + grab('ldrefNote'));
+    const own = ['mrlapSection', 'mrapssSection', 'causeSection', 'ldscSection'].map((f) => /ldrefNote\\(R\\)/.test(grab(f))), lh = /prepNote\\(R\\)/.test(grab('lhcmrSection'));
+    console.log(JSON.stringify(own.concat([lh, /Variants &lt;prepared/.test(ldrefNote(R)), /LD reference: EUR/.test(ldrefNote({ prep: 'kept 3', ldref: { reference: 'EUR' } })) && /kept 3/.test(ldrefNote({ prep: 'kept 3', ldref: { reference: 'EUR' } })), ldrefNote({}) === '' && ldrefNote(null) === ''])));")
+  identical(utils::tail(o619, 1), "[true,true,true,true,true,true,true,true]") })
+if (nzchar(Sys.which("node"))) expect("Round 146 A-620: without the tick at Figures the Publish page says that they are still written while the report or the draft text is chosen", {
+  o620 <- r118_node("const S = { xsel: [] };
+    eval(grab('figsStay'));
+    const t = (x, k, sel) => { S.xsel = x; return figsStay(k, sel).replace(/<[^>]+>/g, ''); };
+    console.log(JSON.stringify([t(['report', 'text'], 'figs', false), t(['report'], 'figs', false), t(['text', 'tables'], 'figs', false), t(['tables', 'refs'], 'figs', false), t(['report', 'figs'], 'figs', true), t(['report'], 'tables', false), /d\\[2\\] \\+ figsStay\\(d\\[0\\], sel\\)/.test(grab('vExport'))]));")
+  identical(utils::tail(o620, 1), "[\". Still written, because the full report and the draft text need them.\",\". Still written, because the full report needs them.\",\". Still written, because the draft text needs them.\",\"\",\"\",\"\",true]") })
+expect("Round 146 A-621: a diagram is at most 174 mm wide, or as wide as the chosen width if that is larger, keeps its shape and is never enlarged", {
+  f <- fig_text(fig_rect(fig_new(520, 260), 10, 10, 500, 240), 260, 130, "text", adj = 0.5); w <- function(mm) { b <- tempfile("d621"); z <- fig_write_spec(b, f, .diagram_mm(mm)); x <- paste(readLines(paste0(b, ".svg"), n = 3L, warn = FALSE), collapse = " "); unlink(z)
+    as.numeric(regmatches(x, regexec("<svg[^>]* width=[\"']([0-9.]+)[^0-9].* height=[\"']([0-9.]+)", x))[[1]][2:3]) }
+  a <- w(84); b <- w(180); d <- w(250); rc <- paste(readLines(file.path(args_dir, "report_core.R"), warn = FALSE), collapse = "\n")
+  mm <- function(v) v[1] * 25.4 / 72; abs(mm(a) - 174) < 0.5 && abs(mm(b) - 180) < 0.5 && abs(mm(d) - 183.4) < 0.5 && all(abs(c(a[1] / a[2], b[1] / b[2], d[1] / d[2]) - 2) < 0.02) &&
+    lengths(regmatches(rc, gregexpr(", .diagram_mm(wmm))", rc, fixed = TRUE))) == 5L && identical(unname(fig_mm(f)[["w"]]), 520 * 25.4 / 72) })
 cat(sprintf("\n%d passed, %d failed\n", n_pass, n_fail)); cat(sprintf("%d groups of tests skipped\n", n_skip)); cat(sprintf("%d tests cannot run on this system\n", n_away)); if (n_fail) quit(status = 1)

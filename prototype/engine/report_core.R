@@ -934,6 +934,10 @@ under_text <- function(ctxs) {
   sprintf("The variants of %s varied less than expected by chance (Cochran's Q below its degrees of freedom). The standard error%s of %s %s of the original R package%s, which can then be smaller than in a fixed-effect model, whereas the default IVW and MR-Egger do not go below it; a narrower interval of %s here does not mean a more precise estimate.",
     .plain_and(unique(vapply(z, `[[`, "", "pair"))), if (length(m) == 1L) "" else "s", .plain_and(m), if (length(m) == 1L) "is that" else "are those", if (length(m) == 1L) "" else "s", if (length(m) == 1L) "this method" else "these methods")
 }
+# Round 146 (A-619): the variants each complete-GWAS method got and those left out, for the Methods text; only pairs with a result
+.prep_notes <- function(h, pairs, method) { fo <- unique(unlist(lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) p$folder)))
+  fo <- fo[file.exists(file.path(h$dir, "04_across_pairs", method, paste0(fo, "_results.csv")))]
+  if (length(fo) && exists("prep_note")) prep_note(h$dir, fo, method) else character() }
 report_text <- function(ctxs, study_name) {
   mvx <- Filter(function(cx) isTRUE(cx$mv), ctxs); uni <- Filter(function(cx) !isTRUE(cx$mv), ctxs)
   txt <- if (length(uni)) .report_text_uni(uni, study_name) else list(methods = sub("run in MR Studio,", sprintf("run in MR Studio %s,", .mrs_ver()), MV_INTRO_TEXT, fixed = TRUE), results = character(), limitations = "Of the three core MR assumptions, relevance was examined with the conditional strength of the instruments. Independence from confounders, and no effect of the variants on the outcome except through the exposures, cannot be proven from summary data.",
@@ -1580,18 +1584,18 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
   if (any(vapply(pairs, function(p) isTRUE(p$rev), TRUE))) txt$methods <- c(txt$methods, "The study was bidirectional: each pair was also analysed in the reverse direction as a separate two-sample MR, with the instruments of the outcome trait and their effects looked up in the exposure trait.")   # Round 95
   if (length(bcm)) { txt$methods <- c(txt$methods, BIDIR_CML_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(bcm, bidir_cml_text))) }
   lds <- if (exists("ldsc_pair_read")) Filter(Negate(is.null), lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) tryCatch(ldsc_pair_read(h, p), error = function(e) NULL))) else list()   # Round 64
-  if (length(lds)) { txt$methods <- c(txt$methods, LDSC_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(lds, ldsc_text))) }
+  if (length(lds)) { txt$methods <- c(txt$methods, LDSC_METHODS_TEXT, .prep_notes(h, pairs, "ldsc")); txt$results <- c(txt$results, unlist(lapply(lds, ldsc_text))) }
   lhc <- if (exists("lhcmr_pair_read")) Filter(Negate(is.null), lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) tryCatch(lhcmr_pair_read(h, p), error = function(e) NULL))) else list()   # Round 65
-  if (length(lhc)) { txt$methods <- c(txt$methods, LHCMR_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(lhc, lhcmr_text))) }
+  if (length(lhc)) { txt$methods <- c(txt$methods, LHCMR_METHODS_TEXT, .prep_notes(h, pairs, "lhcmr")); txt$results <- c(txt$results, unlist(lapply(lhc, lhcmr_text))) }
   bj <- c(if (length(bcm)) "bidirectional MR-cML", if (length(lhc)) "LHC-MR")   # Round 134 (A-091)
   if (length(bj)) { txt$limitations[txt$limitations == BIDIR_LIMITS_TEXT] <- bidir_limits_text(bj)
     txt$limitations <- sub("by estimating each pair in both directions (reverse MR).", sprintf("by estimating each pair in both directions (reverse MR) and by %s.", .and_join(bj)), txt$limitations, fixed = TRUE) }
   mlp <- if (exists("mrlap_pair_read")) Filter(Negate(is.null), lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) tryCatch(mrlap_pair_read(h, p), error = function(e) NULL))) else list()   # Round 68
-  if (length(mlp)) { txt$methods <- c(txt$methods, MRLAP_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(mlp, mrlap_text))) }
+  if (length(mlp)) { txt$methods <- c(txt$methods, MRLAP_METHODS_TEXT, .prep_notes(h, pairs, "mrlap")); txt$results <- c(txt$results, unlist(lapply(mlp, mrlap_text))) }
   aps <- if (exists("mrapss_pair_read")) Filter(Negate(is.null), lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) tryCatch(mrapss_pair_read(h, p), error = function(e) NULL))) else list()   # Round 69
-  if (length(aps)) { txt$methods <- c(txt$methods, MRAPSS_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(aps, mrapss_text))) }
+  if (length(aps)) { txt$methods <- c(txt$methods, MRAPSS_METHODS_TEXT, .prep_notes(h, pairs, "mrapss")); txt$results <- c(txt$results, unlist(lapply(aps, mrapss_text))) }
   cau <- if (exists("cause_pair_read")) Filter(Negate(is.null), lapply(Filter(function(p) !isTRUE(p$mv) && !is.null(p$folder), pairs), function(p) tryCatch(cause_pair_read(h, p), error = function(e) NULL))) else list()   # Round 70
-  if (length(cau)) { txt$methods <- c(txt$methods, CAUSE_METHODS_TEXT); txt$results <- c(txt$results, unlist(lapply(cau, cause_text))); txt$limitations <- c(txt$limitations, unlist(lapply(cau, cause_ties_text))) }
+  if (length(cau)) { txt$methods <- c(txt$methods, CAUSE_METHODS_TEXT, .prep_notes(h, pairs, "cause")); txt$results <- c(txt$results, unlist(lapply(cau, cause_text))); txt$limitations <- c(txt$limitations, unlist(lapply(cau, cause_ties_text))) }
   txt$methods <- gsub("of which 1 were absent", "of which 1 was absent", txt$methods, fixed = TRUE)   # Round 100: grammar
   # Round 100, Round 134 (A-106): the overlap limitation names the methods across pairs that allow for overlap (the old replacement looked for words that had changed)
   adj <- c(if (length(mlp)) "MRlap", if (length(aps)) "MR-APSS", if (length(cau)) "CAUSE", if (length(lhc)) "LHC-MR"); if (length(adj)) txt$limitations <- overlap_across_text(txt$limitations, adj)
@@ -1635,9 +1639,9 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
     dir.create(file.path(pk, "figures"), showWarnings = FALSE)
     for (ns in FIG_NAMESPACES) suppressWarnings(requireNamespace(ns, quietly = TRUE))   # Round 109: the same loaded packages for every figure, whatever ran before
     fig_warmup()
-    dagf <- if (dag_on) tryCatch(fig_write_spec(file.path(pk, "figures", "study_design"), design_fig(dsp)), error = function(e) { note <<- c(note, paste("The study design figure was not drawn:", conditionMessage(e))); character() }) else character()   # Round 119 (I-133)
+    dagf <- if (dag_on) tryCatch(fig_write_spec(file.path(pk, "figures", "study_design"), design_fig(dsp), .diagram_mm(wmm)), error = function(e) { note <<- c(note, paste("The study design figure was not drawn:", conditionMessage(e))); character() }) else character()   # Round 119 (I-133)
     for (f in dagf) add(f)
-    gaf <- if (length(txt$plain)) tryCatch({ g <- graphical_abstract_fig(ctxs, rvc, if (dag_on) dsp else NULL, med = med); if (is.null(g)) character() else fig_write_spec(file.path(pk, "figures", "graphical_abstract"), g) }, error = function(e) { note <<- c(note, paste("The graphical abstract was not drawn:", conditionMessage(e))); character() }) else character()   # Round 119 (I-155)
+    gaf <- if (length(txt$plain)) tryCatch({ g <- graphical_abstract_fig(ctxs, rvc, if (dag_on) dsp else NULL, med = med); if (is.null(g)) character() else fig_write_spec(file.path(pk, "figures", "graphical_abstract"), g, .diagram_mm(wmm)) }, error = function(e) { note <<- c(note, paste("The graphical abstract was not drawn:", conditionMessage(e))); character() }) else character()   # Round 119 (I-155)
     for (f in gaf) add(f)
     if (dag_on && !length(dagf)) { dag_on <- FALSE; txt$methods <- txt$methods[txt$methods != dag_m]; txt$dag_legend <- NULL; txt$legends <- .fig_renumber(txt$legends, -1L) }   # Round 119 (I-133): no diagram drawn, so no Figure 1 is cited and the numbering goes back
     FIG_REC$on <- TRUE; FIG_REC$items <- list()   # Round 109: record the figures for the figures script of each pair
@@ -1683,16 +1687,16 @@ build_package <- function(h, items, width_mm = 180, pub = NULL, pairs = NULL, jo
         if (length(vf)) { sx[[length(sx) + 1L]] <- list(key = "study_volcano", files = vf, caption = sprintf("Volcano plot of the %d primary tests: IVW estimate against -log10(P). The dashed line is the Bonferroni threshold (0.05 / %d), the dotted line P = 0.05; tests below the Bonferroni threshold are orange and named where there is room, the smallest P values first; the supplement workbook (sheet Multiple testing) lists all tests.", nrow(mtd), nrow(mtd)), h = volcano_mm(wmm)); for (f in vf) add(f) } }
       for (z in palx) if (NROW(z$rows) > 1) { pf <- .fig_write(file.path(pk, "figures", paste0("palindromic_", gsub("[^A-Za-z0-9]", "_", z$folder))), wmm, max(40, 18 + 9 * nrow(z$rows)), function() draw_pal_forest(z$rows))
         if (length(pf)) { sx[[length(sx) + 1L]] <- list(key = paste0("pal_", z$folder), files = pf, caption = sprintf("IVW estimate of %s on %s with the palindromic variants handled in different ways: primary (%s) and each sensitivity set, with %s confidence intervals and the number of variants used.", z$ex, z$out, z$primary, "95%"), h = max(40, 18 + 9 * nrow(z$rows))); for (f in pf) add(f) } }
-      for (gd in grids) { glv <- (gd$cx$ce$ci_level %||% 0.95)[1]; gf <- grid_figure(gd$tb, gd$varied, glv, identical(gd$cx$ce$scale[1], "log_or")); gw <- if (!is.null(gf)) fig_write_spec(file.path(pk, "figures", paste0("robustness_grid_", gsub("[^A-Za-z0-9]", "_", gd$cx$p$folder))), gf) else character()   # Round 119 (I-147)
+      for (gd in grids) { glv <- (gd$cx$ce$ci_level %||% 0.95)[1]; gf <- grid_figure(gd$tb, gd$varied, glv, identical(gd$cx$ce$scale[1], "log_or")); gw <- if (!is.null(gf)) fig_write_spec(file.path(pk, "figures", paste0("robustness_grid_", gsub("[^A-Za-z0-9]", "_", gd$cx$p$folder))), gf, .diagram_mm(wmm)) else character()   # Round 119 (I-147)
         if (length(gw)) { sx[[length(sx) + 1L]] <- list(key = paste0("grid_", gd$cx$p$folder), files = gw, h = fig_mm(gf)[["h"]], caption = sprintf("Robustness grid (specification curve) of %s on %s: the IVW estimate and its %s confidence interval for each of the %d combinations of instrument-selection choices that finished, sorted by the estimate; the main analysis is in red. Below, the choices used by each combination.", disp_name(gd$cx$p$exName), disp_name(gd$cx$p$outName), .pct(glv), gd$s$ok)); for (f in gw) add(f) } }
       gn_ <- tryCatch(genes_cached(h$dir), error = function(e) list())   # Round 119 (I-134, I-135): SNP flow and instrument Manhattan of every pair, from the figure-spec writer
       for (cx in ctxs) { if (isTRUE(cx$simulated)) next; fo <- gsub("[^A-Za-z0-9]", "_", cx$p$folder %||% "pair"); fl <- tryCatch(snp_flow(cx$ledger, nrow(cx$kept), og = cx$src_x$og$params, labels = cx$labels), error = function(e) { note <<- c(note, sprintf("The flow of the variants of %s -> %s was not drawn: %s", cx$p$exName, cx$p$outName, conditionMessage(e))); NULL })   # Round 143 (I-551): never left out without a word
-        if (!is.null(fl)) { ff <- fig_write_spec(file.path(pk, "figures", paste0("snp_flow_", fo)), flow_fig(fl)); if (length(ff)) sx[[length(sx) + 1L]] <- list(key = paste0("flow_", fo), files = ff, w = fig_mm(flow_fig(fl))[["w"]], h = fig_mm(flow_fig(fl))[["h"]],
+        if (!is.null(fl)) { ff <- fig_write_spec(file.path(pk, "figures", paste0("snp_flow_", fo)), flow_fig(fl), .diagram_mm(wmm)); if (length(ff)) sx[[length(sx) + 1L]] <- list(key = paste0("flow_", fo), files = ff, w = fig_mm(flow_fig(fl))[["w"]], h = fig_mm(flow_fig(fl))[["h"]],
           caption = sprintf("Flow of the genetic variants from %s to the instruments used for %s -> %s, with the number removed and the reason at each step (STROBE-MR item 10a). The primary analysis keeps every final instrument; variants removed for sensitivity analyses are listed with those analyses.%s", disp_name(cx$p$exName), disp_name(cx$p$exName), disp_name(cx$p$outName), if (isFALSE(fl$ok)) " The counts recorded do not add up to the final instruments; see the SNP flow sheet." else "")); for (f in ff) add(f) }
         # Round 143 (I-551): the map shows one exposure, so a pair with several exposures has none; any other reason is a note of the package
         md <- if (isTRUE(cx$p$mv) || !is.null(cx$p$med)) NULL else tryCatch(manhattan_data(cx$pay$variants %||% list(), cx$ledger$pos, gn_), error = function(e) { note <<- c(note, sprintf("The map of the instruments of %s -> %s was not drawn: %s", cx$p$exName, cx$p$outName, conditionMessage(e))); NULL })
         if (!is.null(md) && nrow(md)) { b <- tryCatch(ds_identity(as.character(unlist(cx$p$ex))[1])$build %||% "GRCh37", error = function(e) "GRCh37"); b <- if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37"; mf <- manhattan_fig(md, b, cx$ledger$threshold %||% 5e-8)
-          mw <- fig_write_spec(file.path(pk, "figures", paste0("instrument_map_", fo)), mf); if (length(mw)) sx[[length(sx) + 1L]] <- list(key = paste0("manh_", fo), files = mw, h = fig_mm(mf)[["h"]],
+          mw <- fig_write_spec(file.path(pk, "figures", paste0("instrument_map_", fo)), mf, .diagram_mm(wmm)); if (length(mw)) sx[[length(sx) + 1L]] <- list(key = paste0("manh_", fo), files = mw, h = fig_mm(mf)[["h"]],
             caption = sprintf("Instruments of %s by chromosome position (%s) and exposure P-value (-log10), chromosomes in alternating blues. Filled points were used for %s; open grey points were removed before the analysis. The red dashed line is the genome-wide threshold (P = 5e-8)%s.%s%s", disp_name(cx$p$exName), b, disp_name(cx$p$outName), if (abs(log10(cx$ledger$threshold %||% 5e-8) - log10(5e-8)) > 1e-6 && as.numeric(cx$ledger$threshold) < 1) sprintf("; the grey dashed line is the instrument threshold (P < %s)", format(cx$ledger$threshold)) else "",
               if (any(nzchar(md$gene))) " Italic labels give the nearest gene of each instrument (Ensembl VEP), strongest first where space allows: black kept, red removed." else "",
               if (any(md$p <= 1.01e-200)) " Points at 200 or above have P values at or below the smallest value the source stores (1e-200)." else "")); for (f in mw) add(f) } }
@@ -3401,7 +3405,10 @@ fig_draw <- function(f) { op <- graphics::par(mar = c(0, 0, 0, 0), xpd = NA); on
     pts = graphics::points(it$x, it$y, col = it$col, bg = ifelse(it$fill, it$col, NA), pch = ifelse(it$shape == "triangle", ifelse(it$fill, 17, 2), ifelse(it$shape == "square", ifelse(it$fill, 15, 0), ifelse(it$fill, 16, 1))), cex = it$r * k / 2.5 * 0.7))
   invisible() }
 fig_mm <- function(f) c(w = f$w * 25.4 / 72, h = f$h * 25.4 / 72)
-fig_write_spec <- function(base, f) { m <- fig_mm(f); .fig_write(base, m[["w"]], m[["h"]], function() fig_draw(f)) }
+# Round 146 (A-621): diagrams have a width of their own (166 to 183 mm). In the package they are at most as wide as the chosen two-column width, and never
+# narrower than 174 mm, the narrowest two-column width of the publishers listed, because their text would be too small in one column.
+.diagram_mm <- function(width_mm) max(174, width_mm)
+fig_write_spec <- function(base, f, max_mm = Inf) { m <- fig_mm(f); m <- m * min(1, max_mm / m[["w"]]); .fig_write(base, m[["w"]], m[["h"]], function() fig_draw(f)) }
 .fig_wrap <- function(s, n = 34) { w <- .wrap_n(s, n); if (!length(w)) "" else w }
 
 # ---- Round 119 (I-135): SNP flow of one pair, STROBE-MR style, from the instrument ledger; numbers come from the same counts as the tables ----
