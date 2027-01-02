@@ -276,7 +276,7 @@ BG_ACTIONS$pop_closest <- function(h, a, ev) {   # Round 119 (I-130): closest 10
             k <- data.frame(variant_id = vapply(v, function(z) as.character(z$id), ""), ea = vapply(v, function(z) as.character(z$ea %||% NA), ""), eaf_x = vapply(v, function(z) as.numeric(z$eafx %||% NA), 0), eaf_y = vapply(v, function(z) as.numeric(z$eafy %||% NA), 0), stringsAsFactors = FALSE)
             r <- tryCatch(pop_closest(h$dir, k, offline = isTRUE(settings_read()$offline)), error = function(e) list(error = conditionMessage(e))); if (!is.null(r$error)) msgs <- c(msgs, r$error); if (!is.null(r$x) || !is.null(r$y)) out[[p$folder]] <- r }
           sc <- ui_state_get(h$con, "pop_closest") %||% list(); for (f in names(out)) sc[[f]] <- out[[f]]; ui_state_set(h$con, "pop_closest", sc)
-          ev("popclose", ok = length(out) > 0, data = sc, msg = paste(c(if (length(out)) sprintf("Closest 1000 Genomes subpopulations found for %d pair(s) from the instruments' effect-allele frequencies (Ensembl, saved in the study).", length(out)) else "No pair had three or more instruments with rsIDs and frequencies on both sides.", unique(msgs)), collapse = " "))
+          ev("popclose", ok = length(out) > 0, data = sc, msg = paste(c(if (length(out)) sprintf("Closest 1000 Genomes subpopulations found for %d pair(s) from the instruments' effect-allele frequencies (Ensembl, saved in the study).", length(out)) else if (!length(msgs)) "No pair had three or more instruments with rsIDs and frequencies on both sides.", unique(msgs)), collapse = " "))
         }
 
 BG_ACTIONS$screen_run <- function(h, a, ev) {   # Round 119 (I-118): instrument screen for other traits of one pair (or a typed list, gene or region)
@@ -301,7 +301,7 @@ BG_ACTIONS$mediation <- function(h, a, ev) { t <- "mediation"   # Round 57: writ
 BG_ACTIONS$bidir_cml <- function(h, a, ev) { t <- "bidir_cml"   # Round 63: bidirectional constrained maximum likelihood over each forward/reverse couple
           req(h); if (!requireNamespace("BiDirectCausal", quietly = TRUE)) { ev("bidir_cml", rows = list(), msg = "BiDirectCausal is not installed in this runtime."); return() }
           .say("Bidirectional MR-cML: estimating both directions together for each pair of traits", "Fitting both directions jointly allows for the reverse effect when estimating each one.")
-          res <- bidir_cml_run(h, ui_state_get(h$con, "pairs") %||% list())
+          res <- bidir_cml_run(h, ui_state_get(h$con, "pairs") %||% list(), reuse = TRUE, max_s = if (isTRUE(a$go)) Inf else BIDIR_CML_AUTO_S)   # Round 146 (A-733): a saved result is shown, not calculated again each time the study is opened
           ev("bidir_cml", rows = unlist(lapply(names(res), function(k) { r <- res[[k]]; if (!is.data.frame(r)) return(list())
             lapply(seq_len(nrow(r)), function(i) c(list(forward = k, scale_stale = as.list(attr(r, "scale_stale") %||% character()), was = attr(r, "was") %||% ""), as.list(r[i, , drop = FALSE]))) }), recursive = FALSE), errors = Filter(Negate(is.data.frame), res))   # Round 119 (I-296): scale_stale
         }
@@ -341,7 +341,7 @@ BG_ACTIONS$facts <- function(h, a, ev) {   # Round 119 (I-388): the Check step's
             if (length(unlist(p[[1]])) > 1) mv_pair_facts(p[[1]], p[[2]], pt, mi) else pair_facts(p[[1]], p[[2]], pt, mi, genes = if (!is.null(h)) tryCatch(genes_cached(h$dir), error = function(e) list()) else list()) }, error = function(e) list(error = conditionMessage(e))))   # Round 50: MVMR pairs
           kept <- Filter(function(x) is.null(x$error), f); if (nzchar(a$rds %||% "")) saveRDS(kept, a$rds)
           .say("Running the checks: instrument strength (F statistics), ancestry, sample overlap, units, palindromic variants, allele frequencies and the direction of effect", "Each check is shown with what it means; items marked REVIEW do not stop the study and are written into the limitations.")
-          ev("facts", sid = a$sid, facts = f, feas = feasibility(Filter(function(x) !isTRUE(x$mv), kept), run_params(a$params %||% list()), if (!is.null(h)) overlap_get(h) else list(), kind = a$kind))
+          ev("facts", sid = a$sid, facts = f, check = check_opts_for(h, a), check_auto = tryCatch(mv_ex_clump(action_mv_ex(h, a)), error = function(e) NULL), feas = feasibility(Filter(function(x) !isTRUE(x$mv), kept), run_params(a$params %||% list()), if (!is.null(h)) overlap_get(h) else list(), kind = a$kind))
 }
 BG_ACTIONS$med_prepare <- function(h, a, ev) {   # Round 72c: the mediators of a mediation study in both forms, and its multivariable sets, from OpenGWAS where needed; Round 119 (I-388): in the background
           r <- tryCatch(c(mediation_prepare(a$x, unlist(a$ms), a$y, ogw_token_get(), isTRUE(settings_read()$offline)), list(ok = TRUE)), error = function(e) list(ok = FALSE, msg = conditionMessage(e)))
@@ -416,11 +416,12 @@ BG_ACTIONS$ldsc <- function(h, a, ev) { t <- "ldsc"
             prev <- vapply(1:2, function(i) suppressWarnings(as.numeric(a$prev[[i]] %||% NA)), 0)
             tryCatch(ldsc_pair_run(h, p, a$source, prev, accept = a$accept), error = function(e) e) }
           if (inherits(res, "error")) { ev("ldsc", folder = a$folder, rows = list(), msg = conditionMessage(res), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(h, p, "ldsc")); return() }
-          ev("ldsc", folder = a$folder, rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else ldsc_text(res), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(h, p, "ldsc"))
+          ev("ldsc", folder = a$folder, rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else ldsc_text(res), prep = if (is.null(res)) "" else paste(prep_note(h$dir, a$folder, "ldsc"), collapse = " "), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(h, p, "ldsc"))
         }
 
 BG_ACTIONS$run_pair <- function(h, a, ev) { t0 <- Sys.time()
-  pair_done <- function(...) { t1 <- Sys.time(); ev("pair_done", ..., build = mrs_version_text(), started = format(t0, "%H:%M:%S"), finished = format(t1, "%H:%M:%S"), secs = round(as.numeric(difftime(t1, t0, units = "secs")))) }
+  pair_done <- function(...) { t1 <- Sys.time(); v <- list(...); if (is.character(v$msg)) v$msg <- msg_clean(v$msg)   # Round 146 (A-751): the file and the reason
+    do.call(ev, c(list("pair_done"), v, list( build = mrs_version_text(), started = format(t0, "%H:%M:%S"), finished = format(t1, "%H:%M:%S"), secs = round(as.numeric(difftime(t1, t0, units = "secs")))))) }
       req(h)
       pt <- .ui_pthr(a$pthr)
       mvp <- length(unlist(a$ex)) > 1   # Round 50: several exposures in one model
@@ -503,6 +504,7 @@ mr_server <- function(engine_dir) {
       later::later(exl_step, 0.05); invisible() }
     run_queue_step <- function() {
       if (is.null(rq$pairs)) return(invisible())
+      if (isTRUE(rq$busy)) return(invisible())   # one pair at a time: the step after the running pair is called by its end
       if (isTRUE(rq$pause) && !isTRUE(rq$stop)) return(invisible())   # continued by run_pause(on = FALSE)
       if (isTRUE(rq$stop) || rq$k > length(rq$pairs)) {
         stopped <- isTRUE(rq$stop) && rq$k <= length(rq$pairs); rq$pairs <- NULL
@@ -513,8 +515,9 @@ mr_server <- function(engine_dir) {
       # Round 83: the pair runs in a background process; its messages reach the screen as it sends them, and the next pair starts when it ends
       job <- tryCatch(bg_start(rq$dir, "run_pair", a, act = "run_all"), error = function(e) e)
       if (inherits(job, "error")) { evs(rq$name, "pair_done", i = a$i, ok = FALSE, msg = conditionMessage(job)); later::later(run_queue_step, 0.05); return(invisible()) }
+      rq$busy <- TRUE
       bg_watch(job, rq$name, on_line = function(ln) if (startsWith(ln, '{"t":"pair_done"') && isTRUE(jsonlite::parse_json(ln)$ok)) rq$ok <- rq$ok + 1L,
-               on_done = function(r) later::later(run_queue_step, 0.05))
+               on_done = function(r) { rq$busy <- FALSE; later::later(run_queue_step, 0.05) })
       invisible()
     }
     # Round 83: background jobs. Their messages are passed on every half second, tagged with their study, so the screen files them under
@@ -570,13 +573,14 @@ mr_server <- function(engine_dir) {
       # Round 136 (A-466): a paused run has pairs without a result, so a package would hold half a run
       if (!is.null(rq$pairs) && identical(rq$dir, d) && isTRUE(rq$pause)) return(ev("package_done", ok = FALSE, msg = "The run of this study is paused, so some pairs have no result yet and the package would hold only a part of the run. Nothing was built. Go to the Run step and press Resume to finish the run, or Stop and keep results to end it there; then build the package."))
       if ((!is.null(rq$pairs) && identical(rq$dir, d) && !isTRUE(rq$pause)) || length(busy_with(d, c("run_pair", SET_JOBS)))) return(ev("package_done", ok = FALSE, msg = "An analysis of this study is still running. Nothing was built; build the package when it ends, so that every table, figure and script comes from the same run."))
+      if (length(busy_with(d, "bidir_cml"))) return(ev("package_done", ok = FALSE, msg = "MR-cML in both directions is still being calculated for this study. Nothing was built; build the package when it ends, so that the report contains it and it is not calculated twice."))   # Round 146 (A-733)
       if (nzchar(mc <- conv_on())) return(ev("package_done", ok = FALSE, msg = mc))
       bg_go("build_package", a) }
     # Round 135 (A-442): the datasets belong to all studies, so none is converted while an analysis of any study runs; else the pairs of one
     # run would use the dataset on two scales
     lib_in_use <- function() { st <- file.path(studies_root(), studies_list())
       on <- st[vapply(st, function(d) length(busy_with(d, c("run_pair", SET_JOBS, "build_package"), 1)) > 0, NA)]; if (!is.null(rq$pairs)) on <- union(on, rq$dir)
-      if (length(on)) sprintf("An analysis of %s is still running. Nothing was changed; do this when it has ended, so that all its pairs use the same values.", paste0("\"", basename(on), "\"", collapse = ", ")) else "" }
+      if (length(on)) sprintf("An analysis of %s is still running or paused. Nothing was changed; do this when it has ended, so that all its pairs use the same values.", paste0("\"", basename(on), "\"", collapse = ", ")) else "" }
     # Round 136 (A-455): the other direction. Before, a run looked only for a conversion of its own study, and a sensitivity analysis and a package for none
     conv_on <- function() { st <- file.path(studies_root(), studies_list())
       if (any(vapply(st, function(d) length(busy_with(d, "scale_convert", 1)) > 0, NA))) "The scale of a dataset is being converted. Nothing was started; start this when the conversion has ended." else "" }
@@ -594,14 +598,14 @@ mr_server <- function(engine_dir) {
     onSessionEnded(function() { isolate(close_study()); remove_commit_all() })   # Round 115: a confirmed removal is finished when the window closes
     # Round 119 (I-145): on a lab server a folder or file is offered as a download instead of being shown on the server's screen
     lab_dl <- function(p) { u <- lab_offer(p); ev("lab_download", url = u, name = utils::URLdecode(basename(u))) }
-    show_path <- function(p) if (lab_mode()) lab_dl(p) else open_in_file_manager(p)
+    show_path <- function(p, root = studies_root()) if (lab_mode()) lab_dl(p) else open_in_file_manager(p, root)
     studies_ev <- function(t = "studies", ...) ev(t, studies = studies_overview(), root = studies_root(), projects = projects_list(), hidden = hidden_counts(), ...)
     lists_ev <- function(t, ...) ev(t, studies = studies_overview(), root = studies_root(), projects = projects_list(), hidden = hidden_counts(), items = library_list(), templates = template_list(), catalogue = catalogue_all(), ...)
     #' Move studies into a project ("" is the studies folder). A study open on screen is closed first, so its files are free on Windows.
     mv_ev <- function(ids, project, undo = FALSE) {
       if (!is.null(rv$h) && study_id(rv$h$dir) %in% ids) close_study()
       moved <- list(); err <- character()
-      for (id in ids) { r <- tryCatch(study_move(id, project), error = function(e) e); if (inherits(r, "error")) err <- c(err, conditionMessage(r)) else if (!identical(r, id)) moved[[length(moved) + 1L]] <- list(from = id, to = r) }
+      for (id in ids) { r <- tryCatch(study_move(id, project), error = function(e) e); if (inherits(r, "error")) err <- c(err, sprintf("\"%s\": %s", basename(id), conditionMessage(r))) else if (!identical(r, id)) moved[[length(moved) + 1L]] <- list(from = id, to = r) }
       studies_ev(info = list(project = project, moved = moved, errors = as.list(err), undo = undo))
     }
     fail <- function(e) ev("error", msg = msg_clean(conditionMessage(e)))
@@ -634,6 +638,7 @@ mr_server <- function(engine_dir) {
       f <- input$mvcovfile
       tryCatch({
         hd <- data.table::fread(f$datapath, nrows = 50L, data.table = FALSE, showProgress = FALSE)
+        if (!any(vapply(hd, is.numeric, TRUE))) stop("No column of numbers was found in this file. Choose a table with one row per person and one column of numbers for each exposure.", call. = FALSE)
         rv$mvcov <- list(path = f$datapath, name = f$name)
         ev("mvcov_head", name = f$name, columns = as.list(names(hd)[vapply(hd, is.numeric, TRUE)]))
       }, error = function(e) { rv$mvcov <- NULL; ev("mvcov_error", msg = conditionMessage(e)) })
@@ -670,7 +675,7 @@ mr_server <- function(engine_dir) {
       a <- input$act; t <- a$t
       old_act <- options(mrstudio.act = t); on.exit({ options(old_act); if (!identical(t, "run_all") && !(t %in% names(BG_ACTIONS))) ev("live_end", act = t) }, add = TRUE)   # Round 80: the screen closes this action's box
       tryCatch(check_opts_use(check_opts_for(rv$h, a)), error = function(e) check_opts_use(NULL))   # Round 121 (I-428, I-430): the open study's instrument settings, or those of the saved pair the action names
-      tryCatch((function() switch(t,
+      tryCatch(io_watch((function() switch(t,
         init = {
           s <- settings_read(); root <- studies_root()
           ev("init", version = mrs_version_text(), lab = if (lab_mode()) list(user = lab_user()) else NULL, settings = s, library = library_list(), templates = template_list(), studies = studies_overview(root), projects = projects_list(root), hidden = hidden_counts(root), problems = as.list(start_problems(root)), catalogue = catalogue_all(), schemas = param_schemas(), root = root, diag = run_diagnostics(root, fast = TRUE), ld = ld_panel_status(), fgjobs = fullgwas_jobs(), speed = tryCatch(speed_read(), error = function(e) NULL))
@@ -732,7 +737,7 @@ mr_server <- function(engine_dir) {
           nm <- clean_study_name(a$name)
           if (!nzchar(nm)) { ev("name_error", msg = "Give the study a name."); return() }
           pj <- as.character(a$project %||% ""); if (!(pj %in% projects_list())) pj <- ""   # Round 115: a new study can start inside a project
-          if (file.exists(file.path(studies_root(), pj, nm))) { ev("name_error", msg = paste0("A study named \"", nm, "\" already exists", if (nzchar(pj)) paste0(" in the project \"", pj, "\"") else "", ". Choose another name, or open it from Studies.")); return() }
+          if (file.exists(file.path(studies_root(), pj, nm))) { ev("name_error", msg = paste0(if (dir.exists(file.path(studies_root(), pj, nm, ".engine"))) "A study named \"" else "A folder or file named \"", nm, "\" already exists", if (nzchar(pj)) paste0(" in the project \"", pj, "\"") else "", if (dir.exists(file.path(studies_root(), pj, nm, ".engine"))) ". Choose another name, or open it from Studies." else ", and it is not a study. Choose another name.")); return() }
           close_study(); h <- studio_new(nm, project = pj); rv$h <- h
           study_plan_save(h, list(kind = a$kind, aim = a$aim %||% "", prereg = isTRUE(a$prereg), question_kind = a$kind))
           tryCatch(open_study_mark(h$dir), error = function(e) NULL); study_msg("study_created", h)
@@ -788,7 +793,7 @@ mr_server <- function(engine_dir) {
         },
         facts = facts_go(a),
         mediation = bg_go("mediation", a),
-        bidir_cml = bg_go("bidir_cml", a),
+        bidir_cml = if (length(busy_with(rv$h$dir, "bidir_cml", 0))) ev("bidir_cml", rows = list(), busy = TRUE, msg = "still being calculated. The result appears here when it ends; you can work elsewhere meanwhile.") else bg_go("bidir_cml", a),   # Round 146 (A-733): never twice at once
         ldsc_status = ev("ldsc_ref", status = ldsc_status()),   # Round 64: LD scores and LD score regression
         ldsc_fetch = { r <- tryCatch(ldsc_fetch_start(), error = function(e) e);   # Round 82: in the background
           if (inherits(r, "error")) ev("error", msg = conditionMessage(r)); ev("ldsc_ref", status = ldsc_status()) },
@@ -801,28 +806,28 @@ mr_server <- function(engine_dir) {
             prev <- vapply(1:2, function(i) suppressWarnings(as.numeric(a$prev[[i]] %||% NA)), 0)
             tryCatch(ldsc_pair_run(rv$h, p, a$source, prev, accept = a$accept), error = function(e) e) }
           if (inherits(res, "error")) { ev("ldsc", folder = a$folder, rows = list(), msg = conditionMessage(res), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(rv$h, p, "ldsc")); return() }
-          ev("ldsc", folder = a$folder, rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else ldsc_text(res), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(rv$h, p, "ldsc"))
+          ev("ldsc", folder = a$folder, rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else ldsc_text(res), prep = if (is.null(res)) "" else paste(prep_note(rv$h$dir, a$folder, "ldsc"), collapse = " "), anc = .pair_ldref(p, "ldsc"), ldref = ldref_read(rv$h, p, "ldsc"))
         },
         mrapss_get = , mrapss_start = {   # Round 69: MR-APSS, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
           r <- if (identical(t, "mrapss_start")) tryCatch({ if (!.pkg_here("MRAPSS")) stop("MRAPSS is not installed in this runtime.", call. = FALSE); if (!.pkg_here("mvtnorm")) stop("MR-APSS needs the package mvtnorm, which is not installed in this runtime. Install the latest MR Studio.", call. = FALSE); mrapss_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- mrapss_pair_read(rv$h, p)
           ev("mrapss", folder = a$folder, job = mrapss_job_read(rv$h, p), anc = .pair_ldref(p, "mrapss"), ldref = ldref_read(rv$h, p, "mrapss"), ldsc_official = ldsc_ref_status()$official, panel = !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), "EUR.bed")),
-             msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrapss_text(res))
+             msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrapss_text(res), prep = if (is.null(res)) "" else paste(prep_note(rv$h$dir, a$folder, "mrapss"), collapse = " "))
         },
         cause_get = , cause_start = {   # Round 70: CAUSE, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
           r <- if (identical(t, "cause_start")) tryCatch({ if (!.pkg_here("cause")) stop("cause is not installed in this runtime.", call. = FALSE); cause_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- cause_pair_read(rv$h, p)
           ev("cause", folder = a$folder, job = cause_job_read(rv$h, p), anc = .pair_ldref(p, "cause"), ldref = ldref_read(rv$h, p, "cause"), panel = !is.na(plink_bin()) && file.exists(file.path(ld_panel_dir(), "EUR.bed")),
-             msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else cause_text(res), ties = if (is.null(res)) "" else paste(cause_ties_text(res), collapse = " "))   # Round 87
+             msg = if (inherits(r, "error")) conditionMessage(r) else "", rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else cause_text(res), prep = if (is.null(res)) "" else paste(prep_note(rv$h$dir, a$folder, "cause"), collapse = " "), ties = if (is.null(res)) "" else paste(cause_ties_text(res), collapse = " "))   # Round 87
         },
         mrlap_get = , mrlap_start = {   # Round 68: MRlap, run in a separate process (minutes)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
           r <- if (identical(t, "mrlap_start")) tryCatch({ if (!.pkg_here("MRlap")) stop("MRlap is not installed in this runtime.", call. = FALSE); mrlap_pair_start(rv$h, p, accept = a$accept) }, error = function(e) e) else NULL
           res <- mrlap_pair_read(rv$h, p)
           ev("mrlap", folder = a$folder, job = mrlap_job_read(rv$h, p), anc = .pair_ldref(p, "mrlap"), ldref = ldref_read(rv$h, p, "mrlap"), ldsc_official = ldsc_ref_status()$official, msg = if (inherits(r, "error")) conditionMessage(r) else "",
-             rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrlap_text(res))
+             rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else mrlap_text(res), prep = if (is.null(res)) "" else paste(prep_note(rv$h$dir, a$folder, "mrlap"), collapse = " "))
         },
         lhcmr_get = , lhcmr_fetch = , lhcmr_start = {   # Round 65: LHC-MR, run in a separate process (one to two hours)
           req(rv$h); p <- Find(function(q) identical(q$folder, a$folder), ui_state_get(rv$h$con, "pairs") %||% list()); if (is.null(p)) return()
@@ -830,7 +835,7 @@ mr_server <- function(engine_dir) {
           res <- lhcmr_pair_read(rv$h, p)
           op <- tryCatch(lhcmr_pair_options(p), error = function(e) NULL); mi <- if (is.null(op)) mem_info() else attr(op, "memory")   # Round 66: only safe settings
           ev("lhcmr", folder = a$folder, status = lhcmr_status(rv$h, p), anc = .pair_ldref(p, "lhcmr"), memory = mi, options = if (is.null(op) || !nrow(op)) list() else lapply(seq_len(nrow(op)), function(i) as.list(op[i, c("workers", "label", "memory_gb", "hours")])), msg = if (inherits(r, "error")) conditionMessage(r) else "",
-             rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else lhcmr_text(res))
+             rows = if (is.null(res)) list() else lapply(seq_len(nrow(res)), function(i) as.list(res[i, , drop = FALSE])), text = if (is.null(res)) "" else lhcmr_text(res), prep = if (is.null(res)) "" else paste(prep_note(rv$h$dir, a$folder, "lhcmr"), collapse = " "))
         },
         mvcov_compute = {   # Round 55: covariances from the chosen individual-level file, for these exposures in model order
           req(rv$h); if (is.null(rv$mvcov)) stop("Choose the individual-level file first.", call. = FALSE)
@@ -905,7 +910,7 @@ mr_server <- function(engine_dir) {
           ev("verify_done", ok = FALSE, msg = "On the lab server only packages in your own studies folder, or a capsule you uploaded, can be checked.") } else {
           jd <- file.path(settings_dir(), "verification_reports"); dir.create(jd, recursive = TRUE, showWarnings = FALSE); unlink(file.path(jd, ".stop")); bg_watch(bg_start(jd, "verify_run", a, act = "verify_run", attach = FALSE), "") },   # Round 119 (I-149): no study needed
         verify_stop = { jd <- file.path(settings_dir(), "verification_reports"); dir.create(jd, recursive = TRUE, showWarnings = FALSE); file.create(file.path(jd, ".stop")) },
-        open_verify = { d <- file.path(settings_dir(), "verification_reports", basename(as.character(a$report %||% ""))); if (nzchar(basename(as.character(a$report %||% ""))) && dir.exists(d)) show_path(d) },
+        open_verify = { d <- file.path(settings_dir(), "verification_reports", basename(as.character(a$report %||% ""))); if (nzchar(basename(as.character(a$report %||% ""))) && dir.exists(d)) show_path(d, dirname(d)) },   # the reports are beside the settings, not in the studies folder
         open_compare = { req(rv$h); d <- normalizePath(file.path(rv$h$dir, "06_comparisons", basename(as.character(a$dir %||% ""))), mustWork = FALSE); if (dir.exists(d)) show_path(d) },
         grid_stop = { if (!is.null(rv$h)) { p <- tryCatch(.grid_pair(rv$h, a$folder), error = function(e) NULL); if (!is.null(p)) { dir.create(grid_dir(rv$h, p), recursive = TRUE, showWarnings = FALSE); file.create(file.path(grid_dir(rv$h, p), "stop")) } } },
         prior_cached = { req(rv$h); r <- tryCatch(prior_study(rv$h$dir, a$ex, a$out, a$med, cache_only = TRUE), error = function(e) NULL); if (!is.null(r)) ev("prior", key = a$key %||% "", ok = TRUE, res = r, cached = TRUE, msg = "") },
@@ -917,7 +922,7 @@ mr_server <- function(engine_dir) {
           X <- locus_cols(ex$data); id <- as.character(a$id %||% ""); k <- if (!is.null(X)) which(as.character(X$variant_id %||% X$rsid %||% rep("", nrow(X))) == id)[1] else NA
           cp <- locus_where(X, k, a$pos); if (is.null(cp)) { ev("locus", key = key, svg = NULL, msg = sprintf("No chromosome position is known for %s, in the exposure dataset or the instrument list.", id)); return(invisible()) }
           b <- ex$recipe$build %||% "GRCh37"; b <- if (isTRUE(grepl("38", b))) "GRCh38" else "GRCh37"; pr <- Filter(function(p) identical(as.character(unlist(p$ex))[1], as.character(a$ex)) && identical(as.character(unlist(p$out))[1], as.character(a$out)), ui_state_get(rv$h$con, "pairs") %||% list())
-          pay <- if (length(pr) && !is.null(pr[[1]]$folder)) tryCatch(pair_payload(rv$h$dir, pr[[1]]$folder), error = function(e) NULL) else NULL; vv <- pay$variants %||% list()
+          pay <- if (length(pr) && !is.null(pr[[1]]$folder)) tryCatch(pair_payload(rv$h$dir, pr[[1]]$folder), error = function(e) NULL) else NULL; vv <- pay$variants %||% list(); if (!length(vv)) vv <- lapply(as.character(unlist(a$ids)), function(z) list(id = z, keep = TRUE))
           d <- locus_data(X, cp$chr, cp$pos, 500, vapply(vv, function(z) as.character(z$id), ""), vapply(Filter(function(z) isTRUE(z$keep), vv), function(z) as.character(z$id), ""))
           if (is.null(d) || !any(d$id == id)) { pv <- if (!is.null(X) && !is.na(k)) locus_p(X[k, , drop = FALSE]) else NA_real_; if (is.finite(pv)) d <- rbind(d, data.frame(id = id, pos = cp$pos, p = pv, instrument = TRUE, kept = id %in% vapply(Filter(function(z) isTRUE(z$keep), vv), function(z) as.character(z$id), ""), stringsAsFactors = FALSE)) }
           if (!is.null(d) && !any(d$instrument)) d$instrument <- d$id == id
@@ -1082,7 +1087,7 @@ mr_server <- function(engine_dir) {
           ev("fullgwas_jobs", jobs = fullgwas_jobs(), msg = if (inherits(r, "error")) conditionMessage(r) else "", vcf_started = !inherits(r, "error"))
         },
         ogw_dl_outcome = bg_free("ogw_dl_outcome", a),   # Round 119 (I-388)
-        NULL))(), error = function(e) {
+        NULL))()), error = function(e) {
           if (identical(t, "set") && identical(a$key, "studies_root")) ev("set_err", key = "studies_root", msg = conditionMessage(e)) else act_fail(t, a, conditionMessage(e))
         })
     })
