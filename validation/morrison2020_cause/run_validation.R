@@ -19,7 +19,7 @@ args_dir <- normalizePath(file.path("prototype", "engine")); vdir <- normalizePa
 options(mrgui.engine_dir = args_dir); tmp <- tempfile("causeval-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "mrlap_core.R", "cause_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "fullgwas_core.R", "resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "mrlap_core.R", "cause_core.R")) source(file.path(args_dir, f)) })
 if (is.na(plink_bin()) && nzchar(Sys.which("plink"))) Sys.setenv(MRGUI_PLINK = Sys.which("plink"))
 ex <- Sys.getenv("MRSTUDIO_CAUSE_EXAMPLE"); md5 <- c(LDL_CAD_merged.RDS = "c7dd531d9ffcf4ea4b08ee7c6aaf1d87", LDL_CAD_params.RDS = "49b56d75057058fb5c86ff48f2a4a058", top_ldl_pruned_plink.RDS = "391728f5a95c2ed0b1a88bc70f0e09ed")
 for (f in names(md5)) if (!file.exists(file.path(ex, f))) stop("missing ", f, " in MRSTUDIO_CAUSE_EXAMPLE (the example_data folder of cause at the pinned commit)")
