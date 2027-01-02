@@ -41,13 +41,16 @@ lab_random_hex <- function(n = 32L) {
 
 #' Offer a file or folder of this user as a download; a folder is packed as .tar.gz (built into R, opened by Finder, Windows 10 and
 #' later, and every Linux). Only paths inside the user's studies folder or settings folder; returns the download address (relative).
+# Round 138 (A-589): without these the archive holds the name of the account that runs the server
+lab_tar_flags <- function() { v <- tryCatch(suppressWarnings(system2(Sys.which("tar"), "--version", stdout = TRUE, stderr = TRUE)), error = function(e) "")
+  if (any(grepl("bsdtar", v))) c("--uid", "0", "--gid", "0", "--uname", shQuote(""), "--gname", shQuote("")) else if (any(grepl("GNU", v))) c("--owner=0", "--group=0", "--numeric-owner") else character() }
 lab_offer <- function(path, roots = c(studies_root(), settings_dir())) {
   p <- normalizePath(path, winslash = "/", mustWork = TRUE)
   if (!.lab_inside(p, roots)) stop("Only files in your own studies folder can be downloaded.")
   name <- basename(p); tmp <- FALSE
   if (dir.exists(p)) {
     out <- tempfile("lab_", fileext = ".tar.gz"); old <- setwd(dirname(p)); on.exit(setwd(old), add = TRUE)
-    st <- tryCatch(if (nzchar(Sys.which("tar"))) system2(Sys.which("tar"), c("-czf", shQuote(out), "-C", shQuote(dirname(p)), "--", shQuote(name)), stdout = FALSE, stderr = FALSE, env = if (.Platform$OS.type == "unix") "COPYFILE_DISABLE=1" else character()) else 1L, error = function(e) 1L)
+    st <- tryCatch(if (nzchar(Sys.which("tar"))) system2(Sys.which("tar"), c(lab_tar_flags(), "-czf", shQuote(out), "-C", shQuote(dirname(p)), "--", shQuote(name)), stdout = FALSE, stderr = FALSE, env = if (.Platform$OS.type == "unix") "COPYFILE_DISABLE=1" else character()) else 1L, error = function(e) 1L)
     if (!identical(as.integer(st), 0L)) { unlink(out); utils::tar(out, files = name, compression = "gzip", tar = "internal") }   # the system tar is much faster; R's own is the fallback
     f <- out; fname <- paste0(name, ".tar.gz"); tmp <- TRUE
   } else { f <- p; fname <- name }
