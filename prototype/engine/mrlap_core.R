@@ -90,7 +90,7 @@ script_job_start <- function(study_dir, script, status, log, manifest = characte
 
 .mrlap_status_file <- function(dir, folder) file.path(dir, "04_across_pairs", "mrlap", paste0(folder, "_status.json"))
 mrlap_job_read <- function(h, pair) { f <- .mrlap_status_file(h$dir, pair$folder); if (!file.exists(f)) return(NULL); j <- tryCatch(jsonlite::fromJSON(f), error = function(e) NULL)
-  if (!is.null(j) && identical(j$state, "running") && !is.null(j$pid) && !.pid_alive(j$pid)) j <- list(state = "stopped", msg = "The run stopped (the app or the computer was closed). Run it again.", time = j$time)
+  if (!is.null(j) && identical(j$state, "running") && !is.null(j$pid) && !.pid_alive(j$pid, j$time)) j <- list(state = "stopped", msg = "The run stopped (the app or the computer was closed). Run it again.", time = j$time)
   # Round 119 (I-239): a run whose R process never started (no process id long after it was started, or a log saying R could not start)
   lg <- file.path(dirname(f), paste0(pair$folder, "_job.log"))
   if (!is.null(j) && job_never_started(j$state, j$pid, j$time, lg)) j <- list(state = "error", msg = job_never_started_msg("The run", lg), time = j$time)

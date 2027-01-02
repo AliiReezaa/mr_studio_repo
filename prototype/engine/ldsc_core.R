@@ -214,7 +214,7 @@ ldsc_job_read <- function(dir = ldsc_ref_dir()) { f <- .ldsc_job_file(dir); if (
   # a new computation was then refused ("already being computed") and the screen polled for ever
   if (!is.null(j) && identical(j$state, "running")) { lg <- file.path(dir, "compute.log")
     if (exists("job_never_started", mode = "function") && job_never_started(j$state, j$pid, j$time, lg)) j$msg <- job_never_started_msg("Computing the LD scores", lg)
-    else if (!is.null(j$pid) && !.ldsc_alive(j$pid)) j$msg <- "Computing the LD scores stopped (the app or the computer was closed). Compute them again."
+    else if (!is.null(j$pid) && !.ldsc_alive(j$pid, j$time)) j$msg <- "Computing the LD scores stopped (the app or the computer was closed). Compute them again."
     if (nzchar(j$msg %||% "")) j$state <- "error" }
   j }
 ldsc_status <- function(dir = ldsc_ref_dir()) c(ldsc_ref_status(dir), list(job = ldsc_job_read(dir), fetch = if (exists("ldsc_fetch_read")) ldsc_fetch_read(dir), genomicsem = nzchar(system.file(package = "GenomicSEM"))))
@@ -231,7 +231,7 @@ ldsc_compute_start <- function(pop = "EUR", dir = ldsc_ref_dir(), engine = getOp
   writeLines(c("a <- commandArgs(TRUE); engine <- a[1]; dir <- a[2]; pop <- a[3]",
     "st <- function(state, pct = 0, chr = NA, msg = '') writeLines(jsonlite::toJSON(list(state = state, pop = pop, pct = pct, chr = chr, msg = msg, pid = Sys.getpid(), time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), auto_unbox = TRUE), file.path(dir, 'compute_status.json'))",
     "st('running')   # Round 119 (I-239): records this process at once, so a computation that never started is told apart",
-    "tryCatch({ `%||%` <- function(a, b) if (is.null(a)) b else a; source(file.path(engine, 'ld_core.R')); source(file.path(engine, 'ldsc_core.R')); options(mrgui.engine_dir = engine)",
+    "tryCatch({ `%||%` <- function(a, b) if (is.null(a)) b else a; for (f in c('bg_core.R', 'ld_core.R', 'ldsc_core.R')) source(file.path(engine, f)); options(mrgui.engine_dir = engine)",
     "  out <- ldsc_ld_folder(pop, dir); tmp <- paste0(out, '.part'); unlink(tmp, recursive = TRUE)",
     "  ldsc_ldscores_compute(pop, out = tmp, hm3 = file.path(dir, 'w_hm3.snplist'), cm = ldsc_official_cm(dir), progress = function(ch, f) st('running', round(100 * f), ch))",
     "  unlink(out, recursive = TRUE); file.rename(tmp, out); st('done', 100)",
@@ -250,13 +250,13 @@ ldsc_compute_start <- function(pop = "EUR", dir = ldsc_ref_dir(), engine = getOp
 .ldsc_fetch_file <- function(dir) file.path(dir, "fetch_status.json")
 .ldsc_fetch_write <- function(dir, ...) { f <- .ldsc_fetch_file(dir); s <- if (file.exists(f)) tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) else list()
   s[names(list(...))] <- list(...); s$time <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-  tmp <- paste0(f, ".tmp"); writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null", digits = NA), tmp); file.rename(tmp, f); invisible(s) }
-.ldsc_alive <- function(pid) if (is.null(pid)) TRUE else if (exists(".fg_alive", mode = "function")) .fg_alive(pid) else TRUE
+  tmp <- paste0(f, ".tmp"); .status_swap(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null", digits = NA), tmp, f); invisible(s) }
+.ldsc_alive <- function(pid, since = NULL) if (is.null(pid)) TRUE else if (exists(".fg_alive", mode = "function")) .fg_alive(pid, since) else TRUE
 #' State of the reference download: NULL when none was started; state running, done, error or stopped; done_bytes and bytes.
 ldsc_fetch_read <- function(dir = ldsc_ref_dir()) {
   f <- .ldsc_fetch_file(dir); if (!file.exists(f)) return(NULL)
   s <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL); if (is.null(s)) return(NULL)
-  if (identical(s$state, "running") && !is.null(s$pid) && !.ldsc_alive(s$pid))
+  if (identical(s$state, "running") && !is.null(s$pid) && !.ldsc_alive(s$pid, s$time))
     s <- modifyList(s, list(state = "stopped", msg = "The download stopped when MR Studio or the computer was closed. Click Download to continue where it stopped."))
   if (exists("job_never_started", mode = "function") && job_never_started(s$state, s$pid, s$time, file.path(dir, "fetch.log")))   # Round 119 (I-239)
     s <- modifyList(s, list(state = "stopped", msg = job_never_started_msg("The download", file.path(dir, "fetch.log"))))
@@ -310,10 +310,11 @@ ldsc_fetch_job_run <- function(dir, what = c("hm3", "w_ld"), tries = 5L, wait = 
 }
 #' Start the download in the background (the app stays usable). Stops when one is already running.
 ldsc_fetch_start <- function(dir = ldsc_ref_dir(), engine = getOption("mrgui.engine_dir", "")) {
+  if (isTRUE(settings_read()$offline)) stop("Offline mode is on in Settings, so nothing is downloaded. Turn it off to download the reference files.", call. = FALSE)   # Round 138 (A-587)
   dir.create(dir, recursive = TRUE, showWarnings = FALSE)
   j <- ldsc_fetch_read(dir); if (!is.null(j) && identical(j$state, "running")) stop("The LD scores are already being downloaded.", call. = FALSE)
   unlink(.ldsc_fetch_file(dir)); .ldsc_fetch_write(dir, state = "running", step = "starting", bytes = NULL, done_bytes = 0, msg = "")
-  code <- sprintf("`%%||%%` <- function(a, b) if (is.null(a)) b else a; source(file.path(%s, 'ldsc_core.R')); ldsc_fetch_job_run(%s)", deparse(engine), deparse(normalizePath(dir, winslash = "/")))
+  code <- sprintf("`%%||%%` <- function(a, b) if (is.null(a)) b else a; for (f in c('bg_core.R', 'ldsc_core.R')) source(file.path(%s, f)); ldsc_fetch_job_run(%s)", deparse(engine), deparse(normalizePath(dir, winslash = "/")))
   rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(dir, "fetch.log"))
   invisible(ldsc_status(dir))
 }

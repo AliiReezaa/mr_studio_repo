@@ -137,7 +137,7 @@ pub fn start(r_home: &Path, engine_dir: &Path, log_path: &Path, timeout: Duratio
     });
     let line = match rx.recv_timeout(timeout) {
         Ok(l) => l,
-        Err(_) => { let _ = child.kill(); return Err("engine did not become ready in time".into()); }
+        Err(_) => { let _ = child.kill(); return Err("It did not become ready in time. Quit MR Studio and start it again. If your computer shows a question, for example about access to a folder, please answer it first.".into()); }
     };
     let ready: serde_json::Value = serde_json::from_str(line.trim())
         .map_err(|_| { let _ = child.kill(); format!("unexpected engine output: {}", line.trim()) })?;
