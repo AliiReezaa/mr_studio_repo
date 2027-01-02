@@ -1,7 +1,7 @@
-name: heavy-known2
+name: heavy-known3
 on:
   push:
-    branches: [heavy-known2]
+    branches: [heavy-known3]
 permissions:
   contents: read
   actions: read
@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        t: [ldsc, mrlap]
+        t: [cause]
     env:
       T: prototype/ci/failures
       E: prototype/engine
