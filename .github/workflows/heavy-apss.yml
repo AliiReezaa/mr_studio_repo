@@ -1,0 +1,81 @@
+name: heavy-apss
+on:
+  push:
+    branches: [heavy-apss]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  panel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      T: prototype/ci/failures
+      E: prototype/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: Reference files
+        run: |
+          E="$PWD/prototype/engine"; export MRGUI_LDSC_DIR="$RUNNER_TEMP/ref/ldsc" MRGUI_STUDIES_DIR="$RUNNER_TEMP/s0" MRGUI_CONFIG_DIR="$RUNNER_TEMP/c0"; mkdir -p "$MRGUI_STUDIES_DIR" "$MRGUI_CONFIG_DIR" "$RUNNER_TEMP/ref"
+          "$RBIN" --no-echo --no-restore --vanilla -e "args_dir <- '$E'; source(file.path(args_dir, 'studio_core.R')); load_contracts(find_contracts_dir(args_dir)); source(file.path(args_dir, 'import_core.R')); source(file.path(args_dir, 'ldsc_core.R')); print(ldsc_ref_fetch())"
+          export MRGUI_LD_DIR="$RUNNER_TEMP/ref/panel"; mkdir -p "$MRGUI_LD_DIR"; for i in $(seq 1 12); do curl -fsSL -C - -o "$RUNNER_TEMP/p.tgz" http://fileserve.mrcieu.ac.uk/ld/1kg.v3.tgz && break; sleep 10; done; echo "06125160770fc65adf0296fe9a461011a910338bd106b4e319add13e81ab3670  $RUNNER_TEMP/p.tgz" | sha256sum -c; tar -xzf "$RUNNER_TEMP/p.tgz" -C "$MRGUI_LD_DIR"; find "$MRGUI_LD_DIR" -mindepth 2 -name "EUR.*" -exec mv {} "$MRGUI_LD_DIR/" \;; rm "$RUNNER_TEMP/p.tgz"; ls "$MRGUI_LD_DIR"
+          find "$RUNNER_TEMP/ref/panel" -type f ! -name "EUR.*" -delete; rm -rf "$RUNNER_TEMP/out"; tar --zstd -cf "$RUNNER_TEMP/ref.tar.zst" -C "$RUNNER_TEMP" ref; ls -l "$RUNNER_TEMP/ref.tar.zst"
+      - uses: actions/upload-artifact@v4
+        with: { name: ref, path: "${{ runner.temp }}/ref.tar.zst", retention-days: 2, compression-level: 0, if-no-files-found: error }
+  sets:
+    needs: panel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [20270101, 20270102, 20270103, 20270104, 20270105, 20270106, 20270107, 20270108, 20270109, 20270110, 20270111, 20270112]
+    env:
+      T: prototype/ci/failures
+      E: prototype/engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: Unpack the runtime
+        run: rm -rf prototype/runtime && tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"
+      - name: Locate R
+        run: |
+          RH="$PWD/prototype/runtime/lib/R"
+          { echo "R_HOME=$RH"; echo "R_SHARE_DIR=$RH/share"; echo "R_INCLUDE_DIR=$RH/include"; echo "R_DOC_DIR=$RH/doc"; echo "RBIN=$RH/bin/exec/R"; echo "CTDIR=$RUNNER_TEMP/ct"
+            echo "OMP_NUM_THREADS=1"; echo "OPENBLAS_NUM_THREADS=1"; echo "MKL_NUM_THREADS=1"; echo "LANG=en_US.UTF-8"; } >> "$GITHUB_ENV"
+          sudo locale-gen en_US.UTF-8 > /dev/null
+          R_HOME="$RH" "$RH/bin/exec/R" --no-echo --vanilla -e 'cat(R.version.string, "\n"); print(extSoftVersion()[c("BLAS","PCRE")])'
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: ref, path: "${{ runner.temp }}" }
+      - name: seed ${{ matrix.seed }}
+        run: |
+          T="$PWD/$T"; E="$PWD/$E"; export SIMSEED=${{ matrix.seed }}; mkdir -p "$RUNNER_TEMP/out" "$RUNNER_TEMP/files" "$RUNNER_TEMP/here" "$RUNNER_TEMP/s0" "$RUNNER_TEMP/c0"; tar --zstd -xf "$RUNNER_TEMP/ref.tar.zst" -C "$RUNNER_TEMP"; rm "$RUNNER_TEMP/ref.tar.zst"
+          export MRGUI_LDSC_DIR="$RUNNER_TEMP/ref/ldsc" MRGUI_LD_DIR="$RUNNER_TEMP/ref/panel" MRGUI_STUDIES_DIR="$RUNNER_TEMP/s0" MRGUI_CONFIG_DIR="$RUNNER_TEMP/c0"
+          export MRGUI_PLINK="$(find "$PWD/prototype" -type f -name plink | head -n 1)"; [ -n "$MRGUI_PLINK" ] || export MRGUI_PLINK="$PWD/prototype/runtime/bin/plink"; ls -l "$MRGUI_PLINK"; cd "$RUNNER_TEMP/here"
+          set -o pipefail; python3 -I "$T/sim_apss.py" "$RUNNER_TEMP/files" --ldsc "$MRGUI_LDSC_DIR"
+          nice -n 10 "$RBIN" --no-echo --no-restore --vanilla --file="$T/apss_null.R" --args "$E" "$RUNNER_TEMP/files" "$RUNNER_TEMP/work" "$SIMSEED" 2>&1 | tee "$RUNNER_TEMP/out/apss_$SIMSEED.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "apss-${{ matrix.seed }}", path: "${{ runner.temp }}/out", retention-days: 7 }
