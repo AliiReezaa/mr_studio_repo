@@ -30,7 +30,7 @@ study_path_problem <- function(path) {
   p <- gsub("\\\\", "/", path)
   if (grepl("^//", p)) return("network drive (UNC path)")
   cloud <- c("Library/Mobile Documents", "iCloud", "OneDrive", "Dropbox", "Google Drive", "GoogleDrive",
-             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud")   # Round 134 (A-308): the last two, and any upper or lower case
+             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud", "Seafile", "MEGAsync", "Tresorit")   # Round 134 (A-308): the last two, and any upper or lower case
   hit <- cloud[vapply(cloud, function(k) grepl(paste0("(^|[^a-z0-9])", gsub(".", "[.]", tolower(k), fixed = TRUE)), tolower(p)), logical(1))]   # Round 134 (A-323): not inside another word (hpcloud, epicloud)
   if (length(hit)) return(paste("cloud-sync folder:", hit[[1]]))
   NULL
@@ -80,7 +80,12 @@ exposure_slug <- function(label) {
 atomic_write_raw <- function(path, bytes) {
   tmp <- paste0(path, ".tmp-", Sys.getpid())
   # Round 134 (A-300): the size is compared before the old file is replaced, and a file that could not be replaced is not called a full disk
-  con <- file(tmp, open = "wb"); ok <- tryCatch({ writeBin(bytes, con); flush(con); TRUE }, error = function(e) FALSE); close(con)
+  # Round 146 (A-751): a folder that allows no changes, or is gone, is named with the file; R alone says "cannot open the connection"
+  why <- ""; con <- tryCatch(withCallingHandlers(file(tmp, open = "wb"), warning = function(w) { why <<- conditionMessage(w); invokeRestart("muffleWarning") }), error = function(e) NULL)
+  if (is.null(con)) { if (grepl("No space left", why, fixed = TRUE)) stop("SYS_DISK_FULL: ", basename(path), " could not be written, so the earlier file was kept. Free some space on the disk and try again.")
+    if (!dir.exists(dirname(path))) stop("SYS_FOLDER_MISSING: ", basename(path), " could not be saved, because its folder is not there any more. Check that the disk is connected and that the folder was not moved: ", dirname(path))
+    stop("SYS_FILE_NOT_REPLACED: ", basename(path), " could not be replaced. Close it if it is open in another program, and check that this folder allows changes: ", dirname(path)) }
+  ok <- tryCatch({ writeBin(bytes, con); flush(con); TRUE }, error = function(e) FALSE); close(con)
   if (!ok || !identical(as.numeric(file.size(tmp)), as.numeric(length(bytes)))) { unlink(tmp); stop("SYS_DISK_FULL: only a part of ", basename(path), " could be written, so the earlier file was kept. Free some space on the disk and try again.") }
   if (!suppressWarnings(file.rename(tmp, path))) { unlink(tmp); stop("SYS_FILE_NOT_REPLACED: ", basename(path), " could not be replaced. Close it if it is open in another program, and check that this folder allows changes: ", dirname(path)) }
   invisible(path)
@@ -252,6 +257,8 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
     fp <- task_fingerprint("method", c(list(analysis_data = data_sha, exposure = m$input$exposure_id,
                                           outcome = m$input$outcome_id, scale = m$input$outcome_scale),
                                        if (!is.null(m$input$ld)) list(ld = digest::digest(m$input$ld, algo = "sha256")),
+                                       # the script names how the instruments were chosen, so a script with another choice is not used again
+                                       if (length(m$input$instruments_note)) list(instruments = m$input$instruments_note),
                                        if (!identical(m$input$exposure_scale %||% "beta", "beta")) list(exposure_scale = m$input$exposure_scale)), params, a)
     list(adapter = a, input = m$input, params = params, data_sha = data_sha, fp = fp,
          task_id = sprintf("%s:%s", pair_id, a$id))
