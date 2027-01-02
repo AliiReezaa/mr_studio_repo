@@ -30,7 +30,7 @@ study_path_problem <- function(path) {
   p <- gsub("\\\\", "/", path)
   if (grepl("^//", p)) return("network drive (UNC path)")
   cloud <- c("Library/Mobile Documents", "iCloud", "OneDrive", "Dropbox", "Google Drive", "GoogleDrive",
-             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud")   # Round 134 (A-308): the last two, and any upper or lower case
+             "CloudStorage", "Box Sync", "pCloud", "Sync.com", "Nextcloud", "ownCloud", "Seafile", "MEGAsync", "Tresorit")   # Round 134 (A-308): the last two, and any upper or lower case
   hit <- cloud[vapply(cloud, function(k) grepl(paste0("(^|[^a-z0-9])", gsub(".", "[.]", tolower(k), fixed = TRUE)), tolower(p)), logical(1))]   # Round 134 (A-323): not inside another word (hpcloud, epicloud)
   if (length(hit)) return(paste("cloud-sync folder:", hit[[1]]))
   NULL
@@ -252,6 +252,8 @@ run_script_task <- function(con, study_dir, pair_index, exposure_label, outcome_
     fp <- task_fingerprint("method", c(list(analysis_data = data_sha, exposure = m$input$exposure_id,
                                           outcome = m$input$outcome_id, scale = m$input$outcome_scale),
                                        if (!is.null(m$input$ld)) list(ld = digest::digest(m$input$ld, algo = "sha256")),
+                                       # the script names how the instruments were chosen, so a script with another choice is not used again
+                                       if (length(m$input$instruments_note)) list(instruments = m$input$instruments_note),
                                        if (!identical(m$input$exposure_scale %||% "beta", "beta")) list(exposure_scale = m$input$exposure_scale)), params, a)
     list(adapter = a, input = m$input, params = params, data_sha = data_sha, fp = fp,
          task_id = sprintf("%s:%s", pair_id, a$id))

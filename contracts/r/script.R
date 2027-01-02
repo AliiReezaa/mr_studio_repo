@@ -117,6 +117,7 @@ read_analysis_data <- function(pair_dir, method = NULL) {
   sprintf("# Package  : %s", paste(sprintf("TwoSampleMR commit %s", adapter$packages$TwoSampleMR), collapse = "; ")),
   sprintf("# Exposure : %s", spec$exposure_id),
   sprintf("# Outcome  : %s   (effects on the %s scale)", spec$outcome_id, spec$outcome_scale),
+  if (length(spec$instruments_note)) sprintf("# Instruments: %s", spec$instruments_note),
   "# Run from the pair folder (the folder that contains 01_data). In RStudio, open the .Rproj file.",
   "# Every argument below is written out, including defaults, so results do not depend on package defaults.",
   "# ==============================================================================",
@@ -442,6 +443,7 @@ materialise_pair <- function(pair_dir, methods, seed) {
     sheets[[a$id]] <- m$input$data
     if (!is.null(m$input$ld)) { spec$ld_file <- sprintf("ld_matrix_%s.csv", a$id); utils::write.csv(m$input$ld, file.path(pair_dir, "01_data", spec$ld_file)) }   # Round 109: GSMR's LD matrix
     if (!is.null(m$input$ld_label)) spec$ld_label <- m$input$ld_label   # Round 134 (A-160)
+    if (length(m$input$instruments_note)) spec$instruments_note <- m$input$instruments_note
     params <- resolve_params(a, m$params)
     b <- a$emit_script(spec, params, seed)
     fname <- sprintf("%02d_%s.R", i, a$id)
