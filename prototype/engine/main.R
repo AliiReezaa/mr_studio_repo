@@ -24,6 +24,8 @@ if (!is.null(lab)) {
   options(mrstudio.lab = list(user = lab$user, hosts = unlist(lab$hosts)))
 } else {
   port <- httpuv::randomPort(host = "127.0.0.1"); bind <- "127.0.0.1"
+  # a browser refuses these ports (they belong to other services, for example 5060 and 5061), and the window would stay empty
+  while (port %in% c(1719L, 1720L, 1723L, 2049L, 3659L, 4045L, 4190L, 5060L, 5061L, 6000L, 6566L, 6665:6669, 6679L, 6697L, 10080L)) port <- httpuv::randomPort(host = "127.0.0.1")
   install_gate(init$secret, init$login_token, port)
 }
 parent_pid <- init$parent_pid
