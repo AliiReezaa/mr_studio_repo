@@ -132,7 +132,7 @@ ld_panel_download_start <- function(pops = "EUR", dir = ld_panel_dir(), url = LD
   writeLines(c(
     "args <- commandArgs(TRUE); dir <- args[1]; url <- args[2]; bytes <- as.numeric(args[3]); sha <- args[4]; pops <- strsplit(args[5], ',')[[1]]; loc <- if (length(args) >= 6) args[6] else ''",
     "mode <- if (nzchar(loc)) 'local' else 'download'",
-    "st <- function(state, msg = '', ...) writeLines(jsonlite::toJSON(c(list(state = state, msg = msg, pops = pops, mode = mode, time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), list(...)), auto_unbox = TRUE), file.path(dir, 'download_status.json'))",
+    "st <- function(state, msg = '', ...) writeLines(jsonlite::toJSON(c(list(state = state, msg = msg, pops = pops, mode = mode, pid = Sys.getpid(), time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), list(...)), auto_unbox = TRUE), file.path(dir, 'download_status.json'))",
     "part <- if (mode == 'local') loc else file.path(dir, '1kg.v3.tgz.part')",
     LD_BEDCHECK_R,
     "fetch_append <- function(url, part, h) { why <- ''; tryCatch(withCallingHandlers({ con <- curl::curl(url, 'rb', handle = h); on.exit(close(con)); out <- file(part, 'ab'); on.exit(close(out), add = TRUE); repeat { b <- readBin(con, 'raw', 1048576L); if (!length(b)) break; writeBin(b, out) } }, warning = function(w) { why <<- sub('^Failed to open .*: ', '', conditionMessage(w)); invokeRestart('muffleWarning') }), error = function(e) stop(if (nzchar(why)) why else conditionMessage(e), call. = FALSE)) }   # Round 75: curl_download(mode = 'ab') replaced the part instead of adding to it",
@@ -251,7 +251,7 @@ ld_panel_copy_start <- function(path, pop = NULL, dir = ld_panel_dir(), people =
   job <- file.path(dir, "copy_job.R")
   writeLines(c(
     "args <- commandArgs(TRUE); dir <- args[1]; src <- args[2]; pop <- args[3]; pin <- strsplit(args[4], ',')[[1]]; pops <- pop; mode <- 'folder'",
-    "st <- function(state, msg = '', ...) writeLines(jsonlite::toJSON(c(list(state = state, msg = msg, pops = pops, mode = mode, time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), list(...)), auto_unbox = TRUE), file.path(dir, 'download_status.json'))",
+    "st <- function(state, msg = '', ...) writeLines(jsonlite::toJSON(c(list(state = state, msg = msg, pops = pops, mode = mode, pid = Sys.getpid(), time = format(Sys.time(), '%Y-%m-%d %H:%M:%S')), list(...)), auto_unbox = TRUE), file.path(dir, 'download_status.json'))",
     LD_BEDCHECK_R,
     "tryCatch({",
     "  st('verifying'); d0 <- bedcheck(src)",
@@ -278,6 +278,7 @@ ld_panel_copy_start <- function(path, pop = NULL, dir = ld_panel_dir(), people =
 #' Is a download job still working? Judged by its files changing recently (the .part file grows while it downloads).
 ld_job_active <- function(dir = ld_panel_dir()) {
   st <- .ld_job_read(dir); if (is.null(st) || !(st$state %in% c("downloading", "verifying", "unpacking", "copying"))) return(FALSE)
+  if (!is.null(st$pid) && exists(".bg_alive", mode = "function") && !isTRUE(.bg_alive(st$pid, st$time))) return(FALSE)   # its process is gone
   fs <- c(.ld_job_file(dir), file.path(dir, "1kg.v3.tgz.part"), file.path(dir, "unpack")); fs <- fs[file.exists(fs)]
   any(difftime(Sys.time(), file.mtime(fs), units = "mins") < 10)
 }
@@ -346,8 +347,10 @@ ld_clump_here <- function(snp, p, r2 = 0.001, kb = 10000, pop = "EUR", dir = ld_
 }
 
 #' Clumping result for a dataset, cached in the dataset's library folder (the same inputs never run PLINK twice).
+# The published panel keeps its old key, so earlier results stay valid; a panel that differs from it gets a key of its own
+.ld_panel_key <- function(pop) if (!identical(ld_panel_matches_pin(pop), FALSE)) LD_PANEL$sha256 else c(LD_PANEL$sha256, "copied", suppressWarnings(tryCatch(readLines(file.path(ld_panel_dir(), paste0("SOURCE_", pop, ".txt")), warn = FALSE), error = function(e) "")))
 ld_clump_cached <- function(ds_dir, snp, p, r2, kb, pop, z = NULL, tie_order = "server") {
-  key <- substr(digest::digest(list(snp = snp, p = p, r2 = r2, kb = kb, pop = pop, panel = LD_PANEL$sha256, plink = PLINK_PIN$build, tie_order = tie_order, z = if (identical(tie_order, "strongest") && anyDuplicated(p)) signif(z, 10)), algo = "sha256"), 1, 16)
+  key <- substr(digest::digest(list(snp = snp, p = p, r2 = r2, kb = kb, pop = pop, panel = .ld_panel_key(pop), plink = PLINK_PIN$build, tie_order = tie_order, z = if (identical(tie_order, "strongest") && anyDuplicated(p)) signif(z, 10)), algo = "sha256"), 1, 16)
   f <- file.path(ds_dir, "clumping", paste0(key, ".csv")); fs <- file.path(ds_dir, "clumping", paste0(key, ".json"))
   if (file.exists(f) && file.exists(fs)) {
     res <- utils::read.csv(f, stringsAsFactors = FALSE, colClasses = c(variant_id = "character", status = "character", index_variant = "character"))
@@ -386,7 +389,7 @@ ld_panel_freq_cached <- function(ds_dir, snp, pop, dir = ld_panel_dir(), bin = p
   snp <- sort(unique(snp[!is.na(snp) & grepl("^rs[0-9]+$", snp)]))
   empty <- data.frame(SNP = character(), A1 = character(), A2 = character(), MAF = numeric(), NCHROBS = integer(), stringsAsFactors = FALSE)
   if (!length(snp)) return(empty)
-  key <- substr(digest::digest(list(snp = snp, pop = pop, panel = LD_PANEL$sha256, plink = PLINK_PIN$build)), 1, 16)
+  key <- substr(digest::digest(list(snp = snp, pop = pop, panel = .ld_panel_key(pop), plink = PLINK_PIN$build)), 1, 16)
   f <- file.path(ds_dir, "panel_freq", paste0(pop, "_", key, ".csv"))
   cc <- c(SNP = "character", A1 = "character", A2 = "character")
   if (file.exists(f)) return(utils::read.csv(f, stringsAsFactors = FALSE, colClasses = cc))

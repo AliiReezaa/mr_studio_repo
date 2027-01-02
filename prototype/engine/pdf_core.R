@@ -16,6 +16,7 @@ pdf_write <- function(path, blocks) {
   room <- function(h) { if (page == 0L || y + h > P$h - P$mb) newpage() }
   gp <- function(st) grid::gpar(fontsize = st$fs, fontface = st$face, col = st$col %||% "black")
   wrap <- function(txt, st, width) {
+    if (!length(txt) || is.na(txt[1])) return(character())   # Round 146 (A-749): an empty text takes no line; it stopped the whole PDF
     words <- strsplit(gsub("\\s+", " ", trimws(txt)), " ", fixed = TRUE)[[1]]; if (!length(words)) return(character())
     grid::pushViewport(grid::viewport(gp = gp(st))); on.exit(grid::popViewport())
     sw <- function(v) grid::convertWidth(grid::stringWidth(v), "inches", valueOnly = TRUE); ww <- sw(words)

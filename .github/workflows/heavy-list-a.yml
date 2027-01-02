@@ -1,0 +1,50 @@
+name: heavy-list-a
+on:
+  push:
+    branches: [heavy-list-a]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash -el {0}
+jobs:
+  new:
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [ui_x.R, uir_x.R, a757.R]
+        os: [ubuntu-24.04]
+        asset: [""]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.asset == ''
+        uses: actions/download-artifact@v4
+        with: { name: runtime, path: "${{ runner.temp }}", run-id: "53127187311", github-token: "${{ github.token }}" }
+      - name: The runtime of an installer that passed
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          A="${{ matrix.asset }}"; rm -rf prototype/runtime
+          if [[ -z "$A" ]]; then tar --zstd -xf "$RUNNER_TEMP/runtime.tar.zst"; sudo locale-gen en_US.UTF-8 > /dev/null; else
+          cd "$RUNNER_TEMP"; gh release download build-118 -R "$GITHUB_REPOSITORY" -p "$A"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then 7z x -y -oapp "$A" > /dev/null; R="$(find app -type d -name runtime | head -n 1)"; mv "$R" "$GITHUB_WORKSPACE/prototype/runtime"
+          else hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/m" "$A" > /dev/null; ditto "$RUNNER_TEMP/m/MR Studio.app/Contents/Resources/runtime" "$GITHUB_WORKSPACE/prototype/runtime"; fi; fi
+          ls "$GITHUB_WORKSPACE/prototype/runtime" | head
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: The tests
+        run: |
+          set +e; export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 MKL_THREADING_LAYER=SEQUENTIAL MKL_CBWR=COMPATIBLE
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            RT="$PWD/prototype/runtime"; T="$(find "$RT" -iname Rterm.exe | grep -i x64 | head -n 1)"; RBIN="$(cygpath -m "$T")"; RH="$(dirname "$(dirname "$(dirname "$RBIN")")")"
+            export PATH="$RT:$RT/Library/bin:$RT/Library/mingw-w64/bin:$RT/Library/usr/bin:$(dirname "$T"):$PATH"; C="$(cygpath -m "$RUNNER_TEMP/cfg")"
+          else export LANG=en_US.UTF-8; RH="$PWD/prototype/runtime/lib/R"; RBIN="$RH/bin/exec/R"; C="$RUNNER_TEMP/cfg"; fi
+          export R_HOME="$RH" R_SHARE_DIR="$RH/share" R_INCLUDE_DIR="$RH/include" R_DOC_DIR="$RH/doc" MRGUI_CONFIG_DIR="$C"; BAD=0
+          for x in "${{ matrix.set }}:9999"; do "$RBIN" --no-echo --no-restore --vanilla --file=prototype/ci/runset.R --args "prototype/ci/${x%%:*}" "${x##*:}" > "$RUNNER_TEMP/o.txt" 2>&1; RC=$?; echo "== $x exit $RC"
+            grep -E "^(PASS|FAIL) |stop:|EXPECTED|rror" "$RUNNER_TEMP/o.txt" | cut -c1-400; [ $RC -eq 0 ] || { BAD=1; tail -n 40 "$RUNNER_TEMP/o.txt" | cut -c1-400; }; done
+          [ $BAD -eq 0 ]
