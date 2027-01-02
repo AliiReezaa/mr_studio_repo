@@ -217,7 +217,7 @@ fullgwas_job_run <- function(dir) {
     st(state = "done", step = "done", rows = rec$rows_kept, msg = sprintf("%s variants saved as \"%s\".", format(rec$rows_kept, big.mark = ","), spec$name))
   }, error = function(e) {
     m <- conditionMessage(e)
-    if (identical(m, "cancelled") || file.exists(file.path(dir, "cancel"))) st(state = "cancelled", msg = "Stopped. What was downloaded is kept, so Resume continues where it stopped.")
+    if (identical(m, "cancelled") || file.exists(file.path(dir, "cancel"))) st(state = "cancelled", msg = if (identical(spec$mode, "local")) "Stopped. Nothing was saved. Read the file again to import it." else "Stopped. What was downloaded is kept, so Resume continues where it stopped.")
     else st(state = "error", msg = m)
   })
 }
@@ -230,7 +230,7 @@ fullgwas_job_read <- function(key, root = studies_root()) {
   part <- file.path(dir, "gwas.vcf.gz.part"); s$done_bytes <- if (file.exists(part)) file.size(part) else if (identical(s$state, "done")) s$bytes else 0
   if (exists("job_never_started", mode = "function") && job_never_started(s$state, s$pid, s$time, file.path(dir, "job.log"))) { s$state <- "error"; s$msg <- job_never_started_msg("The download", file.path(dir, "job.log")) }   # Round 119 (I-239)
   s$alive <- identical(s$state, "running") && .fg_alive(s$pid, s$time)
-  if (identical(s$state, "running") && !is.null(s$pid) && !s$alive) { s$state <- "cancelled"; s$msg <- "Stopped when MR Studio or the computer was closed. Resume continues where it stopped." }
+  if (identical(s$state, "running") && !is.null(s$pid) && !s$alive) { s$state <- "cancelled"; s$msg <- if (identical(s$mode, "local")) "Stopped when MR Studio or the computer was closed. Nothing was saved. Read the file again to import it." else "Stopped when MR Studio or the computer was closed. Resume continues where it stopped." }
   s$key <- key; s
 }
 #' Round 136 (A-448): only an R process that began after the last restart of the computer counts. Only the number was compared, so after a
@@ -243,7 +243,7 @@ fullgwas_jobs <- function(root = studies_root()) {
 fullgwas_cancel <- function(key, root = studies_root()) {
   dir <- .fg_dl_dir(key, root); .fg_gone(dir); writeLines("cancel", file.path(dir, "cancel")); s <- fullgwas_job_read(key, root)
   if (!is.null(s$pid) && isTRUE(s$alive)) tools::pskill(as.integer(s$pid))
-  .fg_write_status(dir, state = "cancelled", msg = "Stopped. What was downloaded is kept, so Resume continues where it stopped."); invisible(TRUE)
+  .fg_write_status(dir, state = "cancelled", msg = if (identical(s$mode, "local")) "Stopped. Nothing was saved. Read the file again to import it." else "Stopped. What was downloaded is kept, so Resume continues where it stopped."); invisible(TRUE)
 }
 #' Remove a job and its partial download (never a finished dataset in the Data library).
 fullgwas_discard <- function(key, root = studies_root()) {
@@ -475,6 +475,7 @@ vcf_import_start <- function(path, name, facts = list(), root = studies_root()) 
   need <- FULLGWAS_STD_RATIO * file.size(path); free <- disk_free_bytes(.fg_lib(root))
   if (is.finite(free) && free < need) stop(sprintf("Not enough free space: the standard copy of this file needs about %s, and %s is free on the disk that holds the Data library.", fmt_gb(need), fmt_gb(free)), call. = FALSE)
   anc <- toupper(facts$ancestry %||% ""); kind <- facts$kind %||% pk$kind
+  if (identical(kind, "binary")) { cc <- suppressWarnings(as.numeric(c(facts$ncase %||% pk$ncase %||% NA, facts$ncontrol %||% pk$ncontrol %||% NA))); cc <- cc[!is.na(cc)]; if (any(cc < 1)) stop("The numbers of cases and controls must be whole numbers of 1 or more.", call. = FALSE) }
   f <- list(name = nm, role = "either", kind = kind, scale = "beta", ea_ok = "yes", frq = "eaf", strand = "forward", build = facts$build %||% pk$build, ancestry = anc,
             n = facts$n %||% "", ncase = facts$ncase %||% pk$ncase, ncontrol = facts$ncontrol %||% pk$ncontrol, scope = "genomewide", independent = "clump",
             clump_r2 = 0.001, clump_kb = 10000, clump_pop = if (anc %in% c("EUR", "EAS", "AFR", "AMR", "SAS")) anc else "EUR")

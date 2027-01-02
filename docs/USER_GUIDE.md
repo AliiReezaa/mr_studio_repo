@@ -196,6 +196,10 @@ handles the common differences and lists every change on the **Check and save** 
 - **GRCh38 positions** are converted to GRCh37 with the Ensembl chain file included in the app; variants that cannot be converted
   are dropped and counted. A file with positions but no rsIDs needs its genome build.
 
+**Large files:** a text table is read into memory as a whole. A file of 10 million rows needs about 9 GB, one of 30 million rows about 27 GB.
+MR Studio estimates this before it reads the file. It tells you when less memory is free, and it refuses a file that this computer
+cannot hold. For such a file, keep only the rows you need, or use the GWAS-VCF format, which needs about half as much.
+
 Your file is never changed. The recipe saved with the data records the file's checksum, the column mapping, your answers and every
 change. For a mediator, choose **Any role (exposure, mediator or outcome)**.
 
@@ -462,7 +466,7 @@ Build your publication package. Choose any of:
 | Item | What it is |
 |---|---|
 | Full report | Summary table, methods, results, figures, limitations and references |
-| Figures | The study design diagram (Figure 1), then forest and scatter plots for every pair, at your journal's column width |
+| Figures | The study design diagram (Figure 1), then forest and scatter plots for every pair, at your journal's column width. Diagrams (study design, graphical abstract, SNP flow, instrument map, robustness grid) are drawn for two columns, at most 174 mm wide, or the width you choose if that is larger, because their text would be too small in one column |
 | Supplement workbook | Estimates, settings and the instruments of every pair |
 | Draft Methods, Results and Limitations | Filled with your numbers and settings, ready to edit |
 | STROBE-MR checklist | All 20 items, each marked as filled from your study, partly filled, or for you to write |
