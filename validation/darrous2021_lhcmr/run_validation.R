@@ -13,7 +13,7 @@ options(mrgui.engine_dir = args_dir); tmp <- tempfile("lhcval-"); dir.create(tmp
 cache <- Sys.getenv("MRSTUDIO_VALIDATION_CACHE", file.path(tmp, "cache")); dir.create(cache, recursive = TRUE, showWarnings = FALSE)
 root <- file.path(cache, "MR Studio"); dir.create(root, recursive = TRUE, showWarnings = FALSE)   # kept, so a stopped run resumes from its saved fits
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"), MRGUI_LDSC_DIR = file.path(cache, "ldsc"))
-suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir)); for (f in c("resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "lhcmr_runner.R", "lhcmr_core.R")) source(file.path(args_dir, f)) })
+suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir)); for (f in c("bg_core.R", "fullgwas_core.R", "resource_core.R", "import_core.R", "ld_core.R", "ldsc_core.R", "lhcmr_runner.R", "lhcmr_core.R")) source(file.path(args_dir, f)) })
 fetch <- function(url, f, md5) { p <- file.path(cache, f); if (!(file.exists(p) && identical(unname(tools::md5sum(p)), md5))) utils::download.file(url, p, mode = "wb", quiet = TRUE)
   if (!identical(unname(tools::md5sum(p)), md5)) stop("MD5 differs for ", f); p }
 nf <- list(bmi = fetch("https://www.dropbox.com/s/iosq5liwda3gvca/21001_irnt.ldsc.imputed_v3.both_sexes.tsv.bgz?dl=1", "21001_irnt.ldsc.imputed_v3.both_sexes.tsv.bgz", "0b5b1157ed364fc6bac0cde6bd81076d"),

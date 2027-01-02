@@ -600,7 +600,7 @@ your computer and your folders are not part of any request. With **Offline mode*
 |---|---|---|
 | OpenGWAS, api.opengwas.io | You update the catalogue, choose OpenGWAS datasets, download variants, clump on the server, look up traits of variants or test the token | Dataset IDs, variant names (rsIDs), the limits you set, and your OpenGWAS token. The token is sent to no other address |
 | The file store named by OpenGWAS | You download a complete GWAS | A download link that is valid for a short time; it is not saved |
-| Ensembl, rest.ensembl.org and grch37.rest.ensembl.org | Nearest genes, closest population, instrument screen, lookup of flagged variants | rsIDs, positions and gene names |
+| Ensembl, rest.ensembl.org and grch37.rest.ensembl.org | Nearest genes, closest population, instrument screen (also to convert a region between GRCh37 and GRCh38), lookup of flagged variants | rsIDs, positions, regions and gene names |
 | EBI, www.ebi.ac.uk | Other names for a trait, by itself when a search in the OpenGWAS window finds few datasets; GWAS Catalog in the instrument screen | The words you typed; rsIDs or a region |
 | LDlink, ldlink.nih.gov | The instrument screen, only if you ask for proxies | rsIDs, the population and your LDlink token, which this service wants inside the web address |
 | EpiGraphDB, api.epigraphdb.org, and PubMed, eutils.ncbi.nlm.nih.gov | Earlier studies, by itself once an exposure and an outcome are chosen; PubMed also when a package is built, for the references of your datasets | Names of your exposure and outcome; PubMed numbers |

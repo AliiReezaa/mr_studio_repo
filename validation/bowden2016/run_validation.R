@@ -10,7 +10,7 @@ local({ f <- file.path(vdir, "dodata.csv"); x <- readBin(f, "raw", file.size(f))
 tmp <- tempfile("bowden-"); root <- file.path(tmp, "MR Studio"); dir.create(root, recursive = TRUE)
 Sys.setenv(MRGUI_STUDIES_DIR = root, MRGUI_CONFIG_DIR = file.path(tmp, "cfg"))
 suppressMessages({ source(file.path(args_dir, "studio_core.R")); load_contracts(find_contracts_dir(args_dir))
-  for (f in c("import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "fullgwas_core.R")) source(file.path(args_dir, f)) })
+  for (f in c("bg_core.R", "liftover_core.R", "mv_core.R", "import_core.R", "opengwas_core.R", "ld_core.R", "strobe_core.R", "feasibility_core.R", "report_core.R", "fullgwas_core.R")) source(file.path(args_dir, f)) })
 
 # The file gives betas and P values (written like 4X10-19), not standard errors. SE = |beta| / z(P/2), computed on the log scale so
 # that P values below the smallest double (for example 1X10-292 is fine, but smaller would not be) do not become 0.
