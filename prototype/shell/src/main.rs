@@ -29,7 +29,10 @@ fn launch(handle: &AppHandle, resource_dir: &PathBuf, log_path: &PathBuf, loadin
         let _ = nh.notification().builder().title(title).body(body).show();
     });
     let win = handle.get_webview_window("main");
-    match engine::start(&r_home, &engine_dir, log_path, Duration::from_secs(90), notify) {
+    // Round 136 (A-477): 600 seconds (it was 90), because a permission question of the system holds the engine until it is answered; the
+    // test of the build pipeline keeps 90
+    let wait = if std::env::var_os("MRGUI_SMOKE").is_some() { 90 } else { 600 };
+    match engine::start(&r_home, &engine_dir, log_path, Duration::from_secs(wait), notify) {
         Ok(eng) => {
             let url = format!("http://127.0.0.1:{}/auth?t={}", eng.port, eng.login_token);
             *handle.state::<EngineState>().0.lock().unwrap() = Some(eng);
@@ -81,7 +84,8 @@ fn supervise(handle: AppHandle, resource_dir: PathBuf, log_path: PathBuf, loadin
         if restarts.len() >= MAX_RESTARTS {
             engine::log_line(&log_path, "not restarted: it ended too often within ten minutes");
             show_error(&handle, &loading_url, &format!("The analysis engine stopped ({how}) and stopped again each time it was restarted. \
-                Close MR Studio and open it again; if it keeps stopping, send the file engine.log from the app's log folder."));
+                Close MR Studio and open it again; if it keeps stopping, send the file engine.log from the app's log folder. \
+                It can hold names of folders on this computer, so look at it first."));
             return;
         }
         restarts.push(Instant::now());

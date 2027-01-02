@@ -107,10 +107,40 @@ fullgwas_plan <- function(id, jwt, offline = FALSE, root = studies_root(), backe
        note = "Downloads of complete GWAS count against your OpenGWAS allowance. The download continues in the background; you can keep working.")
 }
 
+#' Round 136 (A-470): a dataset table is saved together with its checksum (<table>.parquet.md5), so that a table changed on the disk is
+#' refused and never read as other numbers. The table and its checksum carry the same mark: a table written later by an older version of
+#' MR Studio has no mark and is read without this check, as every dataset saved before this version.
+pq_save <- function(d, tmp, out = tmp) {
+  k <- paste0(out, ".md5"); id <- basename(tempfile("t")); unlink(k)
+  nanoparquet::write_parquet(d, tmp, compression = "zstd", metadata = c(mrstudio_table = id)); sum <- unname(tools::md5sum(tmp))
+  if (!identical(tmp, out) && !file.rename(tmp, out)) { unlink(tmp); stop("Could not save ", basename(out), " in ", dirname(out), call. = FALSE) }
+  .status_swap(jsonlite::toJSON(list(table = id, md5 = sum), auto_unbox = TRUE), paste0(k, ".tmp"), k)
+  invisible(out)
+}
+.pq_seen <- new.env(parent = emptyenv())
+pq_check <- function(f) {
+  k <- paste0(f, ".md5"); if (!file.exists(k)) return(invisible(FALSE))
+  i <- file.info(f); key <- paste(normalizePath(f, winslash = "/"), i$size, as.numeric(i$mtime), as.numeric(file.mtime(k))); if (isTRUE(.pq_seen[[key]])) return(invisible(TRUE))
+  w <- tryCatch(jsonlite::fromJSON(k, simplifyVector = TRUE), error = function(e) NULL); if (!is.list(w) || is.null(w$md5) || is.null(w$table)) return(invisible(FALSE))
+  if (!identical(unname(tools::md5sum(f)), w$md5)) {
+    # the mark is looked for in the bytes at the end of the file: a damaged table is not given to the Parquet reader, which can end R
+    con <- file(f, "rb"); on.exit(close(con)); z <- min(i$size, 1e6); seek(con, i$size - z); b <- readBin(con, "raw", z)
+    if (!length(grepRaw(w$table, b, fixed = TRUE)) && i$size > 12 && identical(utils::tail(b, 4), charToRaw("PAR1"))) return(invisible(FALSE))
+    stop("The table \"", sub("[.]parquet$", "", basename(f)), "\" of \"", basename(dirname(f)), "\" is damaged: the file was changed on the disk after MR Studio saved it. Its numbers were not used. Remove this dataset from the Data library and import it again.", call. = FALSE) }
+  assign(key, TRUE, envir = .pq_seen); invisible(TRUE)
+}
+#' Renames (or copies) a table together with its checksum; a table is never left beside the checksum of another one.
+pq_move <- function(from, to, copy = FALSE) {
+  k <- paste0(c(from, to), ".md5"); unlink(k[2]); ok <- if (copy) file.copy(from, to, overwrite = TRUE) else file.rename(from, to)
+  if (ok && file.exists(k[1])) { if (copy) file.copy(k[1], k[2], overwrite = TRUE) else file.rename(k[1], k[2]) }
+  isTRUE(ok)
+}
+pq_drop <- function(f) unlink(c(f, paste0(f, ".md5")))
+
 # ---- the background job ---------------------------------------------------------------------------------------------------------
 .fg_write_status <- function(dir, ...) { f <- .fg_status_file(dir); s <- if (file.exists(f)) tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) list()) else list()
   x <- list(...); for (k in names(x)) s[[k]] <- x[[k]]; s$time <- format(Sys.time(), "%Y-%m-%d %H:%M:%S")
-  tmp <- paste0(f, ".tmp"); writeLines(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null"), tmp); file.rename(tmp, f); invisible(s) }
+  tmp <- paste0(f, ".tmp"); .status_swap(jsonlite::toJSON(s, auto_unbox = TRUE, null = "null"), tmp, f); invisible(s) }
 
 #' Start (or resume) the background job. `spec`: key, mode ("opengwas" with url and bytes, or "local" with path), name, facts and
 #' source (written into the recipe), keep_vcf.
@@ -120,45 +150,59 @@ fullgwas_job_start <- function(spec, root = studies_root(), engine = getOption("
   nm <- clean_study_name(spec$name %||% ""); if (!nzchar(nm)) stop("Give the dataset a name.", call. = FALSE)
   if (lib_taken(file.path(.fg_lib(root), nm))) stop("A dataset named \"", nm, "\" already exists in the Data library. Choose another name.", call. = FALSE)
   spec$name <- nm; spec$library <- normalizePath(.fg_lib(root), winslash = "/", mustWork = FALSE)
-  writeLines(jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null", digits = NA), file.path(dir, "spec.json"))
+  # Round 138 (A-586): the link is signed (whoever has it can use it until it expires), so it goes to the job only, never into a file
+  link <- spec$url; spec$url <- NULL; writeLines(jsonlite::toJSON(spec, auto_unbox = TRUE, null = "null", digits = NA), file.path(dir, "spec.json"))
   unlink(file.path(dir, "cancel"))
   # Round 119 (I-239): pid = NULL removes the process id of an earlier run, which Resume kept (a dead id made the new run look stopped)
   .fg_write_status(dir, key = spec$key, name = nm, mode = spec$mode, state = "running", pid = NULL, step = if (identical(spec$mode, "local")) "reading" else "downloading",
                    msg = "", bytes = spec$bytes %||% NULL, rows = 0, trait = spec$source$trait %||% nm, id = spec$source$id %||% NULL)
-  code <- sprintf("source(file.path(%s, 'fullgwas_core.R')); fullgwas_job_run(%s)", deparse(engine), deparse(normalizePath(dir, winslash = "/")))
-  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(dir, "job.log"))
+  # Round 136 (A-479): bg_core.R too: it holds .status_swap and .bg_alive, which the saving of the dataset uses
+  code <- sprintf("for (f in c('bg_core.R', 'fullgwas_core.R')) source(file.path(%s, f)); fullgwas_job_run(%s)", deparse(engine), deparse(normalizePath(dir, winslash = "/")))
+  rscript_background(c("--vanilla", "-e", shQuote(code)), log = file.path(dir, "job.log"), vars = if (length(link)) list(MRGUI_FULLGWAS_LINK = as.character(link)[1]) else list())
   invisible(fullgwas_job_read(spec$key, root))
 }
 
 #' Download the rest of a file and add it to the part already downloaded. Streamed, so what arrives before a dropped connection is
 #' kept. (curl::curl_download with mode "ab" writes to a new temporary file and renames it over the part, losing what was there.)
 fetch_append <- function(url, part, handle) {
-  con <- curl::curl(url, "rb", handle = handle); on.exit(close(con))
-  out <- file(part, "ab"); on.exit(close(out), add = TRUE)
-  repeat { b <- readBin(con, "raw", 1048576L); if (!length(b)) break; writeBin(b, out) }
+  why <- ""   # Round 136 (A-475): R says only "cannot open the connection" and gives the reason as a warning
+  tryCatch(withCallingHandlers({
+    con <- curl::curl(url, "rb", handle = handle); on.exit(close(con))
+    out <- file(part, "ab"); on.exit(close(out), add = TRUE)
+    repeat { b <- readBin(con, "raw", 1048576L); if (!length(b)) break; writeBin(b, out) }
+  }, warning = function(w) { why <<- sub("^Failed to open '.*': ", "", conditionMessage(w)); invokeRestart("muffleWarning") }),
+  error = function(e) stop(if (nzchar(why)) why else conditionMessage(e), call. = FALSE))
   invisible(TRUE)
 }
 
 #' The job itself (runs in the background R process).
+# Round 136 (A-468): the first bytes of a download are those of a compressed file or of a VCF text, not of a web page (sign-in page of a network)
+.fg_first_ok <- function(f) { b <- if (file.exists(f)) readBin(f, "raw", 2L) else raw(); length(b) < 2L || identical(b, as.raw(c(0x1f, 0x8b))) || b[1] == as.raw(0x23) }
+# Round 136 (A-469): only the status of the server, not a count of bytes that happens to hold 401 or 403
+.fg_link_gone <- function(err) grepl("(error|code|status|HTTP[^ ]*)[^0-9]{0,12}40[13]([^0-9]|$)|^40[13]([^0-9]|$)|expired|Forbidden|Unauthorized", err)
 fullgwas_job_run <- function(dir) {
   spec <- jsonlite::fromJSON(file.path(dir, "spec.json"), simplifyVector = FALSE)
+  link <- Sys.getenv("MRGUI_FULLGWAS_LINK", ""); Sys.unsetenv("MRGUI_FULLGWAS_LINK"); if (nzchar(link)) spec$url <- link
   st <- function(...) .fg_write_status(dir, ...)
   st(pid = Sys.getpid())
   tryCatch({
     vcf <- if (identical(spec$mode, "local")) spec$path else file.path(dir, "gwas.vcf.gz.part")
     if (!identical(spec$mode, "local")) {
-      bytes <- as.numeric(spec$bytes %||% NA)
+      bytes <- as.numeric(spec$bytes %||% NA); err <- NULL
       for (attempt in 1:30) {
+        if (!.fg_first_ok(vcf)) unlink(vcf)   # a page kept by an earlier version
         have <- if (file.exists(vcf)) file.size(vcf) else 0
         if (is.finite(bytes) && have >= bytes) break
         h <- curl::new_handle(resume_from = have, low_speed_limit = 100, low_speed_time = 120, connecttimeout = 60, followlocation = TRUE, failonerror = TRUE)
         err <- tryCatch({ fetch_append(spec$url, vcf, h); NULL }, error = function(e) conditionMessage(e))
+        if (!.fg_first_ok(vcf)) { unlink(vcf); stop("A web page came instead of the file, for example the sign-in page of a hotel or university network. Nothing of it was kept. Open a web page in your browser, sign in to the network if it asks, then choose Resume.") }
         if (is.null(err) && !is.finite(bytes)) break
-        if (!is.null(err) && grepl("40[13]|expired|Forbidden|Unauthorized", err)) stop("The download link has expired. Choose Resume: MR Studio asks OpenGWAS for a new link and continues where it stopped.")
+        if (!is.null(err) && .fg_link_gone(err)) stop("The download link has expired. Choose Resume: MR Studio asks OpenGWAS for a new link and continues where it stopped.")
         if (!is.null(err) && grepl("range|resume", err, ignore.case = TRUE)) { unlink(vcf); next }   # the server cannot continue a part: start the file again
         if (!is.null(err)) Sys.sleep(10)
       }
-      got <- file.size(vcf)
+      got <- if (file.exists(vcf)) file.size(vcf) else 0
+      if (is.finite(bytes) && got == 0) stop(sprintf("Nothing could be downloaded%s. Check the internet connection, then choose Resume.", if (is.null(err)) "" else paste0(" (", err, ")")))   # Round 136 (A-475)
       if (is.finite(bytes) && got != bytes) { if (got > bytes) unlink(vcf); stop(sprintf("The download stopped at %s of %s. Choose Resume to continue where it stopped.", fmt_gb(got), fmt_gb(bytes))) }
     }
     st(step = "reading", msg = "")
@@ -185,14 +229,13 @@ fullgwas_job_read <- function(key, root = studies_root()) {
   s <- tryCatch(jsonlite::fromJSON(f, simplifyVector = FALSE), error = function(e) NULL); if (is.null(s)) return(NULL)
   part <- file.path(dir, "gwas.vcf.gz.part"); s$done_bytes <- if (file.exists(part)) file.size(part) else if (identical(s$state, "done")) s$bytes else 0
   if (exists("job_never_started", mode = "function") && job_never_started(s$state, s$pid, s$time, file.path(dir, "job.log"))) { s$state <- "error"; s$msg <- job_never_started_msg("The download", file.path(dir, "job.log")) }   # Round 119 (I-239)
-  s$alive <- identical(s$state, "running") && .fg_alive(s$pid)
+  s$alive <- identical(s$state, "running") && .fg_alive(s$pid, s$time)
   if (identical(s$state, "running") && !is.null(s$pid) && !s$alive) { s$state <- "cancelled"; s$msg <- "Stopped when MR Studio or the computer was closed. Resume continues where it stopped." }
   s$key <- key; s
 }
-.fg_alive <- function(pid) { if (is.null(pid)) return(TRUE)   # not started yet
-  pid <- as.integer(pid)
-  if (.Platform$OS.type == "windows") any(grepl(paste0(" ", pid, " "), suppressWarnings(system2("tasklist", c("/FI", shQuote(paste("PID eq", pid))), stdout = TRUE, stderr = FALSE))))
-  else identical(suppressWarnings(system2("kill", c("-0", pid), stdout = FALSE, stderr = FALSE)), 0L) }
+#' Round 136 (A-448): only an R process that began after the last restart of the computer counts. Only the number was compared, so after a
+#' restart Stop could have ended another program that had been given the number of the old download.
+.fg_alive <- function(pid, since = NULL) .bg_alive(pid, since)
 fullgwas_jobs <- function(root = studies_root()) {
   d <- file.path(.fg_lib(root), ".downloads"); if (!dir.exists(d)) return(list())
   Filter(Negate(is.null), lapply(basename(list.dirs(d, recursive = FALSE)), function(k) fullgwas_job_read(k, root)))
@@ -403,9 +446,9 @@ lib_dataset_place <- function(tmp, dest) {
 #' unfinished dataset never appears in the library.
 fullgwas_save <- function(res, spec, sha, vcf_bytes) {
   lib <- spec$library; dest <- file.path(lib, spec$name); tmp <- lib_partial(dest); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
-  nanoparquet::write_parquet(res$data, file.path(tmp, "standardised.parquet"), compression = "zstd")
+  pq_save(res$data, file.path(tmp, "standardised.parquet"))
   # written here, not with lib_table_write(): this runs in a background process that loads only this file
-  if (NROW(res$repeated)) { rp <- res$repeated[, names(res$data), drop = FALSE]; rownames(rp) <- NULL; nanoparquet::write_parquet(rp, file.path(tmp, "repeated_rows.parquet"), compression = "zstd") }
+  if (NROW(res$repeated)) { rp <- res$repeated[, names(res$data), drop = FALSE]; rownames(rp) <- NULL; pq_save(rp, file.path(tmp, "repeated_rows.parquet")) }
   f <- spec$facts; f$name <- spec$name; m <- res$peek$meta
   if (!nzchar(f$kind %||% "")) f$kind <- if (nzchar(res$peek$kind)) res$peek$kind else "continuous"
   if (!nzchar(as.character(f$ncase %||% "")) && nzchar(res$peek$ncase)) f$ncase <- res$peek$ncase
@@ -420,7 +463,8 @@ fullgwas_save <- function(res, spec, sha, vcf_bytes) {
               original = list(file = src$file %||% basename(spec$path %||% "gwas.vcf.gz"), bytes = vcf_bytes, sha256 = sha), source = src,
               rows_in_file = res$stats$rows_read, rows_kept = res$stats$rows_kept, dropped = res$stats$dropped, warnings = as.list(warn), saved_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"),
               usable_as_exposure = res$stats$rsids >= 0.5 * res$stats$rows_kept, usable_as_outcome = TRUE, usable_in_runs = TRUE, complete_gwas = TRUE)
-  writeLines(jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA), file.path(tmp, "recipe.json"))
+  if (!isTRUE(.status_swap(jsonlite::toJSON(rec, auto_unbox = TRUE, pretty = TRUE, null = "null", digits = NA), file.path(tmp, "recipe.tmp"), file.path(tmp, "recipe.json"))))
+    stop("The description of the dataset could not be written, so nothing was saved. Free some space on the disk and try again.", call. = FALSE)   # Round 136 (A-456)
   lib_dataset_place(tmp, dest)
   rec
 }
